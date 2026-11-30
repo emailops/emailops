@@ -5132,3 +5132,25 @@ also filed under a label folder was collected twice. The migration is V045, afte
 not its bytes, which is the case the option is for. *A view-level filter that hides older
 copies* — counts, "select all" and the bulk download would still see them. *Off by
 default* — the developer asked for it on; one copy per thread is what the view is for.
+
+## 2026-11-30 — Gmail downloads slow down on a rate limit; failed downloads retry on a schedule
+
+**Decision:** A Gmail message batch that meets the per-user rate limit (a sub-request
+answered 429, or 403 about the quota) adds a pause before that account's next batches: 1 s,
+doubling to at most 8 s while batches stay limited, halving away while they do not
+(`next_batch_slowdown_ms` in `sync/gmail.rs`, process-wide like the rate-limit gate). The
+500 ms base pacing stays. A failed download (`sync_failed_emails`) is retried on a schedule
+counted from its first failure — the next sync, then 10 minutes, an hour, six hours and a
+day more for each retry after (`failed_download_due`) — instead of on every sync; the
+give-up rule (three tries and a week) is unchanged.
+**Context:** On 29/11/2026 one first sync of a large Gmail mailbox ran at ~40 requests/s for
+over an hour with about a quarter of them answered 429 (≈36k in the project's API metrics,
+against under 300 errors a day before). The base pacing sits near Gmail's 15,000 units per
+user per minute and did not react to 429s: each batch retried its own limited parts while
+the next batches kept the same pace. Separately, every 60 s poll retried every failed
+download, so a message that always fails cost one download (plus its body attachment) a
+minute for a week, and a throttled first sync sent all its failures back each minute.
+**Rejected:** *A slower base pace for every first sync* — it costs every user time to avoid
+a limit most syncs never reach; the slowdown only applies once Gmail says so. *Recording
+the last attempt in a new column* — the schedule from the first failure and the retry count
+needs no migration. *A cap on failed retries per sync* — the schedule already bounds them.
