@@ -3372,12 +3372,13 @@ fn spawn_chunk_fetch(
 ///
 /// Throttling is already handled *reactively* by the providers themselves:
 /// Gmail and Outlook both retry 429s with exponential backoff and honour
-/// `Retry-After`, and Gmail gates the account when the hint outlasts its max
-/// backoff. This delay only exists to avoid provoking that during a large first
-/// sync, so it is derived from each provider's own limit instead of being one
-/// flat guess for everybody — which is what it used to be: a 2 s pause after
-/// every 20 messages, i.e. ~17 minutes of pure sleeping in a 10k-message
-/// backfill, on providers whose quota never needed it.
+/// `Retry-After`, Gmail gates the account when the hint outlasts its max
+/// backoff and adds a growing pause to an account's next batches once one
+/// meets the per-user rate limit. This delay only exists to avoid provoking
+/// that during a large first sync, so it is derived from each provider's own
+/// limit instead of being one flat guess for everybody — which is what it used
+/// to be: a 2 s pause after every 20 messages, i.e. ~17 minutes of pure
+/// sleeping in a 10k-message backfill, on providers whose quota never needed it.
 ///
 /// - **Gmail** — 250 quota units per user per second, `messages.get` costs 5,
 ///   so a 20-message batch is 100 units. 500 ms holds a sustained backfill at
