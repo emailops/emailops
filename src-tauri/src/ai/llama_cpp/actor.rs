@@ -69,9 +69,9 @@ use llama_cpp_2::{
 };
 
 use super::planner::{
-    anchor_shares_cells_with_seq0, chat_must_evict_aux, effective_n_ctx, plan_anchor_seed, plan_auto_n_ctx_cap,
-    plan_aux_prefix, plan_cached_prefix, plan_n_ctx_suggestion, plan_oneshot_cells, plan_prompt_budget,
-    plan_stable_boundary, AuxPrefixPlan, OneshotEvict, PrefixPlan,
+    anchor_shares_cells_with_seq0, chat_must_evict_aux, effective_n_ctx, plan_anchor_prefill_split, plan_anchor_seed,
+    plan_auto_n_ctx_cap, plan_aux_prefix, plan_cached_prefix, plan_n_ctx_suggestion, plan_oneshot_cells,
+    plan_prompt_budget, plan_sampling, plan_stable_boundary, AuxPrefixPlan, OneshotEvict, PrefixPlan, SamplingPlan,
 };
 use super::runtime::backend;
 use crate::ai::utf8_stream::Utf8Stream;
@@ -619,11 +619,11 @@ fn generate_with_cache(
             }
             PrefixPlan::RestartFromAnchor { reuse } => {
                 // Fully evict seq 0 (always succeeds), then rebuild its head by
-                // copying the system anchor (seq 2) back in — system-prefix
-                // reuse with no partial eviction.
+                // copying the entire system anchor (seq 2) back in —
+                // whole-sequence copy preserves recurrent state on hybrid models.
                 ctx.clear_kv_cache_seq(Some(0), None, None)
                     .map_err(|e| format!("KV seq-0 eviction failed: {}", e))?;
-                ctx.copy_kv_cache_seq(2, 0, None, Some(reuse as u32))
+                ctx.copy_kv_cache_seq(2, 0, None, None)
                     .map_err(|e| format!("KV anchor→seq-0 copy failed: {}", e))?;
                 cached.clear();
                 cached.extend_from_slice(&cached_system[..reuse]);
@@ -839,43 +839,61 @@ fn generate_with_cache(
     }
     let n_prompt = tokens.len();
 
-    // Decode the non-reused STABLE suffix on the prefill sequence. At least
-    // one of the two prefill chunks is non-empty (plan_prefix_reuse caps lcp
-    // at n_prompt - 1), so the final decode always produces logits for
-    // sampling the first generated token.
-    let stable_suffix = &tokens[lcp..stable_tok];
+    // Decode the non-reused STABLE suffix on the prefill sequence. When
+    // `seq 2` (the system anchor) needs reseeding on the chat path, split the
+    // decode at `sys_tok` so we snapshot `seq 0 -> seq 2` via a whole-sequence
+    // copy BEFORE decoding conversation-specific tokens past `sys_tok`. That
+    // keeps recurrent/SSM state on hybrid models (Qwen 3.5/3.6) exact.
+    let anchor_seed = if cache_prompt && sys_tok > 0 {
+        Some(plan_anchor_seed(cached_system, &tokens, sys_tok))
+    } else {
+        None
+    };
+    let split = plan_anchor_prefill_split(
+        lcp,
+        anchor_seed.as_ref().map(|s| s.sys_len).unwrap_or(0),
+        stable_tok,
+        anchor_seed.as_ref().is_some_and(|s| s.reseed),
+    );
     let mut batch = LlamaBatch::new(n_prompt - lcp, 1);
-    if !stable_suffix.is_empty() {
-        for (i, &token) in stable_suffix.iter().enumerate() {
-            let pos = lcp + i;
+    let decode_range = |ctx: &mut LlamaContext,
+                        batch: &mut LlamaBatch,
+                        range: std::ops::Range<usize>,
+                        seq: i32,
+                        label: &str|
+     -> std::result::Result<(), String> {
+        if range.is_empty() {
+            return Ok(());
+        }
+        for pos in range {
             batch
-                .add(token, pos as i32, &[prefill_seq], pos == n_prompt - 1)
-                .map_err(|e| format!("Batch add error during prefill: {}", e))?;
+                .add(tokens[pos], pos as i32, &[seq], pos == n_prompt - 1)
+                .map_err(|e| format!("Batch add error during {label}: {}", e))?;
         }
-        ctx.decode(&mut batch)
-            .map_err(|e| super::runtime::decode_failure("Prefill decode failed", e))?;
+        ctx.decode(batch)
+            .map_err(|e| super::runtime::decode_failure(&format!("{label} decode failed"), e))?;
         batch.clear();
-    }
+        Ok(())
+    };
 
+    decode_range(ctx, &mut batch, split.head.clone(), prefill_seq, "Prefill")?;
     if cache_prompt {
-        cached.extend_from_slice(stable_suffix);
+        cached.extend_from_slice(&tokens[split.head.clone()]);
 
-        // (Re)seed the never-evicted system anchor (seq 2) from seq 0's
-        // freshly-decoded system prefix when it changed — first call or a
-        // route flip that re-rendered the system message. The anchor shares
-        // seq 0's cells (no extra allocation) and lets the next NEW
-        // conversation reuse the system prefix without partial eviction.
-        if sys_tok > 0 {
-            let seed = plan_anchor_seed(cached_system, &tokens, sys_tok);
-            if seed.reseed {
-                ctx.clear_kv_cache_seq(Some(2), None, None)
-                    .map_err(|e| format!("KV anchor eviction failed: {}", e))?;
-                ctx.copy_kv_cache_seq(0, 2, None, Some(seed.sys_len as u32))
-                    .map_err(|e| format!("KV seq-0→anchor copy failed: {}", e))?;
-                cached_system.clear();
-                cached_system.extend_from_slice(&tokens[..seed.sys_len]);
-            }
+        if split.snapshot_anchor {
+            // `seq 0` now ends at `sys_tok` in both attention KV and recurrent
+            // state: whole-sequence copy snapshots both cleanly onto `seq 2`.
+            let sys_len = split.head.end;
+            ctx.clear_kv_cache_seq(Some(2), None, None)
+                .map_err(|e| format!("KV anchor eviction failed: {}", e))?;
+            ctx.copy_kv_cache_seq(0, 2, None, None)
+                .map_err(|e| format!("KV seq-0→anchor copy failed: {}", e))?;
+            cached_system.clear();
+            cached_system.extend_from_slice(&tokens[..sys_len]);
         }
+
+        decode_range(ctx, &mut batch, split.tail.clone(), prefill_seq, "Prefill suffix")?;
+        cached.extend_from_slice(&tokens[split.tail.clone()]);
 
         // Generate on a copy so sampled tokens never pollute the seq-0 prompt
         // prefix (KV cells are shared via tagging; only recurrent state, if
@@ -884,35 +902,38 @@ fn generate_with_cache(
             .map_err(|e| format!("KV seq copy failed: {}", e))?;
         // Volatile tail (generation header): decoded on seq 1 only, so the
         // persistent seq-0 prefix ends at a boundary the next turn extends.
-        let volatile = &tokens[stable_tok..];
-        if !volatile.is_empty() {
-            for (i, &token) in volatile.iter().enumerate() {
-                let pos = stable_tok + i;
-                batch
-                    .add(token, pos as i32, &[1], pos == n_prompt - 1)
-                    .map_err(|e| format!("Batch add error during tail prefill: {}", e))?;
-            }
-            ctx.decode(&mut batch)
-                .map_err(|e| super::runtime::decode_failure("Tail prefill decode failed", e))?;
-            batch.clear();
-        }
+        decode_range(ctx, &mut batch, stable_tok..n_prompt, 1, "Tail prefill")?;
     }
     let prefill_ms = t_prefill.elapsed().as_millis() as i64;
 
-    // Sampler chain: [grammar →] temperature → random distribution.
-    // temperature=0 → effectively greedy via a near-zero temp. A grammar
-    // masks every token that would leave it, so the reply always parses; one
-    // llama.cpp rejects fails the call rather than silently sampling freely.
-    let eff_temp = temperature.max(1e-6);
-    let mut chain = Vec::with_capacity(3);
+    // Sampler chain: [grammar →] greedy (temp <= 0) OR grounded nucleus
+    // (top_k → top_p → min_p → temp → dist). A grammar masks every token that
+    // would leave it, so the reply always parses; one llama.cpp rejects fails
+    // the call rather than silently sampling freely.
+    let mut chain = Vec::with_capacity(6);
     if let Some(grammar) = grammar {
         chain.push(
             LlamaSampler::grammar(model, grammar, "root")
                 .map_err(|e| format!("The reply grammar was rejected: {e}"))?,
         );
     }
-    chain.push(LlamaSampler::temp(eff_temp));
-    chain.push(LlamaSampler::dist(u32::MAX)); // LLAMA_DEFAULT_SEED
+    match plan_sampling(temperature) {
+        SamplingPlan::Greedy => {
+            chain.push(LlamaSampler::greedy());
+        }
+        SamplingPlan::Nucleus {
+            top_k,
+            top_p,
+            min_p,
+            temperature,
+        } => {
+            chain.push(LlamaSampler::top_k(top_k));
+            chain.push(LlamaSampler::top_p(top_p, 1));
+            chain.push(LlamaSampler::min_p(min_p, 1));
+            chain.push(LlamaSampler::temp(temperature));
+            chain.push(LlamaSampler::dist(u32::MAX)); // LLAMA_DEFAULT_SEED
+        }
+    }
     let mut sampler = LlamaSampler::chain_simple(chain);
 
     let mut output = String::new();

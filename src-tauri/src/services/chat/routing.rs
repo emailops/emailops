@@ -9,31 +9,37 @@ use crate::models::{ChatMessage, RouteDecision, RouteMode};
 
 // ── Routing (RAG vs tools-first) ────────────────────────────────────────────
 
-/// Keywords that suggest the user wants a specific email / recent item /
-/// count-style answer. These are cheap deterministic signals — when any match
-/// we skip RAG and let the tool loop drive the query. Mixed EN/ES because the
-/// user works in both.
-const TOOLS_FIRST_KEYWORDS: &[&str] = &[
-    // Draft / compose / reply intent. The user is asking us to WRITE something,
-    // which must run the tool loop so `generate_email_draft` fires (saving a
-    // real draft + opening the composer) instead of RAG free-writing the body.
-    // Substrings are chosen to catch verb families: "contesta" matches
-    // "contestar"/"contestarle", "responde" matches "responder", "redacta"
-    // matches "redactar". Routing ToolsFirst on a false positive is cheap (the
-    // model still has every tool), so we err toward catching the intent.
-    // EN:
+/// Prefix stems that intentionally match inflected verb/noun families (e.g.
+/// "contesta" → "contestar"/"contestarle", "calendar" → "calendario",
+/// "reunion" → "reuniones"). Require a leading word boundary only so they
+/// still never fire mid-word.
+const TOOLS_FIRST_STEMS: &[&str] = &[
     "draft",
     "compose",
+    "redacta",
+    "contesta",
+    "responde",
+    "meeting",
+    "calendar",
+    "appointment",
+    "schedule",
+    "reunión",
+    "reunion",
+    "evento",
+];
+
+/// Exact words and multi-word phrases that suggest the user wants a specific
+/// email / recent item / count-style answer. Matched on BOTH word boundaries
+/// so short words cannot fire inside unrelated words ("ayer" inside "player",
+/// "mayo" inside "mayor", "march" inside "marcha", "hoy" inside "ahoy").
+const TOOLS_FIRST_KEYWORDS: &[&str] = &[
+    // Draft / compose / reply intent (multi-word phrases)
+    "borrador",
     "reply to",
     "respond to",
     "write a reply",
     "write an email",
     "write a response",
-    // ES:
-    "borrador",
-    "redacta",
-    "contesta",
-    "responde",
     // Recency / specificity (EN)
     "latest",
     "most recent",
@@ -46,10 +52,7 @@ const TOOLS_FIRST_KEYWORDS: &[&str] = &[
     "find the email",
     "open thread",
     "get thread",
-    // Self-reference — the user is the sender or recipient (EN). These resolve
-    // to a from/to filter on the user's own address (see build_prompt's
-    // user_identity block), which semantic RAG can't target — force the tool
-    // loop. Routing a false positive to ToolsFirst is cheap.
+    // Self-reference — the user is the sender or recipient (EN)
     "sent by me",
     "i sent",
     "i've sent",
@@ -69,9 +72,7 @@ const TOOLS_FIRST_KEYWORDS: &[&str] = &[
     "recibí",
     "recibi",
     "me llegaron",
-    // First-person mail actions (the user asked / requested / wrote): a
-    // from=<me> filter. Accented forms only where the bare stem is a common
-    // unrelated word ("pedi" sits inside "pedido").
+    // First-person mail actions
     "pedí",
     "solicité",
     "solicite",
@@ -142,35 +143,10 @@ const TOOLS_FIRST_KEYWORDS: &[&str] = &[
     "último trimestre",
     "ultimo trimestre",
     "trimestre pasado",
-    // Calendar / meetings (EN + ES). Routing them tools-first skips the RAG
-    // pre-retrieval of email chunks that cannot answer a calendar question.
-    // A miss is not fatal: RagFirst turns carry the full tool menu too (see
-    // turn.rs, "the route is a retrieval hint"), so `list_calendar_events`
-    // stays reachable. Do not grow this list to chase paraphrases — see
-    // docs/DECISIONS.md (2026-09-14).
-    //
-    // `calendar` is deliberately listed once: it is a substring of the Spanish
-    // `calendario`, so it covers both languages. `reunion` (unaccented) covers
-    // the plural `reuniones`; the accented `reunión` needs its own entry
-    // because the accent breaks the substring match.
-    //
-    // Note the singular `event` is intentionally NOT here — it is a substring
-    // of `eventually`/`eventual`, which would drag ordinary questions onto the
-    // tool path. `events` (EN) and `evento` (ES, safe: `eventualmente` does not
-    // contain it) cover the intent without that false positive.
-    "meeting",
-    "calendar",
+    // Calendar (exact words; stem variants live in TOOLS_FIRST_STEMS)
     "agenda",
-    "appointment",
-    "schedule",
     "events",
-    "reunión",
-    "reunion",
-    "evento",
-    // Month names — Spanish. The risk of false positives ("hola Mayo") is
-    // low and the cost of routing to ToolsFirst when RAG would have worked
-    // is also low (the model still has tools to find the email). We omit
-    // the unaccented "ano" form of "año" — too noisy.
+    // Month names — Spanish
     "enero",
     "febrero",
     "marzo",
@@ -184,7 +160,7 @@ const TOOLS_FIRST_KEYWORDS: &[&str] = &[
     "octubre",
     "noviembre",
     "diciembre",
-    // Month names — English.
+    // Month names — English
     "january",
     "february",
     "march",
@@ -197,6 +173,29 @@ const TOOLS_FIRST_KEYWORDS: &[&str] = &[
     "november",
     "december",
 ];
+
+/// Match `kw` inside lowercased `haystack` with Unicode word boundaries:
+/// always requires a non-alphanumeric boundary before `kw`, and also after
+/// `kw` unless `prefix_stem` is true.
+fn contains_keyword(haystack: &str, kw: &str, prefix_stem: bool) -> bool {
+    let mut search_from = 0;
+    while let Some(rel) = haystack[search_from..].find(kw) {
+        let start = search_from + rel;
+        let end = start + kw.len();
+        let left_ok = haystack[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let right_ok = prefix_stem || haystack[end..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+        if left_ok && right_ok {
+            return true;
+        }
+        // Advance past the start of this match on a char boundary.
+        let step = haystack[start..].chars().next().map_or(1, char::len_utf8);
+        search_from = start + step;
+    }
+    false
+}
 
 /// Regex matching explicit date signals the keyword list can't catch as flat
 /// substrings: 4-digit years in the plausible 1990-2099 range, ISO dates
@@ -225,8 +224,13 @@ fn date_patterns() -> &'static regex::Regex {
 pub(super) fn heuristic_route(user_question: &str) -> Option<(RouteMode, Vec<String>)> {
     let q = user_question.to_lowercase();
     let mut matched = Vec::new();
+    for kw in TOOLS_FIRST_STEMS {
+        if contains_keyword(&q, kw, true) {
+            matched.push((*kw).to_string());
+        }
+    }
     for kw in TOOLS_FIRST_KEYWORDS {
-        if q.contains(kw) {
+        if contains_keyword(&q, kw, false) {
             matched.push((*kw).to_string());
         }
     }
@@ -558,14 +562,17 @@ mod tests {
 
     #[test]
     fn calendar_keywords_do_not_swallow_unrelated_words() {
-        // Substring matching is the mechanism, so a keyword that is a prefix of
-        // a common unrelated word would silently drag ordinary questions onto
-        // the tool path. "event" is deliberately absent for this reason — it is
-        // a substring of "eventually"/"eventualmente".
+        // Word-boundary matching keeps short date/month words from dragging
+        // unrelated questions onto the tool path ("ayer" inside "player",
+        // "mayo" inside "mayor", "march" inside "marcha", "hoy" inside "ahoy").
         for q in [
             "eventually we should discuss the proposal",
             "eventualmente hablamos del contrato",
             "necesito solicitar el presupuesto",
+            "what did the video player error say?",
+            "la mayor parte del equipo está de acuerdo",
+            "puesta en marcha del proyecto",
+            "ahoy there captain",
         ] {
             assert!(heuristic_route(q).is_none(), "unexpected ToolsFirst for: {}", q);
         }

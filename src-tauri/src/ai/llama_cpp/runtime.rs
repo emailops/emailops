@@ -1066,7 +1066,7 @@ impl LlamaCppRuntime {
         let _busy = self.begin_request();
         let model = self.get_chat_model().await?;
         let actor = self.get_chat_actor().await?;
-        let temperature = opts.temperature.unwrap_or(0.8) as f32;
+        let temperature = opts.temperature.unwrap_or(0.2) as f32;
         let max_tokens = opts.max_tokens.unwrap_or(2048) as usize;
         let grammar = opts.json_shape.as_ref().map(|shape| shape.to_gbnf());
 
@@ -1126,7 +1126,10 @@ impl LlamaCppRuntime {
         let model = self.get_chat_model().await?;
         let actor = self.get_chat_actor().await?;
         let messages = self.guard_messages(&model, messages);
-        let temperature = 0.8f32;
+        // Grounded default matching Ollama (`ollama.rs`) and OpenRouter
+        // (`openrouter.rs`) so chat synthesis does not invent dates, amounts
+        // or email IDs.
+        let temperature = 0.2f32;
         let max_tokens = 2048usize;
 
         let _permit = Arc::clone(&self.inference_sem)

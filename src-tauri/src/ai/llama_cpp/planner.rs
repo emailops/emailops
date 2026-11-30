@@ -214,6 +214,86 @@ pub(crate) fn plan_anchor_seed(cached_system: &[LlamaToken], new: &[LlamaToken],
     }
 }
 
+/// How to split the stable-suffix prefill on `seq 0` so the system anchor
+/// (`seq 2`) is snapshotted via a **whole-sequence** copy when `seq 0` ends
+/// at `sys_tok`.
+///
+/// On hybrid attention + recurrent/SSM models (Qwen 3.5 / Qwen 3.6
+/// GatedDeltaNet), a ranged `copy_kv_cache_seq(0, 2, None, Some(sys_tok))`
+/// run *after* decoding past `sys_tok` copies the recurrent state from the
+/// END of `seq 0` (conversation 1's emails), poisoning future conversations
+/// that restart from `seq 2`. Decoding `head` first, copying the whole
+/// sequence while `seq 0` is at `sys_tok`, and then decoding `tail` keeps
+/// both attention KV and recurrent state exact at zero extra token cost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AnchorPrefillSplit {
+    /// Tokens to decode on `seq 0` before snapshotting `seq 2`.
+    pub head: std::ops::Range<usize>,
+    /// When true, `seq 0` ends at `sys_tok` after `head` decodes — clear
+    /// `seq 2` and copy `seq 0 -> seq 2` whole-sequence.
+    pub snapshot_anchor: bool,
+    /// Remaining stable tokens to decode on `seq 0` after the snapshot.
+    pub tail: std::ops::Range<usize>,
+}
+
+/// Plan the two-phase stable prefill around `sys_tok`.
+///
+/// If `lcp > sys_tok`, `seq 0` has already decoded past `sys_tok` on an
+/// earlier pass, so its recurrent state no longer represents position
+/// `sys_tok` — skip snapshotting rather than poisoning `seq 2`.
+pub(crate) fn plan_anchor_prefill_split(
+    lcp: usize,
+    sys_tok: usize,
+    stable_tok: usize,
+    reseed: bool,
+) -> AnchorPrefillSplit {
+    let split_at = sys_tok.min(stable_tok);
+    if reseed && split_at > 0 && lcp <= split_at {
+        AnchorPrefillSplit {
+            head: lcp..split_at,
+            snapshot_anchor: true,
+            tail: split_at..stable_tok,
+        }
+    } else {
+        AnchorPrefillSplit {
+            head: lcp..stable_tok,
+            snapshot_anchor: false,
+            tail: stable_tok..stable_tok,
+        }
+    }
+}
+
+/// Sampling chain configuration for embedded `llama.cpp` generation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SamplingPlan {
+    /// Deterministic argmax (used for `temperature <= 0.0`, e.g. tool rounds
+    /// and query planning).
+    Greedy,
+    /// Grounded nucleus sampling with tail truncation (`top_k` → `top_p` →
+    /// `min_p` → `temp` → `dist`) matching the grounded defaults used by the
+    /// Ollama and OpenRouter backends.
+    Nucleus {
+        top_k: i32,
+        top_p: f32,
+        min_p: f32,
+        temperature: f32,
+    },
+}
+
+/// Choose the sampler chain for a requested `temperature`.
+pub(crate) fn plan_sampling(temperature: f32) -> SamplingPlan {
+    if temperature <= 0.0 {
+        SamplingPlan::Greedy
+    } else {
+        SamplingPlan::Nucleus {
+            top_k: 40,
+            top_p: 0.9,
+            min_p: 0.05,
+            temperature,
+        }
+    }
+}
+
 /// How to fit a prompt plus generation into a fixed `n_ctx` window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PromptBudget {
@@ -1157,5 +1237,113 @@ mod generation_limit_tests {
         );
         assert!(!ran_out_of_budget(true, 40, 512));
         assert!(!ran_out_of_budget(false, 40, 512), "the caller stopped it early");
+    }
+}
+
+#[cfg(test)]
+mod anchor_prefill_split_tests {
+    use super::{plan_anchor_prefill_split, AnchorPrefillSplit};
+
+    #[test]
+    fn splits_stable_prefill_around_sys_tok_so_hybrid_anchor_is_copied_whole_sequence() {
+        // (lcp, sys_tok, stable_tok, reseed, expected, label)
+        let cases: &[(usize, usize, usize, bool, AnchorPrefillSplit, &str)] = &[
+            (
+                0,
+                2500,
+                4500,
+                true,
+                AnchorPrefillSplit {
+                    head: 0..2500,
+                    snapshot_anchor: true,
+                    tail: 2500..4500,
+                },
+                "cold prefill: decode system prefix first, snapshot seq 2, then decode conv suffix",
+            ),
+            (
+                0,
+                2500,
+                2500,
+                true,
+                AnchorPrefillSplit {
+                    head: 0..2500,
+                    snapshot_anchor: true,
+                    tail: 2500..2500,
+                },
+                "prewarm with no user suffix: head decodes system prefix, snapshot seq 2, empty tail",
+            ),
+            (
+                2500,
+                2500,
+                4500,
+                true,
+                AnchorPrefillSplit {
+                    head: 2500..2500,
+                    snapshot_anchor: true,
+                    tail: 2500..4500,
+                },
+                "seq 0 already ends exactly at sys_tok: snapshot immediately, then decode conv suffix",
+            ),
+            (
+                2500,
+                2500,
+                4500,
+                false,
+                AnchorPrefillSplit {
+                    head: 2500..4500,
+                    snapshot_anchor: false,
+                    tail: 4500..4500,
+                },
+                "anchor already matches: single decode, no snapshot",
+            ),
+            (
+                0,
+                0,
+                4500,
+                true,
+                AnchorPrefillSplit {
+                    head: 0..4500,
+                    snapshot_anchor: false,
+                    tail: 4500..4500,
+                },
+                "sys_tok == 0 (anchoring disabled): single decode, no snapshot",
+            ),
+            (
+                3000,
+                2500,
+                4500,
+                true,
+                AnchorPrefillSplit {
+                    head: 3000..4500,
+                    snapshot_anchor: false,
+                    tail: 4500..4500,
+                },
+                "lcp > sys_tok: seq 0 recurrent state is already past sys_tok — never poison seq 2",
+            ),
+        ];
+        for (lcp, sys_tok, stable_tok, reseed, want, label) in cases {
+            let got = plan_anchor_prefill_split(*lcp, *sys_tok, *stable_tok, *reseed);
+            assert_eq!(&got, want, "{label}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod sampling_plan_tests {
+    use super::{plan_sampling, SamplingPlan};
+
+    #[test]
+    fn greedy_at_zero_and_grounded_nucleus_above_zero() {
+        assert_eq!(plan_sampling(0.0), SamplingPlan::Greedy);
+        assert_eq!(plan_sampling(-0.5), SamplingPlan::Greedy);
+        assert_eq!(
+            plan_sampling(0.2),
+            SamplingPlan::Nucleus {
+                top_k: 40,
+                top_p: 0.9,
+                min_p: 0.05,
+                temperature: 0.2,
+            }
+        );
     }
 }

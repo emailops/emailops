@@ -707,9 +707,12 @@ Example: search_emails({\"from\": \"alice@example.com\", \"limit\": 25}).",
                     || to_filter.is_some()
                     || subject_filter.is_some()
                     || tag_filter_arg.is_some()
-                    || unread_only;
+                    || unread_only
+                    || participants_arg.is_some();
 
+                let mut tried_without_dates = false;
                 if (since_ts.is_some() || until_ts.is_some()) && has_non_date_anchor {
+                    tried_without_dates = true;
                     let retry = emails::search_emails_filtered(
                         ctx.db,
                         ctx.account_id,
@@ -737,12 +740,9 @@ showing recent matches without since/until instead)\n",
                             return Ok(ToolOutput::text_with_email_refs(out, ids(emails)));
                         }
                         Ok(_) => {
-                            return Ok(ToolOutput::text(empty_result(
-                                ctx,
-                                "",
-                                Some("also tried without the date window"),
-                                from_filter,
-                            )));
+                            // Fall through to OR-keyword fallback below when
+                            // the query carries multiple keywords; otherwise
+                            // report the empty result with the date-drop note.
                         }
                         Err(e) => {
                             return Ok(ToolOutput::text(format!("Search error on retry: {}", e)));
@@ -764,21 +764,48 @@ showing recent matches without since/until instead)\n",
                     received_only,
                     participants_arg,
                 ) {
-                    let mut out = String::from("(no email matched all keywords — broadened to any keyword)\n");
+                    let note = if tried_without_dates {
+                        "(no matches in the requested date window or with all keywords — broadened to any keyword without since/until)\n"
+                    } else {
+                        "(no email matched all keywords — broadened to any keyword)\n"
+                    };
+                    let mut out = String::from(note);
                     // The any-keyword fallback always sorts newest-first.
                     out.push_str(&render_rows(ctx, &merged, None, false));
                     return Ok(ToolOutput::text_with_email_refs(out, ids(&merged)));
                 }
 
+                let extra_note = if tried_without_dates {
+                    Some("also tried without the date window")
+                } else {
+                    None
+                };
                 Ok(ToolOutput::text(empty_result(
                     ctx,
-                    mode_note.unwrap_or_default(),
-                    None,
+                    if tried_without_dates {
+                        ""
+                    } else {
+                        mode_note.unwrap_or_default()
+                    },
+                    extra_note,
                     from_filter,
                 )))
             }
         }
     }
+}
+
+/// Whether a semantic search carries any in-memory post-filter that can drop
+/// retrieved candidates, so retrieval must over-fetch before filtering.
+fn semantic_needs_overfetch(post: &PostFilters<'_>) -> bool {
+    post.from.is_some()
+        || post.to.is_some()
+        || post.since.is_some()
+        || post.until.is_some()
+        || !post.tags.is_empty()
+        || post.unread_only
+        || post.received_only
+        || !post.participants.is_empty()
 }
 
 impl SearchEmailsTool {
@@ -796,13 +823,7 @@ impl SearchEmailsTool {
         limit: i32,
         include_bodies: bool,
     ) -> Result<ToolOutput, ToolError> {
-        let has_post_filter = post.from.is_some()
-            || post.to.is_some()
-            || post.since.is_some()
-            || post.until.is_some()
-            || !post.tags.is_empty()
-            || post.received_only;
-        let k = if has_post_filter {
+        let k = if semantic_needs_overfetch(post) {
             SEMANTIC_OVERFETCH
         } else {
             limit as usize
@@ -1447,5 +1468,71 @@ simply be a different one)"
             .await
             .expect("tool ran");
         assert_eq!(out.text, "No matching emails found.");
+    }
+
+    #[test]
+    fn semantic_overfetch_includes_unread_and_participants() {
+        let base = PostFilters {
+            from: None,
+            to: None,
+            since: None,
+            until: None,
+            tags: &[],
+            unread_only: false,
+            received_only: false,
+            participants: &[],
+        };
+        assert!(!semantic_needs_overfetch(&base));
+        assert!(semantic_needs_overfetch(&PostFilters {
+            unread_only: true,
+            ..base
+        }));
+        let who = vec!["alice".to_string()];
+        assert!(semantic_needs_overfetch(&PostFilters {
+            participants: &who,
+            ..base
+        }));
+    }
+
+    #[tokio::test]
+    async fn dated_multi_keyword_query_falls_through_to_or_fallback() {
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        db.connection()
+            .execute(
+                "INSERT INTO accounts (id, provider, email, name, created_at)
+                 VALUES ('acct', 'gmail', 'me@acme.com', 'Test', 0)",
+                [],
+            )
+            .unwrap();
+        let email =
+            crate::services::attachments::tests::make_email("acct", "e-inv-1", "billing@vendor.example", "Factura Q1");
+        db.insert_email(&email).unwrap();
+        let categories: Vec<String> = Vec::new();
+        let ctx = ToolCtx {
+            db: &db,
+            account_id: "acct",
+            categories: &categories,
+            page: None,
+        };
+        // Date window misses the email AND "recibo" is absent; dropping the
+        // date window alone still finds 0, so it must fall through to OR
+        // fallback and find "Factura Q1".
+        let out = SearchEmailsTool
+            .execute(
+                &ctx,
+                json!({
+                    "query": "factura recibo",
+                    "since": "2026-01-01",
+                    "until": "2026-01-02",
+                    "limit": 5
+                }),
+            )
+            .await
+            .expect("tool ran");
+        assert!(
+            out.email_refs.contains(&"e-inv-1".to_string()),
+            "expected OR fallback after date drop to find e-inv-1, got: {}",
+            out.text
+        );
     }
 }

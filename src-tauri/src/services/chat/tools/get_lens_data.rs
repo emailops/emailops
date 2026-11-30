@@ -86,7 +86,11 @@ impl Tool for GetLensDataTool {
         }
 
         let mut out = String::new();
+        let mut email_refs: Vec<String> = Vec::with_capacity(page.rows.len());
         for r in &page.rows {
+            if !email_refs.contains(&r.email_id) {
+                email_refs.push(r.email_id.clone());
+            }
             let data = serde_json::to_string(&r.data).unwrap_or_else(|_| "{}".into());
             out.push_str(&format!(
                 "- email_id={} subject=\"{}\" sender=\"{}\" date={} data={}\n",
@@ -97,7 +101,7 @@ impl Tool for GetLensDataTool {
                 data,
             ));
         }
-        Ok(ToolOutput::text(out))
+        Ok(ToolOutput::text_with_email_refs(out, email_refs))
     }
 }
 
@@ -170,5 +174,68 @@ mod tests {
         let db = Database::new_for_testing().expect("db");
         db.set_preference("lenses_enabled", "false").unwrap();
         assert!(!GetLensDataTool.is_available(&db));
+    }
+
+    #[tokio::test]
+    async fn get_lens_data_populates_email_refs_for_returned_rows() {
+        use crate::models::lens::{CreateLensInput, LensColumn, LensColumnType, LensSchema, LensScope};
+        let db = enabled_db();
+        db.connection()
+            .execute(
+                "INSERT INTO accounts (id, provider, email, name, created_at)
+                 VALUES ('acc', 'gmail', 'me@example.com', 'Me', 0)",
+                [],
+            )
+            .unwrap();
+        let email =
+            crate::services::attachments::tests::make_email("acc", "e-lens-1", "billing@acme.example", "Invoice #42");
+        db.insert_email(&email).unwrap();
+        let lens = db
+            .create_lens(&CreateLensInput {
+                name: "Invoices".into(),
+                icon: None,
+                template_key: None,
+                account_id: Some("acc".into()),
+                scope: LensScope::default(),
+                schema: LensSchema {
+                    columns: vec![LensColumn {
+                        key: "vendor".into(),
+                        label: "Vendor".into(),
+                        column_type: LensColumnType::Text,
+                        required: true,
+                        enum_values: None,
+                        description: String::new(),
+                        is_unique_key: false,
+                    }],
+                },
+                prompt_text: "Extract vendor".into(),
+                model_provider: None,
+                model_name: None,
+            })
+            .unwrap();
+        db.upsert_lens_row(
+            &lens.id,
+            "e-lens-1",
+            "acc",
+            r#"{"vendor":"Acme"}"#,
+            1,
+            email.timestamp,
+            "ok",
+            None,
+        )
+        .unwrap();
+
+        let ctx = ToolCtx {
+            db: &db,
+            account_id: "acc",
+            categories: &[],
+            page: None,
+        };
+        let out = GetLensDataTool
+            .execute(&ctx, serde_json::json!({ "lens_id": lens.id }))
+            .await
+            .unwrap();
+        assert!(out.text.contains("email_id=e-lens-1"), "{}", out.text);
+        assert_eq!(out.email_refs, vec!["e-lens-1".to_string()]);
     }
 }

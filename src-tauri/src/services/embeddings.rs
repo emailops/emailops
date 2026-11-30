@@ -58,9 +58,9 @@ pub fn save_embeddings_config(db: &Database, account_id: &str, config: &Embeddin
 }
 
 /// Chunk size in characters for splitting long emails
-const CHUNK_SIZE: usize = 1000;
+pub(crate) const CHUNK_SIZE: usize = 1000;
 /// Overlap between consecutive chunks
-const CHUNK_OVERLAP: usize = 200;
+pub(crate) const CHUNK_OVERLAP: usize = 200;
 /// Only chunk emails longer than this threshold
 const CHUNK_THRESHOLD: usize = 1500;
 /// Hard cap on chunks per email (avoids runaway on huge HTML bodies)
@@ -234,7 +234,7 @@ fn safe_slice(s: &str, start: usize, end: usize) -> &str {
 /// Split long text into overlapping chunks for embedding.
 /// Short texts (< CHUNK_THRESHOLD) are returned as a single chunk.
 /// Uses char-by-char iteration to avoid UTF-8 boundary issues.
-fn chunk_text(body: &str) -> Vec<String> {
+pub(crate) fn chunk_text(body: &str) -> Vec<String> {
     let clean = clean_body(body);
 
     if clean.len() <= CHUNK_THRESHOLD {

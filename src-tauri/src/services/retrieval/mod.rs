@@ -66,3 +66,9 @@ pub struct VectorRequest<'a> {
 pub fn fetch_vector(db: &Database, req: VectorRequest<'_>) -> Result<Vec<(String, f32)>> {
     db.vec_search(req.embedding, Some(req.account_id), req.categories, req.limit)
 }
+
+/// Run a vector KNN fetch preserving the winning `chunk_index` per email so
+/// RAG snippet slicing can anchor directly on the matched chunk.
+pub fn fetch_vector_with_chunks(db: &Database, req: VectorRequest<'_>) -> Result<Vec<(String, f32, usize)>> {
+    db.vec_search_with_chunks(req.embedding, Some(req.account_id), req.categories, req.limit)
+}

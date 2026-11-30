@@ -118,14 +118,8 @@ impl Database {
     }
 
     /// KNN vector search using sqlite-vec.
-    /// Returns (email_id, similarity_score) pairs, deduplicated by email_id (best chunk wins).
-    ///
-    /// Splits the work into three small index-driven queries instead of one big
-    /// JOIN. The prior JOIN-with-account-filter produced a pathological plan
-    /// (15 s on 47k emails); these three steps total <200 ms on the same data:
-    ///   1. KNN on vec_emails (sqlite-vec)            — ~100 ms
-    ///   2. rowid → email_id via embedding_chunks PK  — ~20 ms
-    ///   3. filter email_ids by account_id/category   — ~20 ms
+    /// Returns `(email_id, similarity_score)` pairs, deduplicated by email_id
+    /// (best chunk wins).
     pub fn vec_search(
         &self,
         query_embedding: &[f32],
@@ -133,6 +127,30 @@ impl Database {
         categories: Option<&[String]>,
         limit: usize,
     ) -> Result<Vec<(String, f32)>> {
+        Ok(self
+            .vec_search_with_chunks(query_embedding, account_id, categories, limit)?
+            .into_iter()
+            .map(|(id, sim, _)| (id, sim))
+            .collect())
+    }
+
+    /// KNN vector search using sqlite-vec, preserving the winning `chunk_index`
+    /// for each email so RAG snippet slicing can anchor directly on the matched
+    /// passage instead of guessing by lexical overlap.
+    ///
+    /// Splits the work into three small index-driven queries instead of one big
+    /// JOIN. The prior JOIN-with-account-filter produced a pathological plan
+    /// (15 s on 47k emails); these three steps total <200 ms on the same data:
+    ///   1. KNN on vec_emails (sqlite-vec)                        — ~100 ms
+    ///   2. rowid → (email_id, chunk_index) via embedding_chunks  — ~20 ms
+    ///   3. filter email_ids by account_id/category               — ~20 ms
+    pub fn vec_search_with_chunks(
+        &self,
+        query_embedding: &[f32],
+        account_id: Option<&str>,
+        categories: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Vec<(String, f32, usize)>> {
         let blob = embedding_to_blob(query_embedding);
 
         // Step 1: KNN from vec0 (broad fetch). Read-only, use the pool.
@@ -175,16 +193,16 @@ impl Database {
         let distance_map: HashMap<i64, f32> = knn_results.into_iter().collect();
         let rowids: Vec<i64> = distance_map.keys().copied().collect();
 
-        // Step 2: rowid → email_id via embedding_chunks PK (NO JOIN — that query
-        // plan is catastrophic on large emails tables).
+        // Step 2: rowid → (email_id, chunk_index) via embedding_chunks PK (NO JOIN —
+        // that query plan is catastrophic on large emails tables).
         let placeholders: String = (0..rowids.len())
             .map(|i| format!("?{}", i + 1))
             .collect::<Vec<_>>()
             .join(", ");
-        let rowid_to_email: Vec<(i64, String)> = {
+        let rowid_to_chunk: Vec<(i64, String, usize)> = {
             let conn = self.reader();
             let sql = format!(
-                "SELECT ec.rowid, ec.email_id FROM embedding_chunks ec WHERE ec.rowid IN ({})",
+                "SELECT ec.rowid, ec.email_id, ec.chunk_index FROM embedding_chunks ec WHERE ec.rowid IN ({})",
                 placeholders
             );
             let mut stmt = conn.prepare(&sql)?;
@@ -193,14 +211,19 @@ impl Database {
                 .map(|r| Box::new(*r) as Box<dyn rusqlite::ToSql>)
                 .collect();
             let params_refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
-            let rows: Vec<(i64, String)> = stmt
-                .query_map(params_refs.as_slice(), |row| Ok((row.get(0)?, row.get(1)?)))?
+            let rows: Vec<(i64, String, usize)> = stmt
+                .query_map(params_refs.as_slice(), |row| {
+                    let rowid: i64 = row.get(0)?;
+                    let email_id: String = row.get(1)?;
+                    let chunk_idx: i64 = row.get(2)?;
+                    Ok((rowid, email_id, chunk_idx.max(0) as usize))
+                })?
                 .filter_map(|r| r.ok())
                 .collect();
             rows
         };
 
-        if rowid_to_email.is_empty() {
+        if rowid_to_chunk.is_empty() {
             return Ok(Vec::new());
         }
 
@@ -209,10 +232,10 @@ impl Database {
         // no account/category filter, spam/trash rows, soft-deleted rows and
         // mail the junk detector flagged must never be retrieved (a spam email
         // classified `primary` sails through the category filter).
-        let filtered: Vec<(i64, String)> = {
-            let unique_emails: Vec<String> = rowid_to_email
+        let filtered: Vec<(i64, String, usize)> = {
+            let unique_emails: Vec<String> = rowid_to_chunk
                 .iter()
-                .map(|(_, eid)| eid.clone())
+                .map(|(_, eid, _)| eid.clone())
                 .collect::<std::collections::HashSet<_>>()
                 .into_iter()
                 .collect();
@@ -255,25 +278,35 @@ impl Database {
                     .collect::<rusqlite::Result<std::collections::HashSet<String>>>()?;
                 rows
             };
-            rowid_to_email
+            rowid_to_chunk
                 .into_iter()
-                .filter(|(_, eid)| allowed.contains(eid))
+                .filter(|(_, eid, _)| allowed.contains(eid))
                 .collect()
         };
 
-        // Step 4: dedup by email_id, keep best similarity
-        let mut best_per_email: HashMap<String, f32> = HashMap::new();
-        for (rowid, email_id) in &filtered {
+        // Step 4: dedup by email_id, keep best similarity + its winning chunk_index
+        let mut best_per_email: HashMap<String, (f32, usize)> = HashMap::new();
+        for (rowid, email_id, chunk_idx) in &filtered {
             if let Some(&distance) = distance_map.get(rowid) {
                 let similarity = 1.0 - distance;
-                let entry = best_per_email.entry(email_id.clone()).or_insert(0.0);
-                if similarity > *entry {
-                    *entry = similarity;
+                match best_per_email.get_mut(email_id) {
+                    Some((best_sim, best_chunk)) => {
+                        if similarity > *best_sim {
+                            *best_sim = similarity;
+                            *best_chunk = *chunk_idx;
+                        }
+                    }
+                    None => {
+                        best_per_email.insert(email_id.clone(), (similarity, *chunk_idx));
+                    }
                 }
             }
         }
 
-        let mut results: Vec<(String, f32)> = best_per_email.into_iter().collect();
+        let mut results: Vec<(String, f32, usize)> = best_per_email
+            .into_iter()
+            .map(|(id, (sim, chunk_idx))| (id, sim, chunk_idx))
+            .collect();
         results.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         results.truncate(limit);
 
@@ -1213,5 +1246,30 @@ mod tests {
         assert!(db.embedding_exists("e-keep", "old").unwrap());
         assert_eq!(chunk_rows(&db, "e-keep"), 1);
         assert_eq!(db.vec_search(&good, Some("acc1"), None, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn vec_search_with_chunks_returns_winning_chunk_index() {
+        let db = Database::new_for_testing().unwrap();
+        insert_fts_email(&db, "e-multi", "acc1", "alice@x.com", "contract", "long body", 100);
+
+        let mut orthogonal = vec![0.0_f32; 768];
+        orthogonal[1] = 1.0;
+        let mut target = vec![0.0_f32; 768];
+        target[0] = 1.0;
+
+        db.store_embedding_chunks(
+            "e-multi",
+            "acc1",
+            &[orthogonal.clone(), orthogonal, target.clone()],
+            "m",
+            "hash",
+        )
+        .unwrap();
+
+        let hits = db.vec_search_with_chunks(&target, Some("acc1"), None, 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, "e-multi");
+        assert_eq!(hits[0].2, 2, "chunk 2 matched the query vector best");
     }
 }
