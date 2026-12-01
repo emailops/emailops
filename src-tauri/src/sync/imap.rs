@@ -217,6 +217,12 @@ fn reusable_inbox_uids(cached: Option<&InboxSearch>, query: &str, page_token: Op
 /// hang a blocking task forever.
 const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Read timeout for the reply to a `SEARCH` on message content (`HEADER`,
+/// `BODY`, `TEXT`…): the server sends nothing until it has read every message
+/// the search covers, which on a large folder takes longer than [`IO_TIMEOUT`]
+/// (issue #352). Still a bound, so a dead connection cannot hang it forever.
+const CONTENT_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// A blocking IMAP task that did not finish: a panic there is an ordinary error
 /// of that operation, without the panic's text (see `util::panic_guard`).
 fn task_failed(error: tokio::task::JoinError) -> AppError {
@@ -483,6 +489,61 @@ impl SmtpSecurity {
     }
 }
 
+/// The stream under every IMAP session but IDLE's ([`IdleStream`]). It sets
+/// the socket read timeout for each command's reply as the command goes out:
+/// [`CONTENT_SEARCH_TIMEOUT`] for a content search
+/// ([`imap_search::is_content_search`]), [`IO_TIMEOUT`] for the rest. The
+/// `imap` crate has no way to change it for one command.
+struct ImapStream<S> {
+    inner: S,
+    read_timeout: std::time::Duration,
+    /// A command starts a line; a literal or the rest of a line split across
+    /// writes keeps the timeout its command set.
+    at_line_start: bool,
+}
+
+impl<S> ImapStream<S> {
+    /// `inner` already reads with [`IO_TIMEOUT`] ([`ImapClient::open_tls_stream`]).
+    fn new(inner: S) -> Self {
+        Self {
+            inner,
+            read_timeout: IO_TIMEOUT,
+            at_line_start: true,
+        }
+    }
+}
+
+impl<S: std::io::Read> std::io::Read for ImapStream<S> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl<S: std::io::Write + imap::extensions::idle::SetReadTimeout> std::io::Write for ImapStream<S> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.at_line_start {
+            let wanted = if imap_search::is_content_search(buf) {
+                CONTENT_SEARCH_TIMEOUT
+            } else {
+                IO_TIMEOUT
+            };
+            if wanted != self.read_timeout {
+                self.inner.set_read_timeout(Some(wanted)).map_err(|e| match e {
+                    imap::Error::Io(e) => e,
+                    other => std::io::Error::other(other.to_string()),
+                })?;
+                self.read_timeout = wanted;
+            }
+        }
+        let written = self.inner.write(buf)?;
+        self.at_line_start = buf[..written].ends_with(b"\n");
+        Ok(written)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Credentials for an IMAP account (stored in keychain as JSON). Wiped from
 /// memory on drop, so the password does not linger in freed heap.
 #[derive(Clone, serde::Serialize, serde::Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
@@ -546,7 +607,7 @@ pub struct ImapClient {
     inbox_search: std::sync::Mutex<Option<InboxSearch>>,
 }
 
-type ImapSession = imap::Session<native_tls::TlsStream<std::net::TcpStream>>;
+type ImapSession = imap::Session<ImapStream<native_tls::TlsStream<std::net::TcpStream>>>;
 
 /// One chunk of message IDs, resolved into per-folder UID batches.
 /// See [`ImapClient::plan_batch_fetch`].
@@ -838,8 +899,8 @@ impl ImapClient {
     /// the shared LIST + detection ladder, with the legacy hardcoded candidate
     /// loop as fallback when LIST itself fails. Returns `false` when no
     /// matching folder exists on the server.
-    fn select_folder_blocking(
-        session: &mut imap::Session<native_tls::TlsStream<std::net::TcpStream>>,
+    fn select_folder_blocking<T: std::io::Read + std::io::Write>(
+        session: &mut imap::Session<T>,
         folder: &ImapFolder,
     ) -> bool {
         match folder {
@@ -878,8 +939,9 @@ impl ImapClient {
             ImapFolder::Inbox => imap_search::select_if_exists(session, "INBOX"),
             ImapFolder::Custom(path) => imap_search::select_if_exists(session, path),
             role_folder => {
-                let entries = Self::list_entries_blocking(session)
-                    .map_err(|e| AppError::SyncError(format!("IMAP LIST failed: {e}")))?;
+                let entries = Self::list_entries_blocking(session).map_err(|e| {
+                    AppError::SyncError(format!("IMAP LIST failed: {}", imap_search::describe_error(&e)))
+                })?;
                 let resolved = role_folder
                     .well_known()
                     .and_then(|role| resolve_role_folder(role, &entries));
@@ -924,8 +986,8 @@ impl ImapClient {
         // Custom folders count too: "not spam any more" often means "filed
         // somewhere". Bounded so a mailbox with many folders cannot turn one
         // lookup into a hundred SELECTs.
-        let entries =
-            Self::list_entries_blocking(session).map_err(|e| AppError::SyncError(format!("IMAP LIST failed: {e}")))?;
+        let entries = Self::list_entries_blocking(session)
+            .map_err(|e| AppError::SyncError(format!("IMAP LIST failed: {}", imap_search::describe_error(&e))))?;
         let custom = folder_plan::plan_folders(&entries)
             .custom
             .into_iter()
@@ -946,40 +1008,73 @@ impl ImapClient {
         Ok(None)
     }
 
+    /// Refuse to move `uid` unless the selected folder still holds the message
+    /// with `message_id` under it: once a server rebuilds a folder, a stored UID
+    /// can name another message.
+    ///
+    /// Fetches that one message's `Message-ID` header instead of searching for
+    /// it. A `HEADER` search is a content search, which some servers answer by
+    /// reading every message of the folder; on a large one that outlasted the
+    /// read timeout and failed the move (issue #352).
+    fn check_uid_holds<T: std::io::Read + std::io::Write>(
+        session: &mut imap::Session<T>,
+        uid: u32,
+        message_id: &str,
+    ) -> Result<()> {
+        let held = imap_search::uid_fetch_identities_in(session, &uid.to_string())?;
+        if held
+            .iter()
+            .any(|h| h.uid == uid && h.message_id.as_deref() == Some(message_id))
+        {
+            Ok(())
+        } else {
+            Err(AppError::SyncError(
+                "The message changed on the server since the last sync; sync the account and try again".to_string(),
+            ))
+        }
+    }
+
     /// Move `uid` out of the selected folder into `target`: `UID MOVE` when the
     /// server advertises it, else the RFC 3501 fallback (`COPY`, flag the
     /// original `\Deleted`, expunge it). Either way the message ends up in
     /// `target` — this never destroys mail. A UID the folder no longer holds
     /// is not an error in IMAP: the command succeeds and moves nothing.
-    fn move_uid_blocking(
-        session: &mut imap::Session<native_tls::TlsStream<std::net::TcpStream>>,
+    fn move_uid_blocking<T: std::io::Read + std::io::Write>(
+        session: &mut imap::Session<T>,
         uid: u32,
         target: &str,
     ) -> Result<()> {
         let uid_set = uid.to_string();
         if imap_search::advertises(session, "MOVE") {
-            session
-                .uid_mv(&uid_set, target)
-                .map_err(|e| AppError::SyncError(format!("IMAP MOVE to '{target}' failed: {e}")))?;
+            session.uid_mv(&uid_set, target).map_err(|e| {
+                AppError::SyncError(format!(
+                    "IMAP MOVE to '{target}' failed: {}",
+                    imap_search::describe_error(&e)
+                ))
+            })?;
         } else {
             // RFC 3501 fallback: COPY + \Deleted + expunge. Prefer UID
             // EXPUNGE (UIDPLUS) so other \Deleted messages in the source
             // folder are left alone. Without it a plain EXPUNGE would remove
             // them too, so it runs only when no other message is flagged.
             imap_search::uid_copy(session, &uid_set, target)?;
-            session
-                .uid_store(&uid_set, "+FLAGS (\\Deleted)")
-                .map_err(|e| AppError::SyncError(format!("IMAP STORE \\Deleted failed: {e}")))?;
+            session.uid_store(&uid_set, "+FLAGS (\\Deleted)").map_err(|e| {
+                AppError::SyncError(format!(
+                    "IMAP STORE \\Deleted failed: {}",
+                    imap_search::describe_error(&e)
+                ))
+            })?;
             let expunged = if imap_search::advertises(session, "UIDPLUS") {
                 session
                     .run_command_and_read_response(format!("UID EXPUNGE {uid}"))
                     .map(|_| ())
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| imap_search::describe_error(&e))
             } else {
                 match imap_search::uid_search(session, "DELETED") {
-                    Ok(flagged) if plain_expunge_is_safe(&[uid], &flagged) => {
-                        session.expunge().map(|_| ()).map_err(|e| e.to_string())
-                    }
+                    Ok(flagged) if plain_expunge_is_safe(&[uid], &flagged) => session
+                        .expunge()
+                        .map(|_| ())
+                        .map_err(|e| imap_search::describe_error(&e)),
                     Ok(_) => Err("other messages in the folder are flagged \\Deleted too".to_string()),
                     Err(e) => Err(e.to_string()),
                 }
@@ -997,11 +1092,61 @@ impl ImapClient {
         Ok(())
     }
 
+    /// [`Self::move_uid_blocking`], then the UID the message got in `target`:
+    /// `None` without a Message-ID to recognise it by, or when it could not be
+    /// found. Once the move is done its result is the move's: a failed lookup
+    /// is logged, not returned.
+    ///
+    /// No search: every UID `target` hands out after its `UIDNEXT` was read is
+    /// at least that value (RFC 3501 §2.3.1.1), so only the messages from that
+    /// UID up are fetched — their `Message-ID` header, matched here. A `HEADER`
+    /// search would read the whole folder, which some servers answer slower
+    /// than the read timeout (issue #352).
+    fn move_and_find_uid<T: std::io::Read + std::io::Write>(
+        session: &mut imap::Session<T>,
+        uid: u32,
+        target: &str,
+        message_id: Option<&str>,
+    ) -> Result<Option<u32>> {
+        let uid_next = match message_id {
+            Some(_) => imap_search::status_uid_next(session, target).unwrap_or_else(|e| {
+                crate::services::logger::log(
+                    "warn",
+                    "sync",
+                    format!("The moved message will not be found in its new folder: {e}"),
+                );
+                None
+            }),
+            None => None,
+        };
+        Self::move_uid_blocking(session, uid, target)?;
+        let (Some(message_id), Some(uid_next)) = (message_id, uid_next) else {
+            return Ok(None);
+        };
+        let arrived = imap_search::select(session, target)
+            .and_then(|()| imap_search::uid_fetch_identities_in(session, &format!("{uid_next}:*")));
+        match arrived {
+            Ok(arrived) => Ok(arrived
+                .into_iter()
+                .filter(|m| m.uid >= uid_next && m.message_id.as_deref() == Some(message_id))
+                .map(|m| m.uid)
+                .max()),
+            Err(e) => {
+                crate::services::logger::log(
+                    "warn",
+                    "sync",
+                    format!("The moved message could not be found in its new folder: {e}"),
+                );
+                Ok(None)
+            }
+        }
+    }
+
     /// The server path of the account's Trash folder: SPECIAL-USE / localized
     /// detection over `LIST`, then the legacy candidate names. `None` when the
     /// server has no folder that looks like a Trash.
-    fn resolve_trash_path_blocking(
-        session: &mut imap::Session<native_tls::TlsStream<std::net::TcpStream>>,
+    fn resolve_trash_path_blocking<T: std::io::Read + std::io::Write>(
+        session: &mut imap::Session<T>,
     ) -> Option<String> {
         if let Ok(entries) = Self::list_entries_blocking(session) {
             if let Some(resolved) = resolve_role_folder(WellKnownFolder::Trash, &entries) {
@@ -1017,11 +1162,11 @@ impl ImapClient {
 
     /// The blocking half of [`EmailProvider::trash_message`]: the message's
     /// UID in Trash, when it could be found.
-    fn trash_uid_blocking(
-        session: &mut imap::Session<native_tls::TlsStream<std::net::TcpStream>>,
+    fn trash_uid_blocking<T: std::io::Read + std::io::Write>(
+        session: &mut imap::Session<T>,
         source: &ImapFolder,
         uid: u32,
-        search_key: Option<&str>,
+        message_id: Option<&str>,
     ) -> Result<Option<u32>> {
         // Resolved before the source is selected: the legacy fallback probes
         // candidate names with SELECT.
@@ -1032,23 +1177,10 @@ impl ImapClient {
                 "IMAP source folder {source:?} not found on server"
             )));
         }
-        if let Some(key) = search_key {
-            let holds_it = imap_search::uid_search(session, &format!("UID {uid} {key}"))?;
-            if !holds_it.contains(&uid) {
-                return Err(AppError::SyncError(
-                    "The message changed on the server since the last sync; sync the account and try again".to_string(),
-                ));
-            }
+        if let Some(message_id) = message_id {
+            Self::check_uid_holds(session, uid, message_id)?;
         }
-        Self::move_uid_blocking(session, uid, &trash_path)?;
-        let mut new_uid = None;
-        if let Some(key) = search_key {
-            if imap_search::select(session, &trash_path).is_ok() {
-                if let Ok(found) = imap_search::uid_search(session, key) {
-                    new_uid = found.into_iter().max();
-                }
-            }
-        }
+        let new_uid = Self::move_and_find_uid(session, uid, &trash_path, message_id)?;
         Ok(new_uid)
     }
 
@@ -1153,11 +1285,11 @@ impl ImapClient {
 
     /// The blocking half of [`EmailProvider::archive_message`]: the archive
     /// folder's path and the message's UID there, when it could be found.
-    fn archive_uid_blocking(
-        session: &mut imap::Session<native_tls::TlsStream<std::net::TcpStream>>,
+    fn archive_uid_blocking<T: std::io::Read + std::io::Write>(
+        session: &mut imap::Session<T>,
         source: &ImapFolder,
         uid: u32,
-        search_key: Option<&str>,
+        message_id: Option<&str>,
     ) -> Result<(String, Option<u32>)> {
         let entries = Self::list_entries_blocking(session)
             .map_err(|e| AppError::SyncError(format!("IMAP LIST failed: {}", imap_search::describe_error(&e))))?;
@@ -1170,34 +1302,21 @@ impl ImapClient {
                 "IMAP source folder {source:?} not found on server"
             )));
         }
-        if let Some(key) = search_key {
-            let holds_it = imap_search::uid_search(session, &format!("UID {uid} {key}"))?;
-            if !holds_it.contains(&uid) {
-                return Err(AppError::SyncError(
-                    "The message changed on the server since the last sync; sync the account and try again".to_string(),
-                ));
-            }
+        if let Some(message_id) = message_id {
+            Self::check_uid_holds(session, uid, message_id)?;
         }
-        Self::move_uid_blocking(session, uid, &archive_path)?;
-        let mut new_uid = None;
-        if let Some(key) = search_key {
-            if imap_search::select(session, &archive_path).is_ok() {
-                if let Ok(found) = imap_search::uid_search(session, key) {
-                    new_uid = found.into_iter().max();
-                }
-            }
-        }
+        let new_uid = Self::move_and_find_uid(session, uid, &archive_path, message_id)?;
         Ok((archive_path, new_uid))
     }
 
     /// The blocking half of [`EmailProvider::move_to_spam`]: the message's
     /// UID in the Junk folder, when it could be found. Like archive, the UID
     /// is checked against the Message-ID before anything moves.
-    fn spam_uid_blocking(
-        session: &mut imap::Session<native_tls::TlsStream<std::net::TcpStream>>,
+    fn spam_uid_blocking<T: std::io::Read + std::io::Write>(
+        session: &mut imap::Session<T>,
         source: &ImapFolder,
         uid: u32,
-        search_key: Option<&str>,
+        message_id: Option<&str>,
     ) -> Result<Option<u32>> {
         if *source == ImapFolder::Spam {
             return Ok(Some(uid));
@@ -1210,23 +1329,10 @@ impl ImapClient {
                 "IMAP source folder {source:?} not found on server"
             )));
         }
-        if let Some(key) = search_key {
-            let holds_it = imap_search::uid_search(session, &format!("UID {uid} {key}"))?;
-            if !holds_it.contains(&uid) {
-                return Err(AppError::SyncError(
-                    "The message changed on the server since the last sync; sync the account and try again".to_string(),
-                ));
-            }
+        if let Some(message_id) = message_id {
+            Self::check_uid_holds(session, uid, message_id)?;
         }
-        Self::move_uid_blocking(session, uid, &spam_path)?;
-        let mut new_uid = None;
-        if let Some(key) = search_key {
-            if imap_search::select(session, &spam_path).is_ok() {
-                if let Ok(found) = imap_search::uid_search(session, key) {
-                    new_uid = found.into_iter().max();
-                }
-            }
-        }
+        let new_uid = Self::move_and_find_uid(session, uid, &spam_path, message_id)?;
         Ok(new_uid)
     }
 
@@ -1309,10 +1415,8 @@ impl ImapClient {
     /// `imap::connect` will block until the OS socket eventually times out
     /// (often several minutes) which makes the "Test Connection" UI appear
     /// stuck.
-    pub(crate) fn connect_sync(
-        creds: &ImapCredentials,
-    ) -> std::result::Result<imap::Session<native_tls::TlsStream<std::net::TcpStream>>, imap::Error> {
-        let client = imap::Client::new(Self::open_tls_stream(creds)?);
+    fn connect_sync(creds: &ImapCredentials) -> std::result::Result<ImapSession, imap::Error> {
+        let client = imap::Client::new(ImapStream::new(Self::open_tls_stream(creds)?));
         let session = client.login(&creds.username, &creds.password).map_err(|(e, _)| e)?;
         Ok(session)
     }
@@ -1344,7 +1448,7 @@ impl ImapClient {
                 imap_session::connect_with_retry(
                     || {
                         let stream = Self::open_tls_stream(creds).map_err(|e| (ConnectStage::Stream, e))?;
-                        imap::Client::new(stream)
+                        imap::Client::new(ImapStream::new(stream))
                             .login(&creds.username, &creds.password)
                             .map_err(|(e, _)| (ConnectStage::Login, e))
                     },
@@ -1426,7 +1530,7 @@ impl ImapClient {
                 // How a socket read or write timeout surfaces: WouldBlock on
                 // Unix, TimedOut on Windows.
                 io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
-                    AddressFailure::next(format!("STARTTLS timed out: {e}"))
+                    AddressFailure::next("STARTTLS timed out".to_string())
                 }
                 _ => AddressFailure::stop(format!("STARTTLS failed: {e}")),
             })?;
@@ -1491,8 +1595,8 @@ impl ImapClient {
     pub async fn login_raw(&self) -> Result<()> {
         let creds = self.credentials.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut s =
-                Self::connect_sync(&creds).map_err(|e| AppError::AuthError(format!("IMAP login failed: {e}")))?;
+            let mut s = Self::connect_sync(&creds)
+                .map_err(|e| AppError::AuthError(format!("IMAP login failed: {}", imap_search::describe_error(&e))))?;
             let _ = s.logout();
             Ok(())
         })
@@ -1970,8 +2074,9 @@ impl EmailProvider for ImapClient {
                     }
                 }
 
-                let mut session = Self::checkout_session(&slot, &creds)
-                    .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+                let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                    AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+                })?;
 
                 let inbox_uids: Vec<u32> = match cached {
                     Some(uids) => uids,
@@ -2083,7 +2188,7 @@ impl EmailProvider for ImapClient {
                 let mut session = match Self::checkout_session(&slot, &creds) {
                     Ok(session) => session,
                     Err(e) => {
-                        let message = format!("IMAP connect failed: {e}");
+                        let message = format!("IMAP connect failed: {}", imap_search::describe_error(&e));
                         for (_, items) in &groups {
                             for (index, _) in items {
                                 out.push((*index, Err(AppError::SyncError(message.clone()))));
@@ -2179,8 +2284,9 @@ impl EmailProvider for ImapClient {
         let slot = Arc::clone(&self.session);
         let folder_for_select = folder.clone();
         let (mut email, attachments) = tokio::task::spawn_blocking(move || -> Result<(Email, Vec<AttachmentInfo>)> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
 
             if !Self::select_folder_blocking(&mut session, &folder_for_select) {
                 return Err(AppError::SyncError(format!(
@@ -2228,8 +2334,9 @@ impl EmailProvider for ImapClient {
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         let uids: Vec<u32> = tokio::task::spawn_blocking(move || -> Result<Vec<u32>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
 
             // Resolve + SELECT the role folder. Folder absence is not an
             // error — some providers simply don't expose Spam or Trash; we
@@ -2275,8 +2382,9 @@ impl EmailProvider for ImapClient {
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         let hits = tokio::task::spawn_blocking(move || -> Result<Vec<(ImapFolder, Vec<u32>)>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
             let entries = Self::list_folders_blocking(&mut session)
                 .map_err(|e| AppError::SyncError(format!("IMAP LIST failed: {}", imap_search::describe_error(&e))))?;
             let mut hits = Vec::new();
@@ -2300,8 +2408,9 @@ impl EmailProvider for ImapClient {
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         tokio::task::spawn_blocking(move || -> Result<Vec<ListedFolder>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
             let entries = Self::list_folders_blocking(&mut session)
                 .map_err(|e| AppError::SyncError(format!("IMAP LIST failed: {}", imap_search::describe_error(&e))))?;
             slot.checkin(session);
@@ -2322,8 +2431,9 @@ impl EmailProvider for ImapClient {
         let slot = Arc::clone(&self.session);
         let path = server_path.to_string();
         let uids: Vec<u32> = tokio::task::spawn_blocking(move || -> Result<Vec<u32>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
 
             // A folder deleted server-side between LIST and this SELECT is not
             // an error — return empty so the caller logs and moves on.
@@ -2443,8 +2553,9 @@ impl EmailProvider for ImapClient {
         let slot = Arc::clone(&self.session);
         let known = known_change_tokens.clone();
         tokio::task::spawn_blocking(move || -> Result<ProviderDraftPull> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
             let pull = Self::list_drafts_on_session(&mut session, &known)?;
             slot.checkin(session);
             Ok(pull)
@@ -2458,11 +2569,15 @@ impl EmailProvider for ImapClient {
         let slot = Arc::clone(&self.session);
         let path = server_path.to_string();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
-            let result = session
-                .create(&path)
-                .map_err(|e| AppError::SyncError(format!("IMAP CREATE '{path}' failed: {e}")));
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
+            let result = session.create(&path).map_err(|e| {
+                AppError::SyncError(format!(
+                    "IMAP CREATE '{path}' failed: {}",
+                    imap_search::describe_error(&e)
+                ))
+            });
             slot.checkin(session);
             result
         })
@@ -2476,11 +2591,15 @@ impl EmailProvider for ImapClient {
         let old_path = old_server_path.to_string();
         let new_path = new_server_path.to_string();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
-            let result = session
-                .rename(&old_path, &new_path)
-                .map_err(|e| AppError::SyncError(format!("IMAP RENAME '{old_path}' -> '{new_path}' failed: {e}")));
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
+            let result = session.rename(&old_path, &new_path).map_err(|e| {
+                AppError::SyncError(format!(
+                    "IMAP RENAME '{old_path}' -> '{new_path}' failed: {}",
+                    imap_search::describe_error(&e)
+                ))
+            });
             slot.checkin(session);
             result
         })
@@ -2493,11 +2612,15 @@ impl EmailProvider for ImapClient {
         let slot = Arc::clone(&self.session);
         let path = server_path.to_string();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
-            let result = session
-                .delete(&path)
-                .map_err(|e| AppError::SyncError(format!("IMAP DELETE '{path}' failed: {e}")));
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
+            let result = session.delete(&path).map_err(|e| {
+                AppError::SyncError(format!(
+                    "IMAP DELETE '{path}' failed: {}",
+                    imap_search::describe_error(&e)
+                ))
+            });
             slot.checkin(session);
             result
         })
@@ -2514,8 +2637,9 @@ impl EmailProvider for ImapClient {
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
             let result = if Self::select_folder_blocking(&mut session, &folder) {
                 imap_search::uid_store_seen(&mut session, uid, read)
             } else {
@@ -2539,8 +2663,9 @@ impl EmailProvider for ImapClient {
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
             let result = if Self::select_folder_blocking(&mut session, &folder) {
                 imap_search::uid_store_flagged(&mut session, uid, starred)
             } else {
@@ -2569,13 +2694,14 @@ impl EmailProvider for ImapClient {
         let uid: u32 = uid_str
             .parse()
             .map_err(|_| AppError::SyncError(format!("Invalid IMAP UID: {uid_str}")))?;
-        let key = message_id_key(message_id_header);
+        let expected_id = expected_message_id(message_id_header);
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         let (archive_path, new_uid) = tokio::task::spawn_blocking(move || -> Result<(String, Option<u32>)> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
-            let result = Self::archive_uid_blocking(&mut session, &source, uid, key.as_deref());
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
+            let result = Self::archive_uid_blocking(&mut session, &source, uid, expected_id.as_deref());
             slot.checkin(session);
             result
         })
@@ -2603,13 +2729,14 @@ impl EmailProvider for ImapClient {
         let uid: u32 = uid_str
             .parse()
             .map_err(|_| AppError::SyncError(format!("Invalid IMAP UID: {uid_str}")))?;
-        let key = message_id_key(message_id_header);
+        let expected_id = expected_message_id(message_id_header);
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         let new_uid = tokio::task::spawn_blocking(move || -> Result<Option<u32>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
-            let result = Self::spam_uid_blocking(&mut session, &source, uid, key.as_deref());
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
+            let result = Self::spam_uid_blocking(&mut session, &source, uid, expected_id.as_deref());
             slot.checkin(session);
             result
         })
@@ -2645,13 +2772,14 @@ impl EmailProvider for ImapClient {
         if source == ImapFolder::Trash {
             return Ok(None);
         }
-        let key = message_id_key(message_id_header);
+        let expected_id = expected_message_id(message_id_header);
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         let new_uid = tokio::task::spawn_blocking(move || -> Result<Option<u32>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
-            let result = Self::trash_uid_blocking(&mut session, &source, uid, key.as_deref());
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
+            let result = Self::trash_uid_blocking(&mut session, &source, uid, expected_id.as_deref());
             slot.checkin(session);
             result
         })
@@ -2695,8 +2823,9 @@ impl EmailProvider for ImapClient {
             let creds = self.credentials.clone();
             let slot = Arc::clone(&self.session);
             let answers = tokio::task::spawn_blocking(move || -> Result<Vec<Result<()>>> {
-                let mut session = Self::checkout_session(&slot, &creds)
-                    .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+                let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                    AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+                })?;
                 let result = Self::delete_forever_on_session(&mut session, &expected, &targets);
                 slot.checkin(session);
                 result
@@ -2719,8 +2848,9 @@ impl EmailProvider for ImapClient {
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
         let found = tokio::task::spawn_blocking(move || -> Result<Vec<(ImapFolder, u32)>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
             let entries = Self::list_folders_blocking(&mut session).unwrap_or_else(|e| {
                 crate::services::logger::log(
                     "debug",
@@ -2770,8 +2900,9 @@ impl EmailProvider for ImapClient {
         let slot = Arc::clone(&self.session);
         let folder_for_select = folder.clone();
         let fetched = tokio::task::spawn_blocking(move || -> Result<Vec<imap_search::FetchedIdentity>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
             let result = if Self::select_folder_blocking(&mut session, &folder_for_select) {
                 imap_search::uid_fetch_identities(&mut session)
             } else {
@@ -2813,8 +2944,9 @@ impl EmailProvider for ImapClient {
         let slot = Arc::clone(&self.session);
         let checked: Vec<(usize, Option<imap_search::MessageFlags>)> =
             tokio::task::spawn_blocking(move || -> Result<Vec<(usize, Option<imap_search::MessageFlags>)>> {
-                let mut session = Self::checkout_session(&slot, &creds)
-                    .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+                let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                    AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+                })?;
                 let mut checked = Vec::new();
                 for (folder, items) in &groups {
                     if !Self::select_folder_blocking(&mut session, folder) {
@@ -2874,8 +3006,9 @@ impl EmailProvider for ImapClient {
 
         let found: Option<(ImapFolder, u32)> =
             tokio::task::spawn_blocking(move || -> Result<Option<(ImapFolder, u32)>> {
-                let mut session = Self::checkout_session(&slot, &creds)
-                    .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+                let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                    AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+                })?;
                 let found = Self::locate_on_session(&mut session, &source, uid, header.as_deref())?;
                 slot.checkin(session);
                 Ok(found)
@@ -2906,11 +3039,12 @@ impl EmailProvider for ImapClient {
 
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
-        let key = message_id_key(message_id_header);
+        let expected_id = expected_message_id(message_id_header);
         let target_for_select = target_name.clone();
         let new_uid: Option<u32> = tokio::task::spawn_blocking(move || -> Result<Option<u32>> {
-            let mut session = Self::checkout_session(&slot, &creds)
-                .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+            let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
+                AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
+            })?;
 
             if !Self::select_folder_blocking(&mut session, &source) {
                 slot.checkin(session);
@@ -2919,18 +3053,9 @@ impl EmailProvider for ImapClient {
                 )));
             }
 
-            Self::move_uid_blocking(&mut session, uid, &target_for_select)?;
-
-            // Resolve the message's UID in the target folder so the caller
-            // can re-ingest it under its new id without a full folder resync.
-            let mut new_uid = None;
-            if let Some(key) = key {
-                if imap_search::select(&mut session, &target_for_select).is_ok() {
-                    if let Ok(found) = imap_search::uid_search(&mut session, &key) {
-                        new_uid = found.into_iter().max();
-                    }
-                }
-            }
+            // The message's UID in the target folder lets the caller re-ingest
+            // it under its new id without a full folder resync.
+            let new_uid = Self::move_and_find_uid(&mut session, uid, &target_for_select, expected_id.as_deref())?;
             slot.checkin(session);
             Ok(new_uid)
         })
@@ -2978,7 +3103,7 @@ impl ImapClient {
                 .map_err(|(e, _)| e)
         }) {
             Ok(s) => s,
-            Err(e) => return Self::log_idle_stop(&creds, "connect", &e),
+            Err(e) => return Self::log_idle_stop(&creds, "connect", &imap_search::describe_error(&e)),
         };
 
         if let Err(e) = imap_search::select(&mut session, "INBOX") {
@@ -2996,14 +3121,14 @@ impl ImapClient {
             let handle = match session.idle() {
                 Ok(h) => h,
                 // Connection broken; the outer watcher reconnects.
-                Err(e) => return Self::log_idle_stop(&creds, "IDLE", &e),
+                Err(e) => return Self::log_idle_stop(&creds, "IDLE", &imap_search::describe_error(&e)),
             };
 
             // wait_with_timeout sends IDLE, blocks until mailbox change or timeout.
             let new_mail = match handle.wait_with_timeout(IDLE_TIMEOUT) {
                 Ok(WaitOutcome::MailboxChanged) => true,
                 Ok(WaitOutcome::TimedOut) => false, // keepalive — re-enter IDLE
-                Err(e) => return Self::log_idle_stop(&creds, "IDLE wait", &e),
+                Err(e) => return Self::log_idle_stop(&creds, "IDLE wait", &imap_search::describe_error(&e)),
             };
 
             if tx.blocking_send(new_mail).is_err() {
@@ -3072,8 +3197,8 @@ impl ImapClient {
     fn append_to_sent_blocking(creds: &ImapCredentials, raw: &[u8]) -> Result<()> {
         use imap::types::Flag;
 
-        let mut session =
-            Self::connect_sync(creds).map_err(|e| AppError::SyncError(format!("IMAP connect failed: {e}")))?;
+        let mut session = Self::connect_sync(creds)
+            .map_err(|e| AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e))))?;
 
         let folder = match Self::list_entries_blocking(&mut session) {
             Ok(entries) => select_sent_folder(&entries),
@@ -3084,7 +3209,12 @@ impl ImapClient {
 
         let append_result = session.append_with_flags(&folder, raw, &[Flag::Seen]);
         let _ = session.logout();
-        append_result.map_err(|e| AppError::SyncError(format!("IMAP APPEND to '{folder}' failed: {e}")))
+        append_result.map_err(|e| {
+            AppError::SyncError(format!(
+                "IMAP APPEND to '{folder}' failed: {}",
+                imap_search::describe_error(&e)
+            ))
+        })
     }
 }
 
@@ -3125,14 +3255,14 @@ fn uid_set(uids: &[u32]) -> String {
     uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
 }
 
-/// The search key a move checks its UID against, or `None` when the
-/// Message-ID is missing or cannot be searched for: the move then goes by UID
-/// alone, so a sender-controlled header cannot block the user's action. Pure.
-fn message_id_key(message_id_header: Option<&str>) -> Option<String> {
+/// The stored Message-ID a move checks its UID against, trimmed the way the
+/// sync stores it, or `None` when there is none: the move then goes by UID
+/// alone. Pure.
+fn expected_message_id(message_id_header: Option<&str>) -> Option<String> {
     message_id_header
         .map(str::trim)
         .filter(|h| !h.is_empty())
-        .and_then(imap_search::message_id_search_key)
+        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -3333,6 +3463,229 @@ mod tests {
             assert_eq!(plain_expunge_is_safe(&[7], &flagged), safe, "flagged {flagged:?}");
         }
         assert!(plain_expunge_is_safe(&[7, 8], &[8, 7]), "every flagged one is ours");
+    }
+
+    // ── a server slow to answer some commands ─────────────────────────────
+
+    /// A server that answers each command as `answer` says, once the command
+    /// has been sent; `{tag}` stands for that command's tag. `None` is a
+    /// command still running on the server when the client's read timeout
+    /// expires: with nothing to read, a read fails the way an expired
+    /// `SO_RCVTIMEO` does on Unix (`WouldBlock`, "os error 11" on Linux).
+    struct SlowServer {
+        answer: fn(&str) -> Option<String>,
+        sent: Arc<std::sync::Mutex<Vec<String>>>,
+        line: Vec<u8>,
+        input: std::collections::VecDeque<u8>,
+    }
+
+    impl std::io::Read for SlowServer {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.input.is_empty() {
+                return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+            }
+            let n = buf.len().min(self.input.len());
+            for (slot, byte) in buf.iter_mut().zip(self.input.drain(..n)) {
+                *slot = byte;
+            }
+            Ok(n)
+        }
+    }
+
+    impl std::io::Write for SlowServer {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.line.extend_from_slice(buf);
+            while let Some(end) = self.line.windows(2).position(|w| w == b"\r\n") {
+                let raw: Vec<u8> = self.line.drain(..end + 2).collect();
+                let line = String::from_utf8_lossy(&raw[..end]).into_owned();
+                let (tag, command) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+                if let Some(reply) = (self.answer)(command) {
+                    self.input.extend(reply.replace("{tag}", tag).into_bytes());
+                }
+                self.sent
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(command.to_string());
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A logged-in session on a [`SlowServer`], plus the commands it was sent
+    /// (tags stripped).
+    fn slow_session(
+        answer: fn(&str) -> Option<String>,
+    ) -> (imap::Session<SlowServer>, Arc<std::sync::Mutex<Vec<String>>>) {
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server = SlowServer {
+            answer,
+            sent: Arc::clone(&sent),
+            line: Vec::new(),
+            input: std::collections::VecDeque::new(),
+        };
+        match imap::Client::new(server).login("u", "p") {
+            Ok(session) => (session, sent),
+            Err((e, _)) => panic!("scripted login failed: {e}"),
+        }
+    }
+
+    /// What a quick server answers to the commands a move sends. UID 7 of the
+    /// selected folder is the message with `<a@example.com>`; moved, it gets
+    /// UID 42 in the target folder, whose next UID was 42, and another message
+    /// arrives there right after it.
+    fn move_reply(command: &str) -> String {
+        if command.starts_with("LOGIN") {
+            "{tag} OK Logged in.\r\n".to_string()
+        } else if command.starts_with("LIST") {
+            "* LIST () \"/\" \"INBOX\"\r\n\
+             * LIST () \"/\" \"Trash\"\r\n\
+             * LIST () \"/\" \"Junk\"\r\n\
+             * LIST () \"/\" \"Archive\"\r\n\
+             {tag} OK done\r\n"
+                .to_string()
+        } else if command.starts_with("SELECT") {
+            SELECTED.to_string()
+        } else if command.starts_with("CAPABILITY") {
+            "* CAPABILITY IMAP4rev1 MOVE\r\n{tag} OK done\r\n".to_string()
+        } else if command.starts_with("UID SEARCH") {
+            NO_HITS.to_string()
+        } else if command.starts_with("UID FETCH 7 ") {
+            identities_reply(&[(7, "<a@example.com>")])
+        } else if command.starts_with("STATUS") {
+            "* STATUS \"Target\" (UIDNEXT 42)\r\n{tag} OK done\r\n".to_string()
+        } else if command.starts_with("UID FETCH 42:* ") {
+            identities_reply(&[(42, "<a@example.com>"), (43, "<later@example.com>")])
+        } else if command.starts_with("UID MOVE") {
+            DONE.to_string()
+        } else {
+            "{tag} BAD unexpected command\r\n".to_string()
+        }
+    }
+
+    /// A server whose `HEADER` searches read every message of a large mailbox
+    /// and outlast the read timeout. Every other command answers at once.
+    fn slow_header_search(command: &str) -> Option<String> {
+        let header_search = command.starts_with("UID SEARCH") && command.contains("HEADER");
+        (!header_search).then(|| move_reply(command))
+    }
+
+    fn sent_commands(sent: &Arc<std::sync::Mutex<Vec<String>>>) -> Vec<String> {
+        sent.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    /// Issue #352: confirming a message as junk checked its UID with a `HEADER`
+    /// search before moving it, and a server that took longer than the read
+    /// timeout to answer failed the move with "IMAP SEARCH failed: Resource
+    /// temporarily unavailable (os error 11)".
+    #[test]
+    fn confirming_junk_moves_the_message_on_a_server_slow_to_search_headers() {
+        let (mut session, sent) = slow_session(slow_header_search);
+
+        let result = ImapClient::spam_uid_blocking(&mut session, &ImapFolder::Inbox, 7, Some("<a@example.com>"));
+
+        assert!(result.is_ok(), "got {result:?}");
+        let sent = sent_commands(&sent);
+        assert!(sent.contains(&"UID MOVE 7 \"Junk\"".to_string()), "sent: {sent:?}");
+    }
+
+    /// Archive and Trash check the UID the same way before moving.
+    #[test]
+    fn archiving_and_trashing_move_the_message_on_a_server_slow_to_search_headers() {
+        let message_id = Some("<a@example.com>");
+
+        let (mut session, sent) = slow_session(slow_header_search);
+        let archived = ImapClient::archive_uid_blocking(&mut session, &ImapFolder::Inbox, 7, message_id);
+        assert!(archived.is_ok(), "got {archived:?}");
+        let sent = sent_commands(&sent);
+        assert!(sent.contains(&"UID MOVE 7 \"Archive\"".to_string()), "sent: {sent:?}");
+
+        let (mut session, sent) = slow_session(slow_header_search);
+        let trashed = ImapClient::trash_uid_blocking(&mut session, &ImapFolder::Inbox, 7, message_id);
+        assert!(trashed.is_ok(), "got {trashed:?}");
+        let sent = sent_commands(&sent);
+        assert!(sent.contains(&"UID MOVE 7 \"Trash\"".to_string()), "sent: {sent:?}");
+    }
+
+    /// A moved message is found in its new folder without a search: among the
+    /// messages from the folder's `UIDNEXT` up, by Message-ID. A `HEADER`
+    /// search there would read the whole folder.
+    #[test]
+    fn a_moved_message_is_found_in_its_new_folder_on_a_server_slow_to_search_headers() {
+        let message_id = Some("<a@example.com>");
+
+        let (mut session, _) = slow_session(slow_header_search);
+        let junk = ImapClient::spam_uid_blocking(&mut session, &ImapFolder::Inbox, 7, message_id);
+        assert!(matches!(junk, Ok(Some(42))), "got {junk:?}");
+
+        let (mut session, _) = slow_session(slow_header_search);
+        let archive = ImapClient::archive_uid_blocking(&mut session, &ImapFolder::Inbox, 7, message_id);
+        assert!(
+            matches!(&archive, Ok((path, Some(42))) if path == "Archive"),
+            "got {archive:?}"
+        );
+
+        let (mut session, _) = slow_session(slow_header_search);
+        let trash = ImapClient::trash_uid_blocking(&mut session, &ImapFolder::Inbox, 7, message_id);
+        assert!(matches!(trash, Ok(Some(42))), "got {trash:?}");
+    }
+
+    /// The `STATUS` that prepares the lookup is not what the user asked for:
+    /// when it fails, the message still moves.
+    #[test]
+    fn a_failed_status_does_not_stop_the_move() {
+        let (mut session, sent) = slow_session(|command| {
+            if command.starts_with("STATUS") {
+                Some("{tag} NO [UNAVAILABLE] try later\r\n".to_string())
+            } else {
+                Some(move_reply(command))
+            }
+        });
+
+        let result = ImapClient::spam_uid_blocking(&mut session, &ImapFolder::Inbox, 7, Some("<a@example.com>"));
+
+        assert!(matches!(result, Ok(None)), "got {result:?}");
+        let sent = sent_commands(&sent);
+        assert!(sent.contains(&"UID MOVE 7 \"Junk\"".to_string()), "sent: {sent:?}");
+    }
+
+    /// The UID is checked before anything moves: one that now holds another
+    /// message, or none, is refused and nothing else is sent.
+    #[test]
+    fn a_move_is_refused_when_the_uid_now_holds_another_message_or_none() {
+        for held in [identities_reply(&[(7, "<other@example.com>")]), identities_reply(&[])] {
+            let (mut session, written) = recorded_session_answering(&[LISTED.to_string(), SELECTED.to_string(), held]);
+
+            let result = ImapClient::spam_uid_blocking(&mut session, &ImapFolder::Inbox, 7, Some("<a@example.com>"));
+
+            assert!(
+                matches!(&result, Err(AppError::SyncError(m)) if m.contains("changed on the server")),
+                "got {result:?}"
+            );
+            let sent = commands(&written);
+            assert!(
+                sent.last().is_some_and(|c| c.starts_with("UID FETCH 7 ")),
+                "sent: {sent:?}"
+            );
+        }
+    }
+
+    /// A move the server does not answer in time fails with a timeout, not
+    /// with the OS error behind it.
+    #[test]
+    fn a_move_the_server_does_not_answer_in_time_fails_with_a_timeout() {
+        let (mut session, _) = slow_session(|command| (!command.starts_with("UID MOVE")).then(|| move_reply(command)));
+
+        let result = ImapClient::spam_uid_blocking(&mut session, &ImapFolder::Inbox, 7, Some("<a@example.com>"));
+
+        match result {
+            Err(AppError::SyncError(message)) => {
+                assert_eq!(message, "IMAP MOVE to 'Junk' failed: timed out waiting for the server")
+            }
+            other => panic!("got {other:?}"),
+        }
     }
 
     // ── delete_forever_on_session ─────────────────────────────────────────
@@ -3704,25 +4057,20 @@ mod tests {
         );
     }
 
-    /// Trash, archive, spam and move check the UID against the Message-ID
-    /// first. One that cannot be searched for counts as unknown: the move goes
-    /// by UID alone, so a sender cannot block the user's action.
+    /// A move checks its UID against the stored Message-ID as the sync stored
+    /// it, trimmed. Without one, the UID is all there is to go by.
     #[test]
-    fn a_move_checks_the_uid_only_against_a_searchable_message_id() {
-        for (header, key) in [
+    fn a_move_expects_the_trimmed_stored_message_id() {
+        for (header, expected) in [
             (None, None),
             (Some("  "), None),
-            (Some("<m@example.com>\r\nz1 EXPUNGE"), None),
+            (Some(" <m@example.com> "), Some("<m@example.com>")),
             (
-                Some(" <m@example.com> "),
-                Some(r#"HEADER Message-ID "<m@example.com>""#),
-            ),
-            (
-                Some(r#"<"m"@example.com>"#),
-                Some(r#"HEADER Message-ID "<\"m\"@example.com>""#),
+                Some("<m@example.com>\r\nz1 EXPUNGE"),
+                Some("<m@example.com>\r\nz1 EXPUNGE"),
             ),
         ] {
-            assert_eq!(message_id_key(header).as_deref(), key, "{header:?}");
+            assert_eq!(expected_message_id(header).as_deref(), expected, "{header:?}");
         }
     }
 
@@ -3735,7 +4083,35 @@ mod tests {
         let stored = email.message_id.as_deref();
 
         assert!(stored.is_some_and(|id| id.contains("\r\n")), "stored {stored:?}");
-        assert_eq!(message_id_key(stored), None);
+        assert_eq!(stored.and_then(imap_search::message_id_search_key), None);
+    }
+
+    /// The UID check before a move compares the Message-ID and never sends it,
+    /// so one that decodes to a line break neither blocks the move nor reaches
+    /// the server.
+    #[test]
+    fn a_message_id_that_decodes_to_a_line_break_still_passes_the_uid_check() {
+        let encoded = "=?utf-8?q?<m@example.com>=0D=0Az1_EXPUNGE?=";
+        let raw = format!("From: a@example.com\r\nMessage-ID: {encoded}\r\n\r\nbody");
+        let (email, _) = ImapClient::parse_message(1, &fetched(&raw, Some(NOW))).unwrap();
+        let stored = expected_message_id(email.message_id.as_deref());
+        let (mut session, written) = recorded_session_answering(&[
+            LISTED.to_string(),
+            SELECTED.to_string(),
+            identities_reply(&[(7, encoded)]),
+            "* STATUS \"Junk\" (UIDNEXT 42)\r\n{tag} OK done\r\n".to_string(),
+            "* CAPABILITY IMAP4rev1 MOVE\r\n{tag} OK done\r\n".to_string(),
+            DONE.to_string(),
+            SELECTED.to_string(),
+            identities_reply(&[(42, encoded)]),
+        ]);
+
+        let result = ImapClient::spam_uid_blocking(&mut session, &ImapFolder::Inbox, 7, stored.as_deref());
+
+        assert!(matches!(result, Ok(Some(42))), "got {result:?}");
+        let sent = commands(&written);
+        assert!(sent.contains(&"UID MOVE 7 \"Junk\"".to_string()), "sent: {sent:?}");
+        assert!(!sent.iter().any(|c| c.contains("EXPUNGE")), "sent: {sent:?}");
     }
 
     #[test]
@@ -4335,6 +4711,44 @@ mod tests {
                 .push(timeout);
             Ok(())
         }
+    }
+
+    /// Each command sets the read timeout of its own reply: a content search
+    /// gets the long one, any other command the usual one back. Unchanged, the
+    /// socket is left alone.
+    #[test]
+    fn a_content_search_waits_longer_for_its_reply_than_other_commands() {
+        let timeouts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let stream = ImapStream::new(TimeoutRecordingStream {
+            script: std::io::Cursor::new(
+                b"a1 OK Logged in.\r\n\
+                  * SEARCH 3\r\na2 OK done\r\n\
+                  * SEARCH 3\r\na3 OK done\r\n\
+                  * SEARCH 3\r\na4 OK done\r\n\
+                  * SEARCH 3\r\na5 OK done\r\n"
+                    .to_vec(),
+            ),
+            timeouts: timeouts.clone(),
+        });
+        let mut session = match imap::Client::new(stream).login("u", "p") {
+            Ok(session) => session,
+            Err((e, _)) => panic!("scripted login failed: {e}"),
+        };
+
+        for query in [
+            "HEADER Message-ID \"<a@example.com>\"",
+            ATTACHMENT_SEARCH_QUERY,
+            "SINCE 01-Jan-2026 UNDELETED",
+            "UID 3",
+        ] {
+            assert_eq!(imap_search::uid_search(&mut session, query).expect(query), vec![3]);
+        }
+
+        let recorded = timeouts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(recorded, vec![Some(CONTENT_SEARCH_TIMEOUT), Some(IO_TIMEOUT)]);
     }
 
     /// imap 2.4.1's `wait_with_timeout` resets the socket read timeout to
