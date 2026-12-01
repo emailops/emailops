@@ -1157,6 +1157,8 @@ mod tests {
             password: "app-password".into(),
             smtp_host: "smtp.example.com".into(),
             smtp_port: 465,
+            smtp_security: crate::sync::imap::SmtpSecurity::Auto,
+            smtp_auth: true,
         }
     }
 

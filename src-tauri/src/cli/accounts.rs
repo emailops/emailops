@@ -131,6 +131,8 @@ async fn add_account(session: &CliSession, provider: AddProvider) -> Result<()> 
                 username: identity.username,
                 password,
                 smtp_port,
+                smtp_security: crate::sync::imap::SmtpSecurity::Auto,
+                smtp_auth: true,
             };
             crate::services::accounts::add_imap_account(&session.db, &identity.email, credentials, name, ts).await?
         }

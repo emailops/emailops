@@ -243,6 +243,49 @@ impl ImapTlsMode {
     }
 }
 
+/// The lettre TLS mode for an account's SMTP connection. Every TLS mode is
+/// built with `TlsParameters::new(host)`, which verifies the certificate and
+/// that it was issued for `host`; there is no mode that skips either check.
+fn smtp_tls(security: SmtpSecurity, host: &str, port: u16) -> Result<lettre::transport::smtp::client::Tls> {
+    use lettre::transport::smtp::client::{Tls, TlsParameters};
+
+    let verified = || {
+        TlsParameters::new(host.to_string()).map_err(|e| AppError::SyncError(format!("SMTP relay init failed: {e}")))
+    };
+    Ok(match security {
+        // Before the choice existed: 465 is SMTPS, anything else (587, 25)
+        // greets in clear text and must upgrade.
+        SmtpSecurity::Auto if port == 465 => Tls::Wrapper(verified()?),
+        SmtpSecurity::Auto => Tls::Required(verified()?),
+        SmtpSecurity::Tls => Tls::Wrapper(verified()?),
+        // Required, never opportunistic: a server that does not offer STARTTLS
+        // is an error, so a stripped STARTTLS cannot downgrade the session.
+        SmtpSecurity::StartTls => Tls::Required(verified()?),
+        SmtpSecurity::Unencrypted => Tls::None,
+    })
+}
+
+/// The one SMTP transport both the connection test and sending use.
+fn smtp_transport(creds: &ImapCredentials) -> Result<lettre::AsyncSmtpTransport<lettre::Tokio1Executor>> {
+    use lettre::transport::smtp::authentication::Credentials;
+    use lettre::{AsyncSmtpTransport, Tokio1Executor};
+
+    let tls = smtp_tls(creds.smtp_security, &creds.smtp_host, creds.smtp_port)?;
+    // `builder_dangerous` is lettre's plain builder: it is only "dangerous"
+    // until `.tls(...)` sets the mode chosen above.
+    let builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&creds.smtp_host)
+        .port(creds.smtp_port)
+        .tls(tls);
+    // With credentials set lettre always runs AUTH, and fails on a relay that
+    // offers none ("No compatible authentication mechanism was found").
+    let builder = if creds.smtp_auth {
+        builder.credentials(Credentials::new(creds.username.clone(), creds.password.clone()))
+    } else {
+        builder
+    };
+    Ok(builder.build())
+}
+
 /// Read the clear-text greeting and issue `STARTTLS`, leaving `stream` at the
 /// point where the TLS handshake starts. Never falls back to clear text: a
 /// server that refuses STARTTLS is an error, so the password is not sent
@@ -395,6 +438,20 @@ impl<S: imap::extensions::idle::SetReadTimeout> imap::extensions::idle::SetReadT
     }
 }
 
+/// How an account's SMTP connection is secured (issue #351). `Auto` is the
+/// rule every account followed before the choice existed: 465 is SMTPS (TLS on
+/// connect), any other port must upgrade with STARTTLS. Every TLS mode checks
+/// the certificate against `smtp_host`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SmtpSecurity {
+    #[default]
+    Auto,
+    Tls,
+    StartTls,
+    Unencrypted,
+}
+
 /// Credentials for an IMAP account (stored in keychain as JSON). Wiped from
 /// memory on drop, so the password does not linger in freed heap.
 #[derive(Clone, serde::Serialize, serde::Deserialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
@@ -405,6 +462,19 @@ pub struct ImapCredentials {
     pub password: String,
     pub smtp_host: String,
     pub smtp_port: u16,
+    /// Absent from credentials saved before issue #351: they keep `Auto`.
+    #[serde(default)]
+    #[zeroize(skip)]
+    pub smtp_security: SmtpSecurity,
+    /// Whether SMTP logs in with `username`/`password`. A relay that accepts
+    /// mail from its own network offers no AUTH at all. Absent from older
+    /// credentials, which always logged in.
+    #[serde(default = "smtp_auth_default")]
+    pub smtp_auth: bool,
+}
+
+fn smtp_auth_default() -> bool {
+    true
 }
 
 /// Hand-written so a stray `{:?}` cannot print the account password. Host, port
@@ -419,6 +489,8 @@ impl std::fmt::Debug for ImapCredentials {
             .field("password", &crate::models::Redacted(!self.password.is_empty()))
             .field("smtp_host", &self.smtp_host)
             .field("smtp_port", &self.smtp_port)
+            .field("smtp_security", &self.smtp_security)
+            .field("smtp_auth", &self.smtp_auth)
             .finish()
     }
 }
@@ -1376,23 +1448,7 @@ impl ImapClient {
 
     /// Test SMTP connectivity by connecting and issuing EHLO.
     pub async fn test_smtp(&self) -> Result<()> {
-        use lettre::transport::smtp::authentication::Credentials;
-        use lettre::{AsyncSmtpTransport, Tokio1Executor};
-
-        let creds = Credentials::new(self.credentials.username.clone(), self.credentials.password.clone());
-        // Port 465 = SMTPS (TLS on connect); anything else (e.g. 587) = STARTTLS.
-        // Using relay() on a STARTTLS port causes an immediate TLS handshake against
-        // a server that's still in plain-text mode, which hangs until timeout.
-        let builder = if self.credentials.smtp_port == 465 {
-            AsyncSmtpTransport::<Tokio1Executor>::relay(&self.credentials.smtp_host)
-        } else {
-            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&self.credentials.smtp_host)
-        }
-        .map_err(|e| AppError::SyncError(format!("SMTP relay init failed: {e}")))?;
-
-        let mailer: AsyncSmtpTransport<Tokio1Executor> =
-            builder.credentials(creds).port(self.credentials.smtp_port).build();
-
+        let mailer = smtp_transport(&self.credentials)?;
         mailer
             .test_connection()
             .await
@@ -2940,20 +2996,9 @@ impl ImapClient {
     }
 
     async fn smtp_send(&self, email: lettre::Message) -> Result<()> {
-        use lettre::transport::smtp::authentication::Credentials;
-        use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
+        use lettre::AsyncTransport;
 
-        let creds = Credentials::new(self.credentials.username.clone(), self.credentials.password.clone());
-        let mailer = if self.credentials.smtp_port == 465 {
-            AsyncSmtpTransport::<Tokio1Executor>::relay(&self.credentials.smtp_host)
-        } else {
-            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&self.credentials.smtp_host)
-        }
-        .map_err(|e| AppError::SyncError(format!("SMTP relay init failed: {e}")))?
-        .credentials(creds)
-        .port(self.credentials.smtp_port)
-        .build();
-
+        let mailer = smtp_transport(&self.credentials)?;
         mailer
             .send(email)
             .await
@@ -3069,6 +3114,127 @@ mod tests {
         // Plain IMAP port and Proton Mail Bridge's default greet in clear text.
         assert_eq!(ImapTlsMode::for_port(143), ImapTlsMode::StartTls);
         assert_eq!(ImapTlsMode::for_port(1143), ImapTlsMode::StartTls);
+    }
+
+    // ── SMTP transport (issue #351) ─────────────────────────────────────────
+
+    #[test]
+    fn smtp_tls_follows_the_accounts_choice_and_auto_keeps_the_port_rule() {
+        let cases = [
+            (SmtpSecurity::Auto, 465, "Wrapper"),
+            (SmtpSecurity::Auto, 587, "Required"),
+            (SmtpSecurity::Auto, 25, "Required"),
+            (SmtpSecurity::Tls, 2465, "Wrapper"),
+            (SmtpSecurity::StartTls, 465, "Required"),
+            (SmtpSecurity::Unencrypted, 25, "None"),
+        ];
+        for (security, port, expected) in cases {
+            let tls = smtp_tls(security, "smtp.example.com", port).unwrap();
+            assert_eq!(format!("{tls:?}"), expected, "{security:?} on port {port}");
+        }
+    }
+
+    #[test]
+    fn credentials_saved_before_the_smtp_options_keep_auto_and_log_in() {
+        let json = r#"{"host":"imap.example.com","port":993,"username":"u","password":"p",
+                       "smtp_host":"smtp.example.com","smtp_port":587}"#;
+        let creds: ImapCredentials = serde_json::from_str(json).unwrap();
+        assert_eq!(creds.smtp_security, SmtpSecurity::Auto);
+        assert!(creds.smtp_auth);
+    }
+
+    /// A scripted SMTP relay on loopback that offers neither STARTTLS nor AUTH,
+    /// like an ISP's port-25 relay that takes mail from its own network.
+    /// Returns its port and the command verbs it received.
+    async fn plaintext_relay() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut lines = BufReader::new(read).lines();
+            write.write_all(b"220 relay.test ESMTP\r\n").await.unwrap();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let verb = line.split(' ').next().unwrap_or_default().to_ascii_uppercase();
+                log.lock().unwrap().push(verb.clone());
+                let reply: &[u8] = match verb.as_str() {
+                    "EHLO" => b"250-relay.test\r\n250 8BITMIME\r\n",
+                    "DATA" => {
+                        write.write_all(b"354 end with <CRLF>.<CRLF>\r\n").await.unwrap();
+                        while let Ok(Some(body_line)) = lines.next_line().await {
+                            if body_line == "." {
+                                break;
+                            }
+                        }
+                        b"250 queued\r\n"
+                    }
+                    "QUIT" => b"221 bye\r\n",
+                    "STARTTLS" | "AUTH" => b"502 not offered\r\n",
+                    _ => b"250 ok\r\n",
+                };
+                write.write_all(reply).await.unwrap();
+            }
+        });
+        (port, seen)
+    }
+
+    fn smtp_relay_client(smtp_port: u16, smtp_security: SmtpSecurity, smtp_auth: bool) -> ImapClient {
+        ImapClient::new(
+            ImapCredentials {
+                host: "127.0.0.1".to_string(),
+                port: 993,
+                username: "relay-user".to_string(),
+                password: "not-a-real-secret".to_string(),
+                smtp_host: "127.0.0.1".to_string(),
+                smtp_port,
+                smtp_security,
+                smtp_auth,
+            },
+            "sender@example.com".to_string(),
+            "Sender".to_string(),
+            "acc-relay".to_string(),
+        )
+    }
+
+    /// Issue #351: the connection test picked TLS from the port and always
+    /// logged in, so a relay without TLS or AUTH could never pass it.
+    #[tokio::test]
+    async fn smtp_test_reaches_a_relay_without_tls_or_auth_when_the_account_says_so() {
+        let (port, _seen) = plaintext_relay().await;
+        let client = smtp_relay_client(port, SmtpSecurity::Unencrypted, false);
+
+        client
+            .test_smtp()
+            .await
+            .unwrap_or_else(|e| panic!("connection test failed: {e}"));
+    }
+
+    /// Sending goes through the same transport as the connection test.
+    #[tokio::test]
+    async fn smtp_send_delivers_through_a_relay_without_tls_or_auth() {
+        let (port, seen) = plaintext_relay().await;
+        let client = smtp_relay_client(port, SmtpSecurity::Unencrypted, false);
+        let message = lettre::Message::builder()
+            .from("sender@example.com".parse().unwrap())
+            .to("rcpt@example.com".parse().unwrap())
+            .subject("relay check")
+            .body("hello".to_string())
+            .unwrap();
+
+        client
+            .smtp_send(message)
+            .await
+            .unwrap_or_else(|e| panic!("send failed: {e}"));
+
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            seen.iter().any(|v| v == "MAIL") && seen.iter().any(|v| v == "DATA"),
+            "{seen:?}"
+        );
     }
 
     /// In-memory stream: reads come from a scripted server, writes are captured.
@@ -3650,6 +3816,8 @@ mod tests {
                 password: "p".to_string(),
                 smtp_host: "smtp.example.com".to_string(),
                 smtp_port: 587,
+                smtp_security: SmtpSecurity::Auto,
+                smtp_auth: true,
             },
             "u@example.com".to_string(),
             "U".to_string(),
@@ -3675,6 +3843,8 @@ mod tests {
                 password: "p".to_string(),
                 smtp_host: "smtp.example.com".to_string(),
                 smtp_port: 587,
+                smtp_security: SmtpSecurity::Auto,
+                smtp_auth: true,
             },
             "u@example.com".to_string(),
             "U".to_string(),
@@ -3696,6 +3866,8 @@ mod tests {
                 password: "p".to_string(),
                 smtp_host: "smtp.example.com".to_string(),
                 smtp_port: 587,
+                smtp_security: SmtpSecurity::Auto,
+                smtp_auth: true,
             },
             "u@example.com".to_string(),
             "U".to_string(),
@@ -3862,6 +4034,8 @@ mod tests {
                 password: "pw".to_string(),
                 smtp_host: "smtp.example.com".to_string(),
                 smtp_port: 587,
+                smtp_security: SmtpSecurity::Auto,
+                smtp_auth: true,
             },
             "user@example.com".to_string(),
             "User".to_string(),
@@ -4063,6 +4237,8 @@ mod tests {
                 password: "p".to_string(),
                 smtp_host: "smtp.example.com".to_string(),
                 smtp_port: 587,
+                smtp_security: SmtpSecurity::Auto,
+                smtp_auth: true,
             },
             "u@example.com".to_string(),
             "U".to_string(),
@@ -4397,6 +4573,8 @@ mod tests {
             password: "not-a-real-secret".to_string(),
             smtp_host: "127.0.0.1".to_string(),
             smtp_port: 587,
+            smtp_security: SmtpSecurity::Auto,
+            smtp_auth: true,
         };
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
 

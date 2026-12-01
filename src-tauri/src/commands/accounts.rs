@@ -113,6 +113,8 @@ pub async fn test_imap_connection(
         password,
         smtp_host,
         smtp_port,
+        smtp_security: crate::sync::imap::SmtpSecurity::Auto,
+        smtp_auth: true,
     };
     services::accounts::test_imap_connection(credentials).await
 }
@@ -163,6 +165,8 @@ pub async fn update_imap_credentials(
         password,
         smtp_host,
         smtp_port,
+        smtp_security: crate::sync::imap::SmtpSecurity::Auto,
+        smtp_auth: true,
     };
 
     // Verify credentials work before saving.
@@ -195,6 +199,8 @@ pub async fn add_imap_account(
         password,
         smtp_host,
         smtp_port,
+        smtp_security: crate::sync::imap::SmtpSecurity::Auto,
+        smtp_auth: true,
     };
     let account = services::accounts::add_imap_account(
         &state.db,
