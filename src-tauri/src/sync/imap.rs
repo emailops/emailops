@@ -265,11 +265,23 @@ fn smtp_tls(security: SmtpSecurity, host: &str, port: u16) -> Result<lettre::tra
     })
 }
 
+/// Refuse SMTP options that would send the password in clear: logging in over
+/// a connection without TLS. lettre would run AUTH PLAIN/LOGIN on it as is.
+pub fn check_smtp_options(creds: &ImapCredentials) -> Result<()> {
+    if creds.smtp_security == SmtpSecurity::Unencrypted && creds.smtp_auth {
+        return Err(AppError::InvalidInput(
+            "SMTP without encryption cannot log in, the password would be sent in clear. Choose SSL/TLS or STARTTLS, or turn off SMTP authentication.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// The one SMTP transport both the connection test and sending use.
 fn smtp_transport(creds: &ImapCredentials) -> Result<lettre::AsyncSmtpTransport<lettre::Tokio1Executor>> {
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{AsyncSmtpTransport, Tokio1Executor};
 
+    check_smtp_options(creds)?;
     let tls = smtp_tls(creds.smtp_security, &creds.smtp_host, creds.smtp_port)?;
     // `builder_dangerous` is lettre's plain builder: it is only "dangerous"
     // until `.tls(...)` sets the mode chosen above.
@@ -450,6 +462,25 @@ pub enum SmtpSecurity {
     Tls,
     StartTls,
     Unencrypted,
+}
+
+impl SmtpSecurity {
+    pub const ALL: [SmtpSecurity; 4] = [Self::Auto, Self::Tls, Self::StartTls, Self::Unencrypted];
+
+    /// The value stored in `imap_account_settings.smtp_security`, the same
+    /// one serde writes to the keychain and sends to the frontend.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Tls => "tls",
+            Self::StartTls => "starttls",
+            Self::Unencrypted => "unencrypted",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
 }
 
 /// Credentials for an IMAP account (stored in keychain as JSON). Wiped from
@@ -3134,6 +3165,18 @@ mod tests {
         }
     }
 
+    // The DB column and the keychain JSON must spell the modes the same way.
+    #[test]
+    fn smtp_security_db_value_matches_its_serde_value() {
+        for security in SmtpSecurity::ALL {
+            assert_eq!(
+                serde_json::to_string(&security).unwrap(),
+                format!("\"{}\"", security.as_str())
+            );
+            assert_eq!(SmtpSecurity::parse(security.as_str()), Some(security));
+        }
+    }
+
     #[test]
     fn credentials_saved_before_the_smtp_options_keep_auto_and_log_in() {
         let json = r#"{"host":"imap.example.com","port":993,"username":"u","password":"p",
@@ -3198,6 +3241,18 @@ mod tests {
             "Sender".to_string(),
             "acc-relay".to_string(),
         )
+    }
+
+    /// Logging in without encryption would send the password in clear, so
+    /// the transport refuses it before connecting, for the test and for sending.
+    // A tokio test only because lettre's connection pool needs a runtime to build.
+    #[tokio::test]
+    async fn smtp_transport_refuses_a_login_over_an_unencrypted_connection() {
+        let client = smtp_relay_client(25, SmtpSecurity::Unencrypted, true);
+
+        let result = smtp_transport(&client.credentials);
+
+        assert!(matches!(result, Err(AppError::InvalidInput(_))), "{result:?}");
     }
 
     /// Issue #351: the connection test picked TLS from the port and always

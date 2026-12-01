@@ -3,7 +3,7 @@ use tauri::{AppHandle, State};
 use crate::models::error::AppError;
 use crate::models::{Account, AccountColor, AccountSentCount, AccountSettings, AccountSignature, SignatureInput};
 use crate::services;
-use crate::sync::imap::ImapCredentials;
+use crate::sync::imap::{ImapCredentials, SmtpSecurity};
 use crate::AppState;
 
 #[tauri::command]
@@ -105,6 +105,8 @@ pub async fn test_imap_connection(
     password: String,
     smtp_host: String,
     smtp_port: u16,
+    smtp_security: SmtpSecurity,
+    smtp_auth: bool,
 ) -> Result<(), AppError> {
     let credentials = ImapCredentials {
         host,
@@ -113,8 +115,8 @@ pub async fn test_imap_connection(
         password,
         smtp_host,
         smtp_port,
-        smtp_security: crate::sync::imap::SmtpSecurity::Auto,
-        smtp_auth: true,
+        smtp_security,
+        smtp_auth,
     };
     services::accounts::test_imap_connection(credentials).await
 }
@@ -143,6 +145,8 @@ pub async fn update_imap_credentials(
     password: String,
     smtp_host: String,
     smtp_port: u16,
+    smtp_security: SmtpSecurity,
+    smtp_auth: bool,
 ) -> Result<(), AppError> {
     // Ensure the account exists and is IMAP
     let accounts = services::accounts::list_accounts(&state.db)?;
@@ -165,8 +169,8 @@ pub async fn update_imap_credentials(
         password,
         smtp_host,
         smtp_port,
-        smtp_security: crate::sync::imap::SmtpSecurity::Auto,
-        smtp_auth: true,
+        smtp_security,
+        smtp_auth,
     };
 
     // Verify credentials work before saving.
@@ -188,6 +192,8 @@ pub async fn add_imap_account(
     password: String,
     smtp_host: String,
     smtp_port: u16,
+    smtp_security: SmtpSecurity,
+    smtp_auth: bool,
     display_name: Option<String>,
     sync_from_timestamp: Option<i64>,
 ) -> Result<Account, AppError> {
@@ -199,8 +205,8 @@ pub async fn add_imap_account(
         password,
         smtp_host,
         smtp_port,
-        smtp_security: crate::sync::imap::SmtpSecurity::Auto,
-        smtp_auth: true,
+        smtp_security,
+        smtp_auth,
     };
     let account = services::accounts::add_imap_account(
         &state.db,

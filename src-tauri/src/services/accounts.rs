@@ -3,12 +3,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use uuid::Uuid;
 
+use crate::db::accounts::ImapSettingsRow;
 use crate::db::Database;
 use crate::models::error::{AppError, Result};
 use crate::models::{Account, AccountColor, AccountSentCount, OAuthTokens};
 use crate::services::logger;
 use crate::sync::gmail::GmailClient;
-use crate::sync::imap::{ImapClient, ImapCredentials};
+use crate::sync::imap::{ImapClient, ImapCredentials, SmtpSecurity};
 use crate::sync::oauth::{self, OAuthConfig};
 use crate::sync::outlook::OutlookClient;
 use crate::sync::provider::EmailProvider;
@@ -682,6 +683,19 @@ fn delete_tokens(account_id: &str) -> Result<()> {
 
 const IMAP_KEYRING_PREFIX: &str = "emailops-imap";
 
+/// The non-secret part of `creds`, as mirrored in `imap_account_settings`.
+fn settings_row(creds: &ImapCredentials) -> ImapSettingsRow {
+    ImapSettingsRow {
+        imap_host: creds.host.clone(),
+        imap_port: creds.port,
+        imap_username: creds.username.clone(),
+        smtp_host: creds.smtp_host.clone(),
+        smtp_port: creds.smtp_port,
+        smtp_security: creds.smtp_security,
+        smtp_auth: creds.smtp_auth,
+    }
+}
+
 pub fn get_imap_credentials(account_id: &str) -> Result<ImapCredentials> {
     if use_dev_tokens() {
         let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
@@ -702,6 +716,7 @@ pub fn get_imap_credentials(account_id: &str) -> Result<ImapCredentials> {
 }
 
 pub fn store_imap_credentials(account_id: &str, creds: &ImapCredentials) -> Result<()> {
+    crate::sync::imap::check_smtp_options(creds)?;
     let json = serde_json::to_string(creds)?;
     if use_dev_tokens() {
         let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
@@ -710,14 +725,7 @@ pub fn store_imap_credentials(account_id: &str, creds: &ImapCredentials) -> Resu
             .ok_or_else(|| AppError::KeyringError("DB not initialized for dev credential storage".to_string()))?;
         // Mirror non-secret fields to imap_account_settings so the re-auth
         // dialog can pre-fill them even if dev_imap_creds is later cleared.
-        db.upsert_imap_settings(
-            account_id,
-            &creds.host,
-            creds.port,
-            &creds.username,
-            &creds.smtp_host,
-            creds.smtp_port,
-        )?;
+        db.upsert_imap_settings(account_id, &settings_row(creds))?;
         return db.store_dev_imap_creds(account_id, &json);
     }
     super::secrets_vault::set(IMAP_KEYRING_PREFIX, account_id, &json)?;
@@ -726,14 +734,7 @@ pub fn store_imap_credentials(account_id: &str, creds: &ImapCredentials) -> Resu
     // we record settings for an account whose password we couldn't save.
     let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
     if let Some(db) = db_ref.as_ref() {
-        db.upsert_imap_settings(
-            account_id,
-            &creds.host,
-            creds.port,
-            &creds.username,
-            &creds.smtp_host,
-            creds.smtp_port,
-        )?;
+        db.upsert_imap_settings(account_id, &settings_row(creds))?;
     }
     Ok(())
 }
@@ -751,6 +752,8 @@ pub struct ImapEditSettings {
     pub username: String,
     pub smtp_host: String,
     pub smtp_port: u16,
+    pub smtp_security: SmtpSecurity,
+    pub smtp_auth: bool,
     /// Whether a usable password is stored. The password itself is deliberately
     /// NOT included: the dialog only needs to know whether to say "leave blank
     /// to keep the current password", and shipping the plaintext secret to the
@@ -780,14 +783,7 @@ pub fn load_imap_settings_for_edit(db: &Arc<Database>, account_id: &str) -> Resu
             // A failure here is not fatal (the settings are already in hand) but
             // must not be silent — a mirror that never gets written is exactly
             // what leaves the re-auth dialog empty later on.
-            if let Err(e) = db.upsert_imap_settings(
-                account_id,
-                &creds.host,
-                creds.port,
-                &creds.username,
-                &creds.smtp_host,
-                creds.smtp_port,
-            ) {
+            if let Err(e) = db.upsert_imap_settings(account_id, &settings_row(&creds)) {
                 crate::services::logger::log(
                     "error",
                     "account",
@@ -800,6 +796,8 @@ pub fn load_imap_settings_for_edit(db: &Arc<Database>, account_id: &str) -> Resu
                 username: std::mem::take(&mut creds.username),
                 smtp_host: std::mem::take(&mut creds.smtp_host),
                 smtp_port: creds.smtp_port,
+                smtp_security: creds.smtp_security,
+                smtp_auth: creds.smtp_auth,
                 has_password: true,
                 keychain_error: None,
             })
@@ -818,15 +816,23 @@ pub fn load_imap_settings_for_edit(db: &Arc<Database>, account_id: &str) -> Resu
                 AppError::KeyringError(_) => Some(e.to_string()),
                 _ => None,
             };
-            let settings = db.get_imap_settings(account_id)?;
-            let (host, port, username, smtp_host, smtp_port) =
-                settings.unwrap_or_else(|| (String::new(), 993, String::new(), String::new(), 465));
+            let settings = db.get_imap_settings(account_id)?.unwrap_or_else(|| ImapSettingsRow {
+                imap_host: String::new(),
+                imap_port: 993,
+                imap_username: String::new(),
+                smtp_host: String::new(),
+                smtp_port: 465,
+                smtp_security: SmtpSecurity::Auto,
+                smtp_auth: true,
+            });
             Ok(ImapEditSettings {
-                host,
-                port,
-                username,
-                smtp_host,
-                smtp_port,
+                host: settings.imap_host,
+                port: settings.imap_port,
+                username: settings.imap_username,
+                smtp_host: settings.smtp_host,
+                smtp_port: settings.smtp_port,
+                smtp_security: settings.smtp_security,
+                smtp_auth: settings.smtp_auth,
                 has_password: false,
                 keychain_error,
             })
@@ -881,14 +887,7 @@ pub fn backfill_imap_settings(db: &Arc<Database>) {
         }
         match get_imap_credentials(&account.id) {
             Ok(creds) => {
-                if let Err(e) = db.upsert_imap_settings(
-                    &account.id,
-                    &creds.host,
-                    creds.port,
-                    &creds.username,
-                    &creds.smtp_host,
-                    creds.smtp_port,
-                ) {
+                if let Err(e) = db.upsert_imap_settings(&account.id, &settings_row(&creds)) {
                     crate::services::logger::log(
                         "error",
                         "account",
@@ -1600,6 +1599,71 @@ mod tests {
         );
     }
 
+    // Issue #351: the dialog must show the SMTP security and login choice that
+    // is stored, from the keychain blob or, when that is unreadable, the mirror.
+    #[test]
+    fn imap_edit_settings_carry_the_smtp_security_and_login_choice() {
+        let _seam = seam_test_lock();
+        let _guard = CRED_STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        bind_credential_db(&db);
+        let account = imap_account("acct-relay", "hello@example.com");
+        let creds = ImapCredentials {
+            host: "imap.example.com".into(),
+            port: 993,
+            username: "hello@example.com".into(),
+            password: "app-password".into(),
+            smtp_host: "smtp.example.com".into(),
+            smtp_port: 25,
+            smtp_security: crate::sync::imap::SmtpSecurity::Unencrypted,
+            smtp_auth: false,
+        };
+        persist_imap_account(&db, &account, &creds).expect("persist should succeed");
+
+        let from_keychain = load_imap_settings_for_edit(&db, "acct-relay").expect("settings load");
+        keychain::install(Arc::new(FailingKeychain));
+        secrets_vault::reset_for_testing();
+        force_keychain_creds_for_testing(true);
+        let from_mirror = load_imap_settings_for_edit(&db, "acct-relay");
+        force_keychain_creds_for_testing(false);
+        keychain::install(Arc::new(keychain::InMemoryKeychain::new()));
+        secrets_vault::reset_for_testing();
+        let from_mirror = from_mirror.expect("the mirror must answer when the keychain errors");
+
+        for settings in [from_keychain, from_mirror] {
+            assert_eq!(settings.smtp_security, crate::sync::imap::SmtpSecurity::Unencrypted);
+            assert!(!settings.smtp_auth);
+        }
+    }
+
+    // Logging in over unencrypted SMTP would send the password in clear: such
+    // credentials are never stored, and the account row is rolled back.
+    #[test]
+    fn persist_imap_account_refuses_a_login_over_unencrypted_smtp() {
+        let _guard = CRED_STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        bind_credential_db(&db);
+        let account = imap_account("acct-clear", "hello@example.com");
+        let creds = ImapCredentials {
+            host: "imap.example.com".into(),
+            port: 993,
+            username: "hello@example.com".into(),
+            password: "app-password".into(),
+            smtp_host: "smtp.example.com".into(),
+            smtp_port: 25,
+            smtp_security: crate::sync::imap::SmtpSecurity::Unencrypted,
+            smtp_auth: true,
+        };
+
+        let err = persist_imap_account(&db, &account, &creds).expect_err("a clear-text login must be refused");
+
+        assert!(
+            matches!(err, AppError::InvalidInput(_)),
+            "expected InvalidInput, got {err:?}"
+        );
+        assert!(db.get_account("acct-clear").expect("get_account").is_none());
+    }
+
     // The re-auth dialog only ever needs to know *whether* a password exists —
     // shipping the plaintext one to the webview put a live credential in the
     // same renderer that displays untrusted email HTML.
@@ -1732,12 +1796,12 @@ mod tests {
         let resolved = get_imap_credentials("imap-split").expect("credentials must resolve");
         assert_eq!(resolved.username, "alex", "the login belongs in the credential store");
 
-        let (_, _, mirrored_username, _, _) = db
+        let mirrored = db
             .get_imap_settings("imap-split")
             .expect("get_imap_settings")
             .expect("settings row must exist");
         assert_eq!(
-            mirrored_username, "alex",
+            mirrored.imap_username, "alex",
             "the DB mirror must keep the login, not the address"
         );
     }

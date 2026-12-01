@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use emailops_lib::ai::provider::FakeAiProvider;
+use emailops_lib::db::accounts::ImapSettingsRow;
 use emailops_lib::db::emails::list::ListPlan;
 use emailops_lib::db::Database;
 use emailops_lib::models::error::AppError;
@@ -22,6 +23,7 @@ use emailops_lib::models::{Account, AccountColor, Email, SaveDraftRequest};
 use emailops_lib::services::background_tasks::{BackgroundTask, FakeDispatcher, TaskDispatcher};
 use emailops_lib::services::emails::{compose_draft, pull_provider_drafts, ComposeInput};
 use emailops_lib::services::task_queue::TaskQueue;
+use emailops_lib::sync::imap::SmtpSecurity;
 use emailops_lib::sync::provider::{
     AttachmentInfo, EmailAttachment, EmailCategory, EmailProvider, ExtraMailbox, FakeEmailProvider, MessageRef,
 };
@@ -175,9 +177,18 @@ fn two_imap_accounts_can_share_a_login_username() {
     db.insert_account(&first).expect("insert first");
     db.insert_account(&second).expect("insert second");
 
-    db.upsert_imap_settings("imap-1", "imap.example.com", 993, "alex", "smtp.example.com", 465)
+    let shared_login = ImapSettingsRow {
+        imap_host: "imap.example.com".to_string(),
+        imap_port: 993,
+        imap_username: "alex".to_string(),
+        smtp_host: "smtp.example.com".to_string(),
+        smtp_port: 465,
+        smtp_security: SmtpSecurity::Auto,
+        smtp_auth: true,
+    };
+    db.upsert_imap_settings("imap-1", &shared_login)
         .expect("settings for first");
-    db.upsert_imap_settings("imap-2", "imap.example.com", 993, "alex", "smtp.example.com", 465)
+    db.upsert_imap_settings("imap-2", &shared_login)
         .expect("settings for second");
 
     let list = db.list_accounts().expect("list");
@@ -187,11 +198,11 @@ fn two_imap_accounts_can_share_a_login_username() {
     assert!(emails.contains(&"sales@example.de"));
 
     for id in ["imap-1", "imap-2"] {
-        let (_, _, username, _, _) = db
+        let settings = db
             .get_imap_settings(id)
             .expect("get_imap_settings")
             .expect("settings row");
-        assert_eq!(username, "alex", "each account keeps the shared login");
+        assert_eq!(settings.imap_username, "alex", "each account keeps the shared login");
     }
 }
 

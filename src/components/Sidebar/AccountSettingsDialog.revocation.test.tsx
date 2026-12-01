@@ -9,6 +9,8 @@ import type { Account } from '@/types';
 import { AccountSettingsDialog } from './AccountSettingsDialog';
 
 const api = vi.hoisted(() => ({
+  // The dialog's shared Select reads the platform at import.
+  currentPlatform: () => 'linux',
   getAccountSettings: vi.fn(),
   getImapSettings: vi.fn(),
   setAccountSettings: vi.fn(),

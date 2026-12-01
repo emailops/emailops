@@ -115,6 +115,11 @@ export async function addAccount(provider: 'gmail' | 'outlook', syncFromTimestam
   return invoke('add_account', { provider, syncFromTimestamp });
 }
 
+/** How an IMAP account's SMTP connection is secured (`SmtpSecurity` in
+ *  `src-tauri/src/sync/imap.rs`). `auto` is the port rule: 465 = SSL/TLS,
+ *  any other port = STARTTLS. Every TLS mode verifies the server's name. */
+export type SmtpSecurity = 'auto' | 'tls' | 'starttls' | 'unencrypted';
+
 export interface ImapAccountConfig {
   /** The account's own address: the `From` on outgoing mail, and what every
    *  "is this me?" comparison keys on. Not necessarily the server login. */
@@ -125,6 +130,9 @@ export interface ImapAccountConfig {
   password: string;
   smtpHost: string;
   smtpPort: number;
+  smtpSecurity: SmtpSecurity;
+  /** Whether SMTP logs in with the username and password. Never with `unencrypted`. */
+  smtpAuth: boolean;
   displayName?: string;
   syncFromTimestamp?: number | null;
 }
@@ -139,6 +147,8 @@ export async function testImapConnection(
     password: config.password,
     smtpHost: config.smtpHost,
     smtpPort: config.smtpPort,
+    smtpSecurity: config.smtpSecurity,
+    smtpAuth: config.smtpAuth,
   });
 }
 
@@ -151,6 +161,8 @@ export async function addImapAccount(config: ImapAccountConfig): Promise<Account
     password: config.password,
     smtpHost: config.smtpHost,
     smtpPort: config.smtpPort,
+    smtpSecurity: config.smtpSecurity,
+    smtpAuth: config.smtpAuth,
     displayName: config.displayName ?? null,
     syncFromTimestamp: config.syncFromTimestamp ?? null,
   });
@@ -163,6 +175,8 @@ export interface ImapCredentialsView {
   password: string;
   smtpHost: string;
   smtpPort: number;
+  smtpSecurity: SmtpSecurity;
+  smtpAuth: boolean;
 }
 
 /** Server settings for the re-auth dialog.
@@ -202,6 +216,8 @@ export async function updateImapCredentials(accountId: string, credentials: Imap
     password: credentials.password,
     smtpHost: credentials.smtpHost,
     smtpPort: credentials.smtpPort,
+    smtpSecurity: credentials.smtpSecurity,
+    smtpAuth: credentials.smtpAuth,
   });
 }
 
