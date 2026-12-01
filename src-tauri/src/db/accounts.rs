@@ -1,14 +1,22 @@
 use crate::db::Database;
 use crate::models::error::Result;
 use crate::models::{Account, AccountColor, AccountSentCount, SyncStatus};
+use crate::sync::imap::SmtpSecurity;
 use rusqlite::{params, OptionalExtension};
 
 const ACCOUNT_COLUMNS: &str = "id, provider, email, name, created_at, sort_order, enabled, sync_from_timestamp, color";
 
-/// `(imap_host, imap_port, imap_username, smtp_host, smtp_port)` as stored in
-/// `imap_account_settings`. Aliased so the `get_imap_settings` return type
-/// reads as `Option<ImapSettingsRow>` instead of a five-element tuple.
-pub type ImapSettingsRow = (String, u16, String, String, u16);
+/// The non-secret IMAP/SMTP settings mirrored in `imap_account_settings`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImapSettingsRow {
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub imap_username: String,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_security: SmtpSecurity,
+    pub smtp_auth: bool,
+}
 
 fn row_to_account(row: &rusqlite::Row) -> rusqlite::Result<Account> {
     Ok(Account {
@@ -33,6 +41,19 @@ fn parse_account_color(row: &rusqlite::Row, idx: usize) -> rusqlite::Result<Acco
             idx,
             rusqlite::types::Type::Text,
             format!("unknown account colour '{raw}'").into(),
+        )
+    })
+}
+
+/// `smtp_security` is CHECK-constrained, so an unknown value means a newer
+/// build wrote it; fail the read rather than guess how to connect.
+fn parse_smtp_security(row: &rusqlite::Row, idx: usize) -> rusqlite::Result<SmtpSecurity> {
+    let raw: String = row.get(idx)?;
+    SmtpSecurity::parse(&raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            idx,
+            rusqlite::types::Type::Text,
+            format!("unknown SMTP security '{raw}'").into(),
         )
     })
 }
@@ -381,55 +402,52 @@ impl Database {
     // smtp-port even when the keychain entry is missing, so the user only has
     // to re-enter their password.
 
-    pub fn upsert_imap_settings(
-        &self,
-        account_id: &str,
-        imap_host: &str,
-        imap_port: u16,
-        imap_username: &str,
-        smtp_host: &str,
-        smtp_port: u16,
-    ) -> Result<()> {
+    pub fn upsert_imap_settings(&self, account_id: &str, settings: &ImapSettingsRow) -> Result<()> {
         let conn = self.connection();
         conn.execute(
             "INSERT INTO imap_account_settings
-                 (account_id, imap_host, imap_port, imap_username, smtp_host, smtp_port)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 (account_id, imap_host, imap_port, imap_username, smtp_host, smtp_port, smtp_security, smtp_auth)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(account_id) DO UPDATE SET
                  imap_host = excluded.imap_host,
                  imap_port = excluded.imap_port,
                  imap_username = excluded.imap_username,
                  smtp_host = excluded.smtp_host,
-                 smtp_port = excluded.smtp_port",
+                 smtp_port = excluded.smtp_port,
+                 smtp_security = excluded.smtp_security,
+                 smtp_auth = excluded.smtp_auth",
             params![
                 account_id,
-                imap_host,
-                imap_port as i64,
-                imap_username,
-                smtp_host,
-                smtp_port as i64,
+                settings.imap_host,
+                settings.imap_port as i64,
+                settings.imap_username,
+                settings.smtp_host,
+                settings.smtp_port as i64,
+                settings.smtp_security.as_str(),
+                settings.smtp_auth,
             ],
         )?;
         Ok(())
     }
 
-    /// Returns `(host, port, username, smtp_host, smtp_port)` if a row exists.
     pub fn get_imap_settings(&self, account_id: &str) -> Result<Option<ImapSettingsRow>> {
         let conn = self.reader();
         let result = conn.query_row(
-            "SELECT imap_host, imap_port, imap_username, smtp_host, smtp_port
+            "SELECT imap_host, imap_port, imap_username, smtp_host, smtp_port, smtp_security, smtp_auth
              FROM imap_account_settings WHERE account_id = ?1",
             params![account_id],
             |row| {
                 let imap_port_i64: i64 = row.get(1)?;
                 let smtp_port_i64: i64 = row.get(4)?;
-                Ok((
-                    row.get::<_, String>(0)?,
-                    imap_port_i64.clamp(0, u16::MAX as i64) as u16,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    smtp_port_i64.clamp(0, u16::MAX as i64) as u16,
-                ))
+                Ok(ImapSettingsRow {
+                    imap_host: row.get(0)?,
+                    imap_port: imap_port_i64.clamp(0, u16::MAX as i64) as u16,
+                    imap_username: row.get(2)?,
+                    smtp_host: row.get(3)?,
+                    smtp_port: smtp_port_i64.clamp(0, u16::MAX as i64) as u16,
+                    smtp_security: parse_smtp_security(row, 5)?,
+                    smtp_auth: row.get(6)?,
+                })
             },
         );
         match result {
@@ -651,5 +669,63 @@ mod color_tests {
     fn setting_the_colour_of_a_missing_account_reports_it() {
         let db = Database::new_for_testing().unwrap();
         assert!(!db.set_account_color("missing", AccountColor::Cyan).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod imap_settings_tests {
+    use super::ImapSettingsRow;
+    use crate::db::Database;
+    use crate::sync::imap::SmtpSecurity;
+
+    fn settings(smtp_security: SmtpSecurity, smtp_auth: bool) -> ImapSettingsRow {
+        ImapSettingsRow {
+            imap_host: "imap.example.com".to_string(),
+            imap_port: 993,
+            imap_username: "relay-user".to_string(),
+            smtp_host: "smtp.example.com".to_string(),
+            smtp_port: 25,
+            smtp_security,
+            smtp_auth,
+        }
+    }
+
+    // A row mirrored before the SMTP options existed keeps today's behaviour.
+    #[test]
+    fn a_row_written_before_the_smtp_options_reads_as_auto_with_login() {
+        let db = Database::new_for_testing().unwrap();
+        db.seed_test_account("a");
+        db.connection()
+            .execute(
+                "INSERT INTO imap_account_settings (account_id, imap_host, imap_port, imap_username, smtp_host, smtp_port)
+                 VALUES ('a', 'imap.example.com', 993, 'relay-user', 'smtp.example.com', 587)",
+                [],
+            )
+            .unwrap();
+
+        let row = db.get_imap_settings("a").unwrap().unwrap();
+
+        assert_eq!(row.smtp_security, SmtpSecurity::Auto);
+        assert!(row.smtp_auth);
+    }
+
+    #[test]
+    fn the_mirror_keeps_the_smtp_security_and_login_choice() {
+        let db = Database::new_for_testing().unwrap();
+        db.seed_test_account("a");
+
+        db.upsert_imap_settings("a", &settings(SmtpSecurity::Unencrypted, false))
+            .unwrap();
+        assert_eq!(
+            db.get_imap_settings("a").unwrap(),
+            Some(settings(SmtpSecurity::Unencrypted, false))
+        );
+
+        db.upsert_imap_settings("a", &settings(SmtpSecurity::StartTls, true))
+            .unwrap();
+        assert_eq!(
+            db.get_imap_settings("a").unwrap(),
+            Some(settings(SmtpSecurity::StartTls, true))
+        );
     }
 }

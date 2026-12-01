@@ -247,7 +247,7 @@ fn load_mail_targets(db: &Database) -> Vec<MailHost> {
         }
     };
     mail_probe_targets(&accounts, &|account_id| match db.get_imap_settings(account_id) {
-        Ok(settings) => settings.map(|(host, port, ..)| (host, port)),
+        Ok(settings) => settings.map(|s| (s.imap_host, s.imap_port)),
         Err(e) => {
             crate::services::logger::log(
                 "error",
@@ -567,8 +567,19 @@ mod executor_tests {
             color: crate::models::AccountColor::Blue,
         };
         db.insert_account(&imap).expect("insert imap");
-        db.upsert_imap_settings("a1", "imap.example.com", 993, "a1", "smtp.example.com", 465)
-            .expect("imap settings");
+        db.upsert_imap_settings(
+            "a1",
+            &crate::db::accounts::ImapSettingsRow {
+                imap_host: "imap.example.com".to_string(),
+                imap_port: 993,
+                imap_username: "a1".to_string(),
+                smtp_host: "smtp.example.com".to_string(),
+                smtp_port: 465,
+                smtp_security: crate::sync::imap::SmtpSecurity::Auto,
+                smtp_auth: true,
+            },
+        )
+        .expect("imap settings");
         imap.id = "a2".to_string();
         imap.provider = "gmail".to_string();
         imap.email = "a2@example.com".to_string();

@@ -1,6 +1,7 @@
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Select } from '@/components/shared/Select';
 import * as api from '@/lib/api';
 import { ACCOUNT_COLORS, accountColorSwatchClass } from '@/lib/colors';
 import { errorText } from '@/lib/errors';
@@ -123,6 +124,8 @@ export function AccountSettingsDialog({
   const [imapPassword, setImapPassword] = useState('');
   const [smtpHost, setSmtpHost] = useState('');
   const [smtpPort, setSmtpPort] = useState<number>(465);
+  const [smtpSecurity, setSmtpSecurity] = useState<api.SmtpSecurity>('auto');
+  const [smtpAuth, setSmtpAuth] = useState(true);
   const [showImapPassword, setShowImapPassword] = useState(false);
   const [imapDirty, setImapDirty] = useState(false);
   const [imapTesting, setImapTesting] = useState(false);
@@ -168,6 +171,8 @@ export function AccountSettingsDialog({
           setImapPassword('');
           setSmtpHost(s.smtpHost);
           setSmtpPort(s.smtpPort);
+          setSmtpSecurity(s.smtpSecurity);
+          setSmtpAuth(s.smtpAuth);
           setImapDirty(false);
           setImapHasStoredPassword(s.hasPassword);
           if (s.hasPassword) {
@@ -210,6 +215,8 @@ export function AccountSettingsDialog({
         password: imapPassword,
         smtpHost,
         smtpPort,
+        smtpSecurity,
+        smtpAuth,
       });
       setImapTestStatus('ok');
       setImapTestMessage('Connection succeeded.');
@@ -219,7 +226,7 @@ export function AccountSettingsDialog({
     } finally {
       setImapTesting(false);
     }
-  }, [imapHost, imapPort, imapUsername, imapPassword, smtpHost, smtpPort]);
+  }, [imapHost, imapPort, imapUsername, imapPassword, smtpHost, smtpPort, smtpSecurity, smtpAuth]);
 
   const toggleCategory = useCallback((id: string) => {
     setSelectedCategories((prev) => {
@@ -284,6 +291,8 @@ export function AccountSettingsDialog({
           password: imapPassword,
           smtpHost,
           smtpPort,
+          smtpSecurity,
+          smtpAuth,
         });
         setImapDirty(false);
       }
@@ -313,6 +322,8 @@ export function AccountSettingsDialog({
     imapPassword,
     smtpHost,
     smtpPort,
+    smtpSecurity,
+    smtpAuth,
     senderName,
     initialSenderName,
     color,
@@ -600,6 +611,52 @@ export function AccountSettingsDialog({
                           className="mt-1 w-full rounded-lg border border-gray-300 bg-white text-gray-900 placeholder:text-gray-400 px-3 py-2 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
                         />
                       </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-medium text-gray-700">
+                        {t('modal:imapAccount.smtpSecurity')}
+                      </span>
+                      <div className="mt-1">
+                        <Select<api.SmtpSecurity>
+                          value={smtpSecurity}
+                          options={[
+                            { value: 'auto', label: t('modal:imapAccount.smtpSecurityAuto') },
+                            { value: 'tls', label: t('modal:imapAccount.smtpSecurityTls') },
+                            { value: 'starttls', label: t('modal:imapAccount.smtpSecurityStartTls') },
+                            { value: 'unencrypted', label: t('modal:imapAccount.smtpSecurityUnencrypted') },
+                          ]}
+                          onChange={(value) => {
+                            setSmtpSecurity(value);
+                            // A login over an unencrypted connection would send the
+                            // password in clear; the backend refuses it.
+                            if (value === 'unencrypted') setSmtpAuth(false);
+                            markImapDirty();
+                          }}
+                          ariaLabel={t('modal:imapAccount.smtpSecurity')}
+                          fullWidth
+                          testId="smtp-security"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="flex items-center gap-2 text-xs text-gray-700" htmlFor="smtp-auth">
+                        <input
+                          id="smtp-auth"
+                          type="checkbox"
+                          checked={smtpAuth}
+                          disabled={smtpSecurity === 'unencrypted'}
+                          onChange={(e) => {
+                            setSmtpAuth(e.target.checked);
+                            markImapDirty();
+                          }}
+                        />
+                        {t('modal:imapAccount.smtpAuth')}
+                      </label>
+                      {smtpSecurity === 'unencrypted' && (
+                        <p className="mt-1 text-xs text-gray-500">{t('modal:imapAccount.smtpAuthUnencryptedHint')}</p>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-3">

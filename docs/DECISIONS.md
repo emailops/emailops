@@ -5172,3 +5172,27 @@ minute for a week, and a throttled first sync sent all its failures back each mi
 a limit most syncs never reach; the slowdown only applies once Gmail says so. *Recording
 the last attempt in a new column* — the schedule from the first failure and the retry count
 needs no migration. *A cap on failed retries per sync* — the schedule already bounds them.
+
+## 2026-12-01 — SMTP security and login are chosen per IMAP account; never a login in clear
+
+**Decision:** An IMAP account has `smtp_security` (`auto` | `tls` | `starttls` |
+`unencrypted`) and `smtp_auth` (whether SMTP logs in), stored in the keychain credentials and
+mirrored in `imap_account_settings` (migration V046, `NOT NULL DEFAULT 'auto'` / `1`).
+`auto` is the rule every account followed before: 465 is SMTPS, any other port must
+upgrade with STARTTLS. Every TLS mode verifies the certificate and that it was issued for
+the SMTP host; there is no option to skip either check. `unencrypted` together with a login
+is refused when testing, storing and sending (`check_smtp_options`), and the dialogs turn
+the login off when the user picks no encryption. The connection test and sending build
+the same transport (`smtp_transport`).
+**Context:** Issue #351: an ISP's relay on port 25 accepts mail from the provider's own
+network without a login, and its certificate names another host. The transport picked TLS
+from the port and always set credentials, so lettre always ran AUTH, which fails on a
+relay that offers none. lettre runs AUTH PLAIN/LOGIN over a plain connection as is.
+**Rejected:** *Opportunistic STARTTLS* — with the name check on, it fails on the same
+certificate mismatch, and a stripped STARTTLS downgrades it to clear text without notice.
+*Skipping certificate or name verification* — it was not offered: it is a security
+decision. *An "expected certificate name" field (connect to one host, check the certificate
+against another)* — it keeps both checks but moves the trust to a name the user types;
+left out for now, the relay works with `unencrypted` and no login. *Allowing a login over
+`unencrypted` with a warning, or only to localhost* — the password would travel in clear
+(or depend on the host check); no reported setup needs it.

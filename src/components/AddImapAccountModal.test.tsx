@@ -20,6 +20,9 @@ vi.mock('react-i18next', () => ({
 const api = vi.hoisted(() => ({
   addImapAccount: vi.fn(),
   testImapConnection: vi.fn(),
+  // The shared Select reads the platform at import; anything but macOS or
+  // Windows renders its own popup, which the tests below click through.
+  currentPlatform: () => 'linux',
 }));
 vi.mock('@/lib/api', () => api);
 
@@ -104,6 +107,56 @@ describe('AddImapAccountModal address and login', () => {
 
     expect(api.addImapAccount).toHaveBeenCalledWith(
       expect.objectContaining({ email: 'alex@example.de', username: 'alex@example.de' }),
+    );
+  });
+});
+
+function chooseSmtpSecurity(label: string) {
+  const trigger = container.querySelector<HTMLButtonElement>('[data-testid="add-imap-smtp-security"]');
+  if (!trigger) throw new Error('SMTP security select not rendered');
+  act(() => trigger.click());
+  const option = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
+    (o) => o.textContent === label,
+  );
+  if (!option) throw new Error(`SMTP security option "${label}" not rendered`);
+  act(() => option.click());
+}
+
+// Issue #351: an ISP relay on port 25 needs a chosen TLS mode and no login.
+describe('AddImapAccountModal SMTP security and login', () => {
+  it('keeps the port rule and the login by default', async () => {
+    fillForm({ email: 'alex@example.de' });
+
+    await clickButton('Test Connection');
+    await clickButton('Add Account');
+
+    const expected = expect.objectContaining({ smtpSecurity: 'auto', smtpAuth: true });
+    expect(api.testImapConnection).toHaveBeenCalledWith(expected);
+    expect(api.addImapAccount).toHaveBeenCalledWith(expected);
+  });
+
+  it('sends no login when the box is unticked, keeping the chosen TLS mode', async () => {
+    fillForm({ email: 'alex@example.de' });
+    chooseSmtpSecurity('modal:imapAccount.smtpSecurityStartTls');
+    act(() => field('add-imap-smtp-auth').click());
+
+    await clickButton('Test Connection');
+
+    expect(api.testImapConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ smtpSecurity: 'starttls', smtpAuth: false }),
+    );
+  });
+
+  it('turns the login off and locks it when the connection is unencrypted', async () => {
+    fillForm({ email: 'alex@example.de' });
+
+    chooseSmtpSecurity('modal:imapAccount.smtpSecurityUnencrypted');
+
+    expect(field('add-imap-smtp-auth').checked).toBe(false);
+    expect(field('add-imap-smtp-auth').disabled).toBe(true);
+    await clickButton('Test Connection');
+    expect(api.testImapConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ smtpSecurity: 'unencrypted', smtpAuth: false }),
     );
   });
 });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { addImapAccount, type ImapAccountConfig, testImapConnection } from '@/lib/api';
+import { Select } from '@/components/shared/Select';
+import { addImapAccount, type ImapAccountConfig, type SmtpSecurity, testImapConnection } from '@/lib/api';
 import { errorText } from '@/lib/errors';
 import { useOverlay } from '@/stores/overlayStore';
 import type { Account } from '@/types';
@@ -46,6 +47,8 @@ export function AddImapAccountModal({ onSuccess, onCancel }: Props) {
   const [password, setPassword] = useState('');
   const [smtpHost, setSmtpHost] = useState('');
   const [smtpPort, setSmtpPort] = useState(587);
+  const [smtpSecurity, setSmtpSecurity] = useState<SmtpSecurity>('auto');
+  const [smtpAuth, setSmtpAuth] = useState(true);
   const [displayName, setDisplayName] = useState('');
 
   const [testStatus, setTestStatus] = useState<TestStatus>('idle');
@@ -70,6 +73,16 @@ export function AddImapAccountModal({ onSuccess, onCancel }: Props) {
     setPort(p.imapPort);
     if (p.smtpHost) setSmtpHost(p.smtpHost);
     setSmtpPort(p.smtpPort);
+    setSmtpSecurity('auto');
+    setSmtpAuth(true);
+    resetTest();
+  }
+
+  // Logging in without encryption would send the password in clear; the
+  // backend refuses it, so the form turns the login off with the encryption.
+  function chooseSmtpSecurity(value: SmtpSecurity) {
+    setSmtpSecurity(value);
+    if (value === 'unencrypted') setSmtpAuth(false);
     resetTest();
   }
 
@@ -99,6 +112,8 @@ export function AddImapAccountModal({ onSuccess, onCancel }: Props) {
         password,
         smtpHost: smtpHost.trim(),
         smtpPort,
+        smtpSecurity,
+        smtpAuth,
       });
       setTestStatus('ok');
     } catch (err) {
@@ -121,6 +136,8 @@ export function AddImapAccountModal({ onSuccess, onCancel }: Props) {
         password,
         smtpHost: smtpHost.trim(),
         smtpPort,
+        smtpSecurity,
+        smtpAuth,
         displayName: displayName.trim() || undefined,
       };
       const account = await addImapAccount(config);
@@ -254,6 +271,40 @@ export function AddImapAccountModal({ onSuccess, onCancel }: Props) {
                 max={65535}
                 className="w-full bg-white border border-gray-300 rounded px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-blue-500"
               />
+            </div>
+            <div className="col-span-2">
+              <span className="block text-xs text-gray-600 mb-1">{t('modal:imapAccount.smtpSecurity')}</span>
+              <Select<SmtpSecurity>
+                value={smtpSecurity}
+                options={[
+                  { value: 'auto', label: t('modal:imapAccount.smtpSecurityAuto') },
+                  { value: 'tls', label: t('modal:imapAccount.smtpSecurityTls') },
+                  { value: 'starttls', label: t('modal:imapAccount.smtpSecurityStartTls') },
+                  { value: 'unencrypted', label: t('modal:imapAccount.smtpSecurityUnencrypted') },
+                ]}
+                onChange={chooseSmtpSecurity}
+                ariaLabel={t('modal:imapAccount.smtpSecurity')}
+                fullWidth
+                testId="add-imap-smtp-security"
+              />
+            </div>
+            <div className="col-span-2">
+              <label className="flex items-center gap-2 text-xs text-gray-700" htmlFor="add-imap-smtp-auth">
+                <input
+                  id="add-imap-smtp-auth"
+                  type="checkbox"
+                  checked={smtpAuth}
+                  disabled={smtpSecurity === 'unencrypted'}
+                  onChange={(e) => {
+                    setSmtpAuth(e.target.checked);
+                    resetTest();
+                  }}
+                />
+                {t('modal:imapAccount.smtpAuth')}
+              </label>
+              {smtpSecurity === 'unencrypted' && (
+                <p className="text-gray-500 text-xs mt-1">{t('modal:imapAccount.smtpAuthUnencryptedHint')}</p>
+              )}
             </div>
             <div className="col-span-2">
               <label className="block text-xs text-gray-600 mb-1">{t('modal:imapAccount.displayName')}</label>
