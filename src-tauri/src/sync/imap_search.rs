@@ -112,7 +112,10 @@ fn select_outcome(outcome: std::result::Result<(), imap::Error>) -> Result<bool>
     match outcome {
         Ok(()) => Ok(true),
         Err(imap::Error::No(reason)) if !reason.starts_with('[') || reason.starts_with("[NONEXISTENT]") => Ok(false),
-        Err(e) => Err(AppError::SyncError(format!("IMAP SELECT failed: {e}"))),
+        Err(e) => Err(AppError::SyncError(format!(
+            "IMAP SELECT failed: {}",
+            describe_error(&e)
+        ))),
     }
 }
 
@@ -147,6 +150,38 @@ pub(crate) fn examine_uid_validity<T: Read + Write>(
         .run_command_and_read_response(format!("EXAMINE {quoted}"))
         .map_err(|e| AppError::SyncError(format!("IMAP EXAMINE failed: {}", describe_error(&e))))?;
     Ok(parse_uid_validity(&raw))
+}
+
+/// The `UIDNEXT` of a mailbox that is not the selected one: every UID the
+/// mailbox hands out from now on is at least this (RFC 3501 §2.3.1.1). `None`
+/// when the reply does not carry it. Raw for the same reason as [`select`].
+pub(crate) fn status_uid_next<T: Read + Write>(
+    session: &mut imap::Session<T>,
+    mailbox_name: &str,
+) -> Result<Option<u32>> {
+    let quoted = quote_mailbox("STATUS", mailbox_name)?;
+    let raw = session
+        .run_command_and_read_response(format!("STATUS {quoted} (UIDNEXT)"))
+        .map_err(|e| AppError::SyncError(format!("IMAP STATUS failed: {}", describe_error(&e))))?;
+    Ok(parse_status_uid_next(&raw))
+}
+
+/// The `UIDNEXT` value of the `* STATUS` line of a raw response. It is read
+/// from the last parenthesised list of the line, the attribute list: a quoted
+/// mailbox name before it may hold anything.
+fn parse_status_uid_next(raw: &[u8]) -> Option<u32> {
+    String::from_utf8_lossy(raw).lines().find_map(|line| {
+        let rest = strip_keyword(line.strip_prefix('*')?.trim_start(), "STATUS")?;
+        let (_, attributes) = rest.rsplit_once('(')?;
+        let mut words = attributes.trim_end().trim_end_matches(')').split_whitespace();
+        while let Some(name) = words.next() {
+            let value = words.next()?;
+            if name.eq_ignore_ascii_case("UIDNEXT") {
+                return value.parse().ok();
+            }
+        }
+        None
+    })
 }
 
 /// Find the `[UIDVALIDITY n]` response code among the untagged lines of a
@@ -290,6 +325,24 @@ fn quote_mailbox(command: &str, mailbox_name: &str) -> Result<String> {
             "IMAP {command} rejected: mailbox name contains a line break or NUL"
         ))
     })
+}
+
+/// Whether `command_line` is a `SEARCH` / `UID SEARCH` on message content: a
+/// key the server can only answer by reading the messages (RFC 3501 §6.4.4:
+/// `BCC`, `BODY`, `CC`, `FROM`, `HEADER`, `SUBJECT`, `TEXT`, `TO`), unlike
+/// flags, dates, sizes and UIDs, which its index holds.
+pub(crate) fn is_content_search(command_line: &[u8]) -> bool {
+    const CONTENT_KEYS: [&str; 8] = ["BCC", "BODY", "CC", "FROM", "HEADER", "SUBJECT", "TEXT", "TO"];
+    let first_line = command_line.split(|&b| b == b'\n').next().unwrap_or_default();
+    let line = String::from_utf8_lossy(first_line);
+    // The first word is the tag.
+    let mut words = line.split_whitespace().skip(1);
+    let mut command = words.next();
+    if command.is_some_and(|w| w.eq_ignore_ascii_case("UID")) {
+        command = words.next();
+    }
+    command.is_some_and(|w| w.eq_ignore_ascii_case("SEARCH"))
+        && words.any(|w| CONTENT_KEYS.iter().any(|key| w.eq_ignore_ascii_case(key)))
 }
 
 /// The `UID SEARCH` key that finds a message by its `Message-ID` header.
@@ -656,10 +709,7 @@ pub(crate) fn describe_error(e: &imap::Error) -> String {
         // How an expired socket timeout surfaces: WouldBlock on Unix ("os
         // error 11" on Linux), TimedOut on Windows.
         imap::Error::Io(io) if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
-            format!(
-                "timed out after {} s waiting for the server",
-                super::imap::IO_TIMEOUT.as_secs()
-            )
+            "timed out waiting for the server".to_string()
         }
         _ => e.to_string(),
     }
@@ -1770,6 +1820,44 @@ mod tests {
         assert_eq!(describe_error(&imap::Error::ConnectionLost), "Connection Lost");
     }
 
+    /// A content key makes the server read the messages; flags, dates, sizes
+    /// and UIDs are in its index.
+    #[test]
+    fn content_searches_are_told_from_the_rest() {
+        for (line, content) in [
+            ("a2 UID SEARCH HEADER Message-ID \"<a@example.com>\"\r\n", true),
+            (
+                "a3 UID SEARCH OR HEADER Content-Type \"multipart/mixed\" HEADER Content-Type \"application/\"\r\n",
+                true,
+            ),
+            ("a4 uid search since 01-Jan-2026 undeleted body \"x\"\r\n", true),
+            ("a5 SEARCH TEXT invoice\r\n", true),
+            ("a6 UID SEARCH SINCE 01-Jan-2026 UNDELETED\r\n", false),
+            ("a7 UID SEARCH UID 7\r\n", false),
+            ("a8 UID SEARCH DELETED\r\n", false),
+            ("a9 UID FETCH 7 (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])\r\n", false),
+            ("a10 UID MOVE 7 \"Header\"\r\n", false),
+            ("", false),
+        ] {
+            assert_eq!(is_content_search(line.as_bytes()), content, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn the_uidnext_of_a_status_reply_is_read_from_its_attribute_list() {
+        for (raw, expected) in [
+            ("* STATUS \"Junk\" (UIDNEXT 42)\r\n", Some(42)),
+            ("* STATUS Junk (MESSAGES 3 UIDNEXT 42)\r\n", Some(42)),
+            ("* status \"A (UIDNEXT 9) B\" (uidnext 42)\r\n", Some(42)),
+            ("* 3 EXISTS\r\n* STATUS \"Junk\" (UIDNEXT 42)\r\n", Some(42)),
+            ("* STATUS \"Junk\" (MESSAGES 3)\r\n", None),
+            ("* STATUS \"Junk\" (UIDNEXT x)\r\n", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_status_uid_next(raw.as_bytes()), expected, "{raw:?}");
+        }
+    }
+
     /// An expired socket read timeout is `WouldBlock` on Unix — "Resource
     /// temporarily unavailable (os error 11)" on Linux, issue #352 — and
     /// `TimedOut` on Windows. Either is reported as the timeout it is.
@@ -1778,7 +1866,7 @@ mod tests {
         for kind in [std::io::ErrorKind::WouldBlock, std::io::ErrorKind::TimedOut] {
             assert_eq!(
                 describe_error(&imap::Error::Io(std::io::Error::from(kind))),
-                "timed out after 15 s waiting for the server",
+                "timed out waiting for the server",
                 "{kind:?}"
             );
         }
