@@ -1098,6 +1098,10 @@ pub async fn sync_account_with_provider(
     let (exhausted, retryable): (Vec<_>, Vec<_>) = failed_emails_to_retry
         .into_iter()
         .partition(|(_, retry_count, failed_at)| failed_download_exhausted(*retry_count, *failed_at, now));
+    let retryable: Vec<_> = retryable
+        .into_iter()
+        .filter(|(_, retry_count, failed_at)| failed_download_due(*retry_count, *failed_at, now))
+        .collect();
 
     for (id, count, _) in &exhausted {
         emit_account_log(
@@ -1686,13 +1690,31 @@ const MAX_EXTRA_MAILBOX_EMAILS: u32 = 500;
 /// Tries a failed download gets before it can be given up on.
 const MAX_RETRY_COUNT: i32 = 3;
 
-/// How long after its first failure a download can be given up on. Retries run
-/// on consecutive syncs, so a count alone would be spent in minutes by an outage.
+/// How long after its first failure a download can be given up on. The first
+/// retries come within hours (see [`failed_download_due`]), so a count alone
+/// could be spent by one outage.
 const FAILED_DOWNLOAD_RETRY_WINDOW_SECS: i64 = 7 * 24 * 60 * 60;
 
 /// Pure: whether a failed download has had its tries and its time.
 fn failed_download_exhausted(retry_count: i32, failed_at: i64, now: i64) -> bool {
     retry_count >= MAX_RETRY_COUNT && now - failed_at >= FAILED_DOWNLOAD_RETRY_WINDOW_SECS
+}
+
+/// Pure: whether a failed download's next retry is due. Counted from the first
+/// failure: the next sync, then 10 minutes, an hour, six hours, and a day more
+/// for each retry after that. Retrying on every sync cost one download a
+/// minute for the whole give-up window, and after a rate-limited first sync it
+/// sent every failed message back to the provider each minute.
+fn failed_download_due(retry_count: i32, failed_at: i64, now: i64) -> bool {
+    const HOUR: i64 = 60 * 60;
+    let wait = match retry_count {
+        ..=0 => 0,
+        1 => 10 * 60,
+        2 => HOUR,
+        3 => 6 * HOUR,
+        n => 6 * HOUR + i64::from(n - 3) * 24 * HOUR,
+    };
+    now - failed_at >= wait
 }
 
 /// How long a folder pass keeps its position for a download that fails. Long
@@ -3372,12 +3394,13 @@ fn spawn_chunk_fetch(
 ///
 /// Throttling is already handled *reactively* by the providers themselves:
 /// Gmail and Outlook both retry 429s with exponential backoff and honour
-/// `Retry-After`, and Gmail gates the account when the hint outlasts its max
-/// backoff. This delay only exists to avoid provoking that during a large first
-/// sync, so it is derived from each provider's own limit instead of being one
-/// flat guess for everybody — which is what it used to be: a 2 s pause after
-/// every 20 messages, i.e. ~17 minutes of pure sleeping in a 10k-message
-/// backfill, on providers whose quota never needed it.
+/// `Retry-After`, Gmail gates the account when the hint outlasts its max
+/// backoff and adds a growing pause to an account's next batches once one
+/// meets the per-user rate limit. This delay only exists to avoid provoking
+/// that during a large first sync, so it is derived from each provider's own
+/// limit instead of being one flat guess for everybody — which is what it used
+/// to be: a 2 s pause after every 20 messages, i.e. ~17 minutes of pure
+/// sleeping in a 10k-message backfill, on providers whose quota never needed it.
 ///
 /// - **Gmail** — 250 quota units per user per second, `messages.get` costs 5,
 ///   so a 20-message batch is 100 units. 500 ms holds a sustained backfill at
@@ -5572,6 +5595,126 @@ mod failed_download_tests {
         assert!(!failed_download_exhausted(MAX_RETRY_COUNT - 1, window_ago, now));
         assert!(!failed_download_exhausted(MAX_RETRY_COUNT, now - 60, now));
         assert!(failed_download_exhausted(MAX_RETRY_COUNT, window_ago, now));
+    }
+
+    /// Each retry waits longer after the first failure: the next sync, then
+    /// 10 minutes, an hour, six hours, and a day more for every retry after.
+    #[test]
+    fn a_failed_download_is_retried_on_a_growing_schedule() {
+        const MIN: i64 = 60;
+        const HOUR: i64 = 60 * MIN;
+        const DAY: i64 = 24 * HOUR;
+        let failed_at = 1_800_000_000;
+        let cases = [
+            (0, 0),
+            (1, 10 * MIN),
+            (2, HOUR),
+            (3, 6 * HOUR),
+            (4, 6 * HOUR + DAY),
+            (5, 6 * HOUR + 2 * DAY),
+        ];
+        for (retry_count, wait) in cases {
+            assert!(
+                !failed_download_due(retry_count, failed_at, failed_at + wait - 1),
+                "retry {retry_count} ran before {wait}s"
+            );
+            assert!(
+                failed_download_due(retry_count, failed_at, failed_at + wait),
+                "retry {retry_count} not due after {wait}s"
+            );
+        }
+    }
+
+    /// The give-up window still ends retries: a week holds about ten of them,
+    /// where every 60-second sync used to retry it about ten thousand times.
+    #[test]
+    fn a_week_of_retries_is_about_ten_attempts() {
+        let failed_at = 1_800_000_000;
+        let mut now = failed_at;
+        let mut retry_count = 0;
+        while !failed_download_exhausted(retry_count, failed_at, now) {
+            if failed_download_due(retry_count, failed_at, now) {
+                retry_count += 1;
+            }
+            now += 60;
+        }
+        assert!((MAX_RETRY_COUNT..=12).contains(&retry_count), "{retry_count} retries");
+    }
+
+    fn seed_gmail_account(db: &Database, id: &str) -> Account {
+        db.connection()
+            .execute(
+                "INSERT INTO accounts (id, provider, email, name, created_at, sort_order, enabled) \
+                 VALUES (?1, 'gmail', 'contact@example.com', 'Contact', 0, 0, 1)",
+                rusqlite::params![id],
+            )
+            .expect("seed account");
+        db.get_account(id).expect("get").expect("account")
+    }
+
+    /// A failed download whose message is gone from the provider, last tried
+    /// `retry_count` times, first failed `age_secs` ago.
+    fn seed_failed_download(db: &Database, account_id: &str, retry_count: i32, age_secs: i64) {
+        db.add_failed_email(account_id, "gone-1", "rate limited")
+            .expect("seed failure");
+        db.connection()
+            .execute(
+                "UPDATE sync_failed_emails SET retry_count = ?1, failed_at = ?2 WHERE email_id = 'gone-1'",
+                rusqlite::params![retry_count, crate::services::clock::now_secs() - age_secs],
+            )
+            .expect("age failure");
+    }
+
+    async fn sync_once(db: &Arc<Database>, account: &Account) {
+        let temp = tempfile::tempdir().expect("temp dir");
+        sync_account_with_provider(
+            db,
+            account,
+            temp.path(),
+            None,
+            crate::services::task_queue::TaskQueue::new(1, "test-sync"),
+            Arc::new(Mutex::new(HashMap::new())),
+            Box::new(crate::sync::provider::FakeEmailProvider::new(
+                "contact@example.com",
+                "Contact",
+            )),
+        )
+        .await
+        .expect("sync");
+    }
+
+    fn retries_of(db: &Database, account_id: &str) -> Vec<i32> {
+        db.get_failed_emails(account_id)
+            .expect("failed")
+            .into_iter()
+            .map(|(_, retry_count, _)| retry_count)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_sync_skips_a_failed_download_whose_retry_is_not_due() {
+        let db = Arc::new(Database::new_for_testing().expect("db"));
+        let account = seed_gmail_account(&db, "acc-not-due");
+        seed_failed_download(&db, &account.id, 1, 60);
+
+        sync_once(&db, &account).await;
+
+        assert_eq!(
+            retries_of(&db, &account.id),
+            vec![1],
+            "retried a minute after its last failure"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sync_retries_a_failed_download_once_it_is_due() {
+        let db = Arc::new(Database::new_for_testing().expect("db"));
+        let account = seed_gmail_account(&db, "acc-due");
+        seed_failed_download(&db, &account.id, 1, 11 * 60);
+
+        sync_once(&db, &account).await;
+
+        assert_eq!(retries_of(&db, &account.id), vec![2]);
     }
 }
 
