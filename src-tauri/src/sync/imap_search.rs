@@ -646,11 +646,20 @@ fn mask_text(text: &str) -> String {
 }
 
 /// `e` for a log line or an error message. A rejected line is the only evidence
-/// of what a server really sends, so its masked shape goes along.
+/// of what a server really sends, so its masked shape goes along. A socket
+/// timeout reads as one, not as the OS error behind it.
 pub(crate) fn describe_error(e: &imap::Error) -> String {
     match e {
         imap::Error::Parse(imap::error::ParseError::Invalid(line)) => {
             format!("{e} (server sent {:?})", rejected_line_shape(line))
+        }
+        // How an expired socket timeout surfaces: WouldBlock on Unix ("os
+        // error 11" on Linux), TimedOut on Windows.
+        imap::Error::Io(io) if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+            format!(
+                "timed out after {} s waiting for the server",
+                super::imap::IO_TIMEOUT.as_secs()
+            )
         }
         _ => e.to_string(),
     }
@@ -1759,5 +1768,19 @@ mod tests {
         );
 
         assert_eq!(describe_error(&imap::Error::ConnectionLost), "Connection Lost");
+    }
+
+    /// An expired socket read timeout is `WouldBlock` on Unix — "Resource
+    /// temporarily unavailable (os error 11)" on Linux, issue #352 — and
+    /// `TimedOut` on Windows. Either is reported as the timeout it is.
+    #[test]
+    fn describe_error_reports_a_socket_timeout_as_a_timeout() {
+        for kind in [std::io::ErrorKind::WouldBlock, std::io::ErrorKind::TimedOut] {
+            assert_eq!(
+                describe_error(&imap::Error::Io(std::io::Error::from(kind))),
+                "timed out after 15 s waiting for the server",
+                "{kind:?}"
+            );
+        }
     }
 }
