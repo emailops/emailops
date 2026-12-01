@@ -2230,6 +2230,14 @@ impl EmailProvider for GmailClient {
 
         const BOUNDARY: &str = "batch_emailops_v1";
 
+        // An earlier batch met the per-user rate limit: hold back before this one.
+        if let Some(account_id) = &self.account_id {
+            let slowdown_ms = batch_slowdown_ms(account_id);
+            if slowdown_ms > 0 {
+                sleep(Duration::from_millis(slowdown_ms)).await;
+            }
+        }
+
         // Send the first batch and parse all sub-responses.
         let initial_parts = self
             .send_batch_and_parse(message_ids, "full", BOUNDARY, "batch get messages")
@@ -2240,6 +2248,7 @@ impl EmailProvider for GmailClient {
         let mut rate_limited: Vec<usize> = Vec::new();
         let mut delay_ms = GMAIL_INITIAL_BACKOFF_MS;
         let mut retry_plan = plan_batch_wait(&initial_parts, delay_ms, crate::services::clock::now_secs());
+        let mut met_rate_limit = false;
 
         for (idx, part) in slot_batch_parts(initial_parts, message_ids.len())
             .into_iter()
@@ -2250,7 +2259,10 @@ impl EmailProvider for GmailClient {
                 // fill-in below, so one gap costs one message, not the chunk.
                 None => {}
                 Some(Ok(json)) => final_results[idx] = Some(self.parse_batch_part_json(&json).await),
-                Some(Err(status)) if is_retryable_batch_status(status) => rate_limited.push(idx),
+                Some(Err(status)) if is_retryable_batch_status(status) => {
+                    met_rate_limit |= status == StatusCode::TOO_MANY_REQUESTS.as_u16();
+                    rate_limited.push(idx);
+                }
                 Some(Err(status)) => {
                     final_results[idx] = Some(Err(AppError::SyncError(format!(
                         "Batch sub-request failed with HTTP {}",
@@ -2258,6 +2270,9 @@ impl EmailProvider for GmailClient {
                     ))))
                 }
             }
+        }
+        if let Some(account_id) = &self.account_id {
+            record_batch_rate_limit(account_id, met_rate_limit);
         }
 
         // Retry sub-requests that failed transiently, for as long as they ask.
@@ -2661,6 +2676,52 @@ fn rate_limit_gate_until(account_id: &str, now_secs: i64) -> Option<i64> {
         }
         None => None,
     }
+}
+
+/// The extra pause before a batch, while an account's batches meet the
+/// per-user rate limit, starts at this and doubles up to the max.
+const GMAIL_BATCH_SLOWDOWN_MIN_MS: u64 = 1_000;
+const GMAIL_BATCH_SLOWDOWN_MAX_MS: u64 = 8_000;
+
+/// Pure: the extra pause before an account's next batch, from the current one
+/// and whether the batch just sent met the per-user rate limit. It doubles
+/// while batches are limited and halves away while they are not.
+fn next_batch_slowdown_ms(current_ms: u64, rate_limited: bool) -> u64 {
+    if rate_limited {
+        current_ms
+            .saturating_mul(2)
+            .clamp(GMAIL_BATCH_SLOWDOWN_MIN_MS, GMAIL_BATCH_SLOWDOWN_MAX_MS)
+    } else if current_ms <= GMAIL_BATCH_SLOWDOWN_MIN_MS {
+        0
+    } else {
+        current_ms / 2
+    }
+}
+
+/// Process-wide extra pause per account, like [`RATE_LIMIT_GATES`]: the
+/// client is rebuilt per operation, and the per-user limit covers every
+/// caller that downloads in batches (sync, retries, backfills).
+static BATCH_SLOWDOWNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn batch_slowdown_ms(account_id: &str) -> u64 {
+    BATCH_SLOWDOWNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(account_id)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn record_batch_rate_limit(account_id: &str, rate_limited: bool) {
+    let mut slowdowns = BATCH_SLOWDOWNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let current = slowdowns.get(account_id).copied().unwrap_or(0);
+    match next_batch_slowdown_ms(current, rate_limited) {
+        0 => slowdowns.remove(account_id),
+        next => slowdowns.insert(account_id.to_string(), next),
+    };
 }
 
 fn format_gate_until(until_secs: i64) -> String {
@@ -5318,6 +5379,81 @@ mod batch_slotting_tests {
         assert!(results[0].is_err());
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
         assert!(rate_limit_gate_until(&account, crate::services::clock::now_secs()).is_some());
+    }
+
+    /// The extra pause before an account's next batch doubles from 1 s to at
+    /// most 8 s while batches meet the per-user rate limit, and halves away
+    /// while they do not.
+    #[test]
+    fn the_pause_between_batches_grows_on_a_rate_limit_and_eases_off_without_one() {
+        let cases = [
+            (0, true, 1_000),
+            (1_000, true, 2_000),
+            (4_000, true, 8_000),
+            (8_000, true, 8_000),
+            (8_000, false, 4_000),
+            (2_000, false, 1_000),
+            (1_000, false, 0),
+            (0, false, 0),
+        ];
+        for (current, rate_limited, next) in cases {
+            assert_eq!(
+                next_batch_slowdown_ms(current, rate_limited),
+                next,
+                "from {current} ms, rate limited: {rate_limited}"
+            );
+        }
+    }
+
+    /// Retrying the limited parts alone left the pace of the next batches
+    /// unchanged: a first sync of a large mailbox kept a quarter of its
+    /// requests answered 429 for over an hour.
+    #[tokio::test]
+    async fn a_batch_that_meets_the_rate_limit_slows_the_accounts_next_batch() {
+        let (_server, client, account) = gmail_batching(
+            envelope(&[part(0, 200, MESSAGE), part(1, 429, "{}")]),
+            envelope(&[part(0, 200, MESSAGE)]),
+        )
+        .await;
+
+        provider::EmailProvider::batch_get_messages(&client, &["m-1", "m-2"])
+            .await
+            .expect("batch");
+
+        assert_eq!(batch_slowdown_ms(&account), 1_000);
+    }
+
+    #[tokio::test]
+    async fn a_failure_other_than_the_rate_limit_does_not_slow_the_account() {
+        let (_server, client, account) = gmail_batching(
+            envelope(&[part(0, 200, MESSAGE), part(1, 503, "{}")]),
+            envelope(&[part(0, 200, MESSAGE)]),
+        )
+        .await;
+
+        provider::EmailProvider::batch_get_messages(&client, &["m-1", "m-2"])
+            .await
+            .expect("batch");
+
+        assert_eq!(batch_slowdown_ms(&account), 0);
+    }
+
+    #[tokio::test]
+    async fn a_slowed_account_waits_before_its_next_batch() {
+        let (_server, client, account) = gmail_batching(envelope(&[part(0, 200, MESSAGE)]), String::new()).await;
+        record_batch_rate_limit(&account, true);
+
+        let started = std::time::Instant::now();
+        provider::EmailProvider::batch_get_messages(&client, &["m-1"])
+            .await
+            .expect("batch");
+
+        assert!(
+            started.elapsed() >= Duration::from_millis(1_000),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(batch_slowdown_ms(&account), 0, "a clean batch eases the pause");
     }
 
     /// The request labels every sub-request `Content-ID: <item{i}>` and Gmail
