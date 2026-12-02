@@ -4646,6 +4646,36 @@ struct SynthesisRecovery {
     draft_refs: Vec<String>,
 }
 
+/// Fold email and draft ids discovered during `synthesize_with_recovery` into
+/// both the citation allowlists (`aggregated_email_refs` / `aggregated_draft_refs`)
+/// and the tool-grounding list (`tool_email_refs`) consumed by
+/// `plan_answer_grounding`.
+///
+/// Without updating `tool_email_refs`, an email discovered only via final
+/// synthesis salvage is allowed as an `email://` link but omitted from the
+/// persisted `chat_message_sources`, surfacing as `<no source>`.
+fn merge_recovery_refs(
+    aggregated_email_refs: &mut Vec<String>,
+    tool_email_refs: &mut Vec<String>,
+    aggregated_draft_refs: &mut Vec<String>,
+    recovery_email_refs: Vec<String>,
+    recovery_draft_refs: Vec<String>,
+) {
+    for id in recovery_email_refs {
+        if !aggregated_email_refs.contains(&id) {
+            aggregated_email_refs.push(id.clone());
+        }
+        if !tool_email_refs.contains(&id) {
+            tool_email_refs.push(id);
+        }
+    }
+    for id in recovery_draft_refs {
+        if !aggregated_draft_refs.contains(&id) {
+            aggregated_draft_refs.push(id);
+        }
+    }
+}
+
 /// Run the final tools-free synthesis stream with an empty-answer recovery
 /// ladder. A weak or stubborn model can answer the synthesis with nothing but
 /// tool-call markup — the gate suppresses it and the user would get a silently
@@ -5919,7 +5949,7 @@ async fn run_chat_turn_inner(
         mut aggregated_email_refs,
         mut aggregated_draft_refs,
         loop_answer_streamed_live,
-        tool_email_refs,
+        mut tool_email_refs,
         loop_answer_truncated,
     ) = if research_active {
         // Research mode replaces the tool loop: gather → read in batches →
@@ -6282,16 +6312,13 @@ async fn run_chat_turn_inner(
                         &turn_guard.flag,
                     )
                     .await;
-                    for id in recovery.email_refs {
-                        if !aggregated_email_refs.contains(&id) {
-                            aggregated_email_refs.push(id);
-                        }
-                    }
-                    for id in recovery.draft_refs {
-                        if !aggregated_draft_refs.contains(&id) {
-                            aggregated_draft_refs.push(id);
-                        }
-                    }
+                    merge_recovery_refs(
+                        &mut aggregated_email_refs,
+                        &mut tool_email_refs,
+                        &mut aggregated_draft_refs,
+                        recovery.email_refs,
+                        recovery.draft_refs,
+                    );
                     match recovery.result {
                         Ok(result) if !strip_tool_call_markup(&result.content).trim().is_empty() => Ok(result),
                         _ => {
@@ -6413,17 +6440,15 @@ async fn run_chat_turn_inner(
                 )
                 .await;
                 // Salvaged tool calls can contribute email/draft refs the
-                // final answer may cite — fold them into the allowlists.
-                for id in recovery.email_refs {
-                    if !aggregated_email_refs.contains(&id) {
-                        aggregated_email_refs.push(id);
-                    }
-                }
-                for id in recovery.draft_refs {
-                    if !aggregated_draft_refs.contains(&id) {
-                        aggregated_draft_refs.push(id);
-                    }
-                }
+                // final answer may cite — fold them into both the citation
+                // allowlists and `tool_email_refs` (answer grounding).
+                merge_recovery_refs(
+                    &mut aggregated_email_refs,
+                    &mut tool_email_refs,
+                    &mut aggregated_draft_refs,
+                    recovery.email_refs,
+                    recovery.draft_refs,
+                );
                 recovery.result
             }
         }
@@ -12260,5 +12285,32 @@ shown next to it."
         );
         let system = &first.first().expect("system").content;
         assert!(system.contains("You have NO tools on this turn"), "{system}");
+    }
+
+    #[test]
+    fn merge_recovery_refs_populates_tool_email_refs_for_grounding() {
+        let mut aggregated_email_refs = vec!["pre-1".to_string()];
+        let mut tool_email_refs: Vec<String> = Vec::new();
+        let mut aggregated_draft_refs: Vec<String> = Vec::new();
+
+        merge_recovery_refs(
+            &mut aggregated_email_refs,
+            &mut tool_email_refs,
+            &mut aggregated_draft_refs,
+            vec!["salvaged-1".to_string(), "pre-1".to_string()],
+            vec!["draft-1".to_string()],
+        );
+
+        assert_eq!(aggregated_email_refs, vec!["pre-1", "salvaged-1"]);
+        assert_eq!(tool_email_refs, vec!["salvaged-1", "pre-1"]);
+        assert_eq!(aggregated_draft_refs, vec!["draft-1"]);
+
+        let grounding = plan_answer_grounding(
+            &[],
+            &tool_email_refs,
+            "Priya wrote [Freelance help](email://salvaged-1).",
+            true,
+        );
+        assert_eq!(grounding, AnswerGrounding::Emails(vec!["salvaged-1".to_string()]));
     }
 }

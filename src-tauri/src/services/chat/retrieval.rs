@@ -1156,11 +1156,33 @@ fn find_chunk_char_pos(body_trim: &str, total_chars: usize, chunk: &str, approx_
     approx_char.min(total_chars.saturating_sub(1))
 }
 
-/// Like [`smart_body_slice_indexed`], but when vector search identified a
-/// winning `embedding_chunks` passage (`winning_chunk`), anchor directly on
-/// that passage — even when query and email share no literal keywords
-/// (synonyms, cross-lingual queries). Falls back to lexical anchoring when no
-/// winning chunk is available (FTS-only hits, thread expansion).
+/// Find the char offset of the first substantive (non-stopword, longest-first)
+/// query token that appears literally in `body_trim`. Returns `None` when the
+/// query has no substantive tokens or shares no literal keywords with the body
+/// (synonyms, cross-lingual queries).
+fn find_lexical_anchor_char(body_trim: &str, query: &str) -> Option<usize> {
+    let tokens = query_anchor_tokens(query);
+    if tokens.is_empty() {
+        return None;
+    }
+    let lower = body_trim.to_lowercase();
+    let byte_pos = tokens.iter().find_map(|t| lower.find(t.as_str()))?;
+    Some(char_index_at_lowered_byte(body_trim, byte_pos))
+}
+
+/// Like [`smart_body_slice_indexed`], but falls back to the winning vector
+/// `embedding_chunks` passage (`winning_chunk`) when no substantive query
+/// keyword appears literally in `body` (synonyms, cross-lingual queries).
+///
+/// Priority:
+/// 1. Exact lexical match in `body` (non-stopword, longest token first) —
+///    guarantees specific identifiers like `max_wal_size` or `PgBouncer` in
+///    long multi-topic newsletters are never hidden behind a different vector
+///    chunk.
+/// 2. Winning vector chunk (`winning_chunk`) — keeps semantic / cross-lingual
+///    matches anchored on the passage that actually won KNN instead of
+///    head-truncating.
+/// 3. Start of body (head-truncate) when neither applies.
 pub(crate) fn smart_body_slice_for_source(
     body: &str,
     raw_body: &str,
@@ -1177,8 +1199,23 @@ pub(crate) fn smart_body_slice_for_source(
         };
     }
 
+    // 1. Exact lexical match wins when present anywhere in the body.
+    if let Some(char_pos) = find_lexical_anchor_char(body_trim, query) {
+        return slice_around_char(
+            body_trim,
+            total_chars,
+            char_pos,
+            SNIPPET_LEAD_CHARS.min(max_chars / 2),
+            max_chars,
+        );
+    }
+
+    // 2. Pure semantic / cross-lingual hit: anchor on the winning vector chunk.
     let Some(chunk_idx) = winning_chunk else {
-        return smart_body_slice_indexed(body_trim, query, max_chars);
+        return SlicedBody {
+            text: truncate_chars(body_trim, max_chars),
+            anchor_char: None,
+        };
     };
 
     let chunks = crate::services::embeddings::chunk_text(raw_body);
@@ -1192,49 +1229,11 @@ pub(crate) fn smart_body_slice_for_source(
     let chunk_len = chunk_text
         .map(|c| c.chars().count())
         .unwrap_or(crate::services::embeddings::CHUNK_SIZE);
-    let chunk_end = (chunk_start + chunk_len).min(total_chars);
-
-    // If a specific query token appears inside the winning chunk, refine the
-    // anchor to that exact token so `mark_relevant_region` highlights the exact
-    // line; otherwise anchor at the start of the winning chunk.
-    let tokens = query_anchor_tokens(query);
-    let refined_anchor = if !tokens.is_empty() && chunk_start < chunk_end {
-        let start_byte = body_trim
-            .char_indices()
-            .nth(chunk_start)
-            .map(|(b, _)| b)
-            .unwrap_or(body_trim.len());
-        let end_byte = body_trim
-            .char_indices()
-            .nth(chunk_end)
-            .map(|(b, _)| b)
-            .unwrap_or(body_trim.len());
-        let sub = &body_trim[start_byte..end_byte];
-        let sub_lower = sub.to_lowercase();
-        tokens
-            .iter()
-            .find_map(|t| sub_lower.find(t.as_str()))
-            .map(|b| chunk_start + char_index_at_lowered_byte(sub, b))
-    } else {
-        None
-    };
-
-    match refined_anchor {
-        Some(pos) => slice_around_char(
-            body_trim,
-            total_chars,
-            pos,
-            SNIPPET_LEAD_CHARS.min(max_chars / 3),
-            max_chars,
-        ),
-        None => {
-            // Keep as much of the winning chunk inside `max_chars` as possible:
-            // only spend lead context before `chunk_start` from headroom left
-            // over after the chunk itself fits.
-            let chunk_lead = (max_chars.saturating_sub(chunk_len) / 2).min(SNIPPET_LEAD_CHARS);
-            slice_around_char(body_trim, total_chars, chunk_start, chunk_lead, max_chars)
-        }
-    }
+    // Keep as much of the winning chunk inside `max_chars` as possible: only
+    // spend lead context before `chunk_start` from headroom left over after
+    // the chunk itself fits.
+    let chunk_lead = (max_chars.saturating_sub(chunk_len) / 2).min(SNIPPET_LEAD_CHARS);
+    slice_around_char(body_trim, total_chars, chunk_start, chunk_lead, max_chars)
 }
 
 /// Like [`smart_body_slice`] but also returns the anchor offset so callers
@@ -1252,27 +1251,13 @@ pub(crate) fn smart_body_slice_indexed(body: &str, query: &str, max_chars: usize
         };
     }
 
-    let tokens = query_anchor_tokens(query);
-    if tokens.is_empty() {
-        return SlicedBody {
-            text: truncate_chars(body_trim, max_chars),
-            anchor_char: None,
-        };
-    }
-
-    let lower = body_trim.to_lowercase();
-    // Find the first substantive token (longest-first) that appears in the body
-    // and use its position as the anchor.
-    let anchor_byte_pos: Option<usize> = tokens.iter().find_map(|t| lower.find(t.as_str()));
-
-    let Some(byte_pos) = anchor_byte_pos else {
+    let Some(char_pos) = find_lexical_anchor_char(body_trim, query) else {
         return SlicedBody {
             text: truncate_chars(body_trim, max_chars),
             anchor_char: None,
         };
     };
 
-    let char_pos = char_index_at_lowered_byte(body_trim, byte_pos);
     slice_around_char(
         body_trim,
         total_chars,
@@ -1671,6 +1656,41 @@ mod tests {
         assert!(sliced.anchor_char.is_some());
         let marked = mark_relevant_region(&sliced);
         assert!(marked.contains(">>> RELEVANT REGION"));
+    }
+
+    #[test]
+    fn smart_body_slice_prefers_exact_lexical_match_over_winning_chunk_in_long_digest() {
+        let mut sections = String::new();
+        for i in 1..=18 {
+            sections.push_str(&format!(
+                "{i}. Section topic {i}\n{}\n",
+                "General infrastructure operations advice and checklist notes. ".repeat(12)
+            ));
+        }
+        sections.push_str(
+            "19. Schema migrations\nBefore a bulk import on Postgres 18, raise max_wal_size to 8GB and put it back afterwards.\n",
+        );
+        for i in 20..=24 {
+            sections.push_str(&format!(
+                "{i}. Trailing topic {i}\n{}\n",
+                "Additional closing infrastructure notes. ".repeat(10)
+            ));
+        }
+
+        // Vector search picked an earlier chunk (e.g. chunk 2) on general infra
+        // similarity, while the query names `max_wal_size` verbatim in section 19.
+        let sliced = smart_body_slice_for_source(
+            &sections,
+            &sections,
+            "What does Indie Infra Weekly #87 say about max_wal_size?",
+            Some(2),
+            1000,
+        );
+        assert!(
+            sliced.text.contains("max_wal_size to 8GB"),
+            "exact lexical match in a long email must win over a different vector chunk; got: {}",
+            sliced.text
+        );
     }
 
     #[test]

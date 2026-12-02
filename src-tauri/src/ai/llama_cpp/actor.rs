@@ -69,9 +69,10 @@ use llama_cpp_2::{
 };
 
 use super::planner::{
-    anchor_shares_cells_with_seq0, chat_must_evict_aux, effective_n_ctx, plan_anchor_prefill_split, plan_anchor_seed,
-    plan_auto_n_ctx_cap, plan_aux_prefix, plan_cached_prefix, plan_n_ctx_suggestion, plan_oneshot_cells,
-    plan_prompt_budget, plan_sampling, plan_stable_boundary, AuxPrefixPlan, OneshotEvict, PrefixPlan, SamplingPlan,
+    anchor_shares_cells_with_seq0, backend_requires_recreation, chat_must_evict_aux, effective_n_ctx,
+    plan_anchor_prefill_split, plan_anchor_seed, plan_auto_n_ctx_cap, plan_aux_prefix, plan_cached_prefix,
+    plan_n_ctx_suggestion, plan_oneshot_cells, plan_prompt_budget, plan_sampling, plan_stable_boundary, AuxPrefixPlan,
+    OneshotEvict, PrefixPlan, SamplingPlan,
 };
 use super::runtime::backend;
 use crate::ai::utf8_stream::Utf8Stream;
@@ -436,15 +437,27 @@ fn actor_loop(model: &LlamaModel, rx: &Receiver<GenRequest>, n_ctx_override: u32
                 &|| reply.is_closed(),
             )
         });
-        if result.is_err() {
-            // The decode state is unknown after a failure — drop everything so
-            // the mirrors never disagree with the real KV contents.
-            ctx.clear_kv_cache();
-            cached_tokens.clear();
-            cached_system.clear();
-            aux_prefix.clear();
-        }
+        let recreate_backend = match &result {
+            Err(err) => {
+                // The decode state is unknown after a failure — drop everything so
+                // the mirrors never disagree with the real KV contents.
+                ctx.clear_kv_cache();
+                cached_tokens.clear();
+                cached_system.clear();
+                aux_prefix.clear();
+                backend_requires_recreation(err)
+            }
+            Ok(_) => false,
+        };
         let _ = reply.send(result);
+        if recreate_backend {
+            crate::services::logger::log(
+                "warn",
+                "ai",
+                "llamacpp: backend entered an error state; stopping actor so the next request recreates the context",
+            );
+            break;
+        }
     }
 }
 

@@ -183,18 +183,18 @@ pub async fn run_eval(
         crate::services::help_docs::ensure_index(&session.db, provider.as_ref()).await?;
     }
 
-    // The judge runs on the app's own provider (embedded llama.cpp by default);
-    // with the same model as the chat it shares the loaded weights.
-    let judge_provider = if judge {
+    // Resolve judge config up front, but look up the provider per case inside
+    // the loop instead of holding a strong `Arc<LlamaCppRuntime>` across the
+    // whole suite: if a case temporarily switches chat models (e.g. a draft
+    // tool or per-case `model:` pin), pinning an old provider here would keep
+    // a stale 22 GB runtime alive alongside the newly loaded one.
+    let judge_config = if judge {
         let model = judge_model.clone().unwrap_or_else(|| session.model.clone());
         let provider_name = session
             .db
             .get_preference("ai_provider")?
             .unwrap_or_else(|| "llamacpp".to_string());
-        Some((
-            model.clone(),
-            crate::services::ai::AiService::build_provider(&session.db, &provider_name, &model)?,
-        ))
+        Some((model, provider_name))
     } else {
         None
     };
@@ -218,8 +218,9 @@ pub async fn run_eval(
         };
         let report = metrics::evaluate(c, &outcome).map_err(map_eval_err)?;
 
-        let judge_report = match &judge_provider {
-            Some((model, provider)) => {
+        let judge_report = match &judge_config {
+            Some((model, provider_name)) => {
+                let provider = crate::services::ai::AiService::build_provider(&session.db, provider_name, model)?;
                 let scores = crate::evals::judge::score_with_provider(provider.as_ref(), c, &outcome).await;
                 Some(JudgeReport {
                     model: model.clone(),

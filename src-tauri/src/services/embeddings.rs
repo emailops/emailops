@@ -380,7 +380,8 @@ async fn generate_embeddings_inner(
     if task_queue::cancel_requested() {
         return Ok(0);
     }
-    let ai_service = AiService::new(db.clone())?;
+    let provider = AiService::load_embedding_provider(db)?;
+    let ai_service = AiService::with_provider(db.clone(), provider);
     generate_with_service(
         db,
         &ai_service,

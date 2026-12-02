@@ -523,7 +523,7 @@ Example: search_emails({\"from\": \"alice@example.com\", \"limit\": 25}).",
                 Some("(mode=semantic needs a `query` to rank by — ran the other filters as a keyword search)\n");
         }
         if semantic && !query.is_empty() {
-            match crate::services::ai::AiService::load_provider(ctx.db) {
+            match crate::services::ai::AiService::load_embedding_provider(ctx.db) {
                 Ok(provider) => {
                     let post = PostFilters {
                         from: from_filter,

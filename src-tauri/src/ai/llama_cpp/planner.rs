@@ -294,6 +294,22 @@ pub(crate) fn plan_sampling(temperature: f32) -> SamplingPlan {
     }
 }
 
+/// Whether a generation error left the underlying ggml backend (e.g. Metal
+/// command queue after an OOM) in a permanently poisoned state that cannot be
+/// cleared with `clear_kv_cache()`.
+///
+/// When `true`, the inference actor exits after replying so its `LlamaContext`
+/// is dropped and the next request spawns a fresh actor with a healthy backend
+/// instead of failing every subsequent turn until restart.
+pub(crate) fn backend_requires_recreation(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("recreate the backend")
+        || lower.contains("backend is in error state")
+        || lower.contains("outofmemory")
+        || lower.contains("insufficient memory")
+        || lower.contains("decode error -3")
+}
+
 /// How to fit a prompt plus generation into a fixed `n_ctx` window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PromptBudget {
@@ -1330,7 +1346,7 @@ mod anchor_prefill_split_tests {
 
 #[cfg(test)]
 mod sampling_plan_tests {
-    use super::{plan_sampling, SamplingPlan};
+    use super::{backend_requires_recreation, plan_sampling, SamplingPlan};
 
     #[test]
     fn greedy_at_zero_and_grounded_nucleus_above_zero() {
@@ -1345,5 +1361,21 @@ mod sampling_plan_tests {
                 temperature: 0.2,
             }
         );
+    }
+
+    #[test]
+    fn backend_error_detection_flags_metal_oom_and_decode_minus_three() {
+        assert!(backend_requires_recreation(
+            "Decode failed during generation: Decode Error -3: unknown (llama.cpp: error: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory) | ggml_metal_graph_compute: backend is in error state from a previous command buffer failure - recreate the backend to recover)"
+        ));
+        assert!(backend_requires_recreation(
+            "Prefill decode failed: Decode Error -3: unknown"
+        ));
+        assert!(backend_requires_recreation(
+            "ggml_metal_graph_compute: backend is in error state"
+        ));
+        // Benign or transient errors should keep the warm context alive.
+        assert!(!backend_requires_recreation("NoKvCacheSlot"));
+        assert!(!backend_requires_recreation("Grammar sampler failed"));
     }
 }
