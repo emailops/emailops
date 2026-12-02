@@ -104,7 +104,7 @@ async-trait = "0.1"
 imap = { git = "https://github.com/emailops/rust-imap", rev = "baa933d5c37e145499fca1e1cbb779b3f944b6a1", features = ["native-tls"] }
 native-tls = "0.2"
 lettre = { version = "0.11.22", features = ["tokio1", "tokio1-native-tls", "builder"] }
-mailparse = "0.18"
+mailparse = "0.19"
 ammonia = "4"
 futures = "0.3"
 sys-locale = "0.3"
