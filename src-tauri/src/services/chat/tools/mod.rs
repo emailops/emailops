@@ -515,15 +515,14 @@ impl ToolRegistry {
             }
         }
 
-        // Qwen 3 expects the tool catalogue as a structured `<tools>…</tools>`
-        // JSON block. Before the llama-cpp-2 0.1.147 migration this was
-        // injected by the Jinja template's `tools=` parameter; the plain
-        // `apply_chat_template` API no longer accepts that, so we render it
-        // ourselves into the system prompt. Without this, Qwen 3 emits
-        // inconsistent tool-call shapes (sometimes `tool_call: name(args)`,
-        // sometimes `<tool_call>{…}</tool_call>` with the `name` field
-        // dropped) and turns silently fail to produce an answer.
-        let defs = if compact && schemas_via_api {
+        // Qwen 3 under embedded llama.cpp expects the tool catalogue as a
+        // structured `<tools>…</tools>` JSON block in the system prompt
+        // because plain `apply_chat_template` does not accept a `tools=`
+        // parameter. HTTP providers (`schemas_via_api == true`: Ollama,
+        // OpenRouter, OpenAI-compatible) already receive the full tool schemas
+        // via their native API `tools` field, so duplicating the JSON block
+        // inside the system prompt wastes ~2.5–3.5k input tokens every round.
+        let defs = if schemas_via_api {
             Vec::new()
         } else {
             self.definitions_with(db, detail)
@@ -3887,8 +3886,17 @@ mod tests {
             .as_str()
             .is_some_and(|d| d.starts_with("A long description.")));
         assert_eq!(
-            registry.render_system_prompt_section_with(&db, CatalogDetail::Full, true),
+            registry.render_system_prompt_section_with(&db, CatalogDetail::Full, false),
             registry.render_system_prompt_section(&db)
+        );
+        let api_full = registry.render_system_prompt_section_with(&db, CatalogDetail::Full, true);
+        assert!(
+            api_full.starts_with("Tools:\n  - verbose(mode?, plain?, since): does the thing\n"),
+            "{api_full}"
+        );
+        assert!(
+            !api_full.contains("<tools>"),
+            "HTTP providers receive schemas via API and must not duplicate <tools> JSON in Full mode: {api_full}"
         );
     }
 

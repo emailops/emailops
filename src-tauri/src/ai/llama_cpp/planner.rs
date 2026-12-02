@@ -462,6 +462,12 @@ pub(crate) struct OneshotCells {
 /// Plan the cells for a one-shot (uncached) prompt, given what the chat
 /// prefix and the auxiliary slot are holding.
 ///
+/// `aux_shared` is the number of leading prompt tokens that will be served by
+/// copying `AUX_SEQ` via cell-tagging (`AuxPrefixPlan::Reuse`). Those cells
+/// are already accounted for in `aux_resident`, so counting them again in
+/// `prompt_len` would double-count up to ~2.6k tokens and falsely evict
+/// `AUX_SEQ` on 16k windows.
+///
 /// The auxiliary slot is always given up before the chat prefix: chat latency
 /// is what the user waits on, and a re-seeded one-shot prefix costs one
 /// prefill of its own, not a turn.
@@ -471,8 +477,11 @@ pub(crate) fn plan_oneshot_cells(
     n_ctx: usize,
     chat_resident: usize,
     aux_resident: usize,
+    aux_shared: usize,
 ) -> OneshotCells {
-    let beside_both = plan_uncached_budget(prompt_len, max_tokens, n_ctx, chat_resident + aux_resident);
+    let shared = aux_shared.min(aux_resident).min(prompt_len);
+    let effective_resident = chat_resident + aux_resident - shared;
+    let beside_both = plan_uncached_budget(prompt_len, max_tokens, n_ctx, effective_resident);
     if !beside_both.evict_resident {
         return OneshotCells {
             evict: OneshotEvict::Nothing,
@@ -1185,25 +1194,34 @@ mod tests {
     fn oneshot_cells_table() {
         // Fits beside both the chat prefix and the aux slot
         // (16384 - 6900 - 1900 = 7584 cells free).
-        let plan = plan_oneshot_cells(1800, 128, 16384, 6900, 1900);
+        let plan = plan_oneshot_cells(1800, 128, 16384, 6900, 1900, 0);
         assert_eq!(plan.evict, OneshotEvict::Nothing);
         assert_eq!(plan.budget.drop_front, 0);
         assert_eq!(plan.budget.max_gen, 128);
 
         // 8128 cells needed: more than the 7584 free beside both, less than
         // the 9484 free beside the chat prefix alone.
-        let plan = plan_oneshot_cells(8000, 128, 16384, 6900, 1900);
+        let plan = plan_oneshot_cells(8000, 128, 16384, 6900, 1900, 0);
         assert_eq!(plan.evict, OneshotEvict::Aux);
         assert_eq!(plan.budget.drop_front, 0);
 
         // Does not fit even without the aux slot.
-        let plan = plan_oneshot_cells(12000, 128, 16384, 6900, 1900);
+        let plan = plan_oneshot_cells(12000, 128, 16384, 6900, 1900, 0);
         assert_eq!(plan.evict, OneshotEvict::Everything);
 
         // The 8k tier with a chat prefix resident: the aux slot is empty there
         // by construction, and a planner prompt still needs the window.
-        let plan = plan_oneshot_cells(1800, 128, 8192, 6900, 0);
+        let plan = plan_oneshot_cells(1800, 128, 8192, 6900, 0, 0);
         assert_eq!(plan.evict, OneshotEvict::Everything);
+
+        // Reusing AUX_SEQ shares its cells via cell-tagging: on a 16k window
+        // with 12k chat resident and a 2586-token planner prefix, only the 25
+        // unshared tail tokens + 128 gen tokens need new cells (14739 <= 16384),
+        // so AUX_SEQ must NOT be evicted.
+        let plan = plan_oneshot_cells(2611, 128, 16384, 12000, 2586, 2586);
+        assert_eq!(plan.evict, OneshotEvict::Nothing);
+        assert_eq!(plan.budget.drop_front, 0);
+        assert_eq!(plan.budget.max_gen, 128);
     }
 
     #[test]
@@ -1214,7 +1232,7 @@ mod tests {
             (500, 256, 8192, 0),
         ] {
             let old = plan_uncached_budget(prompt_len, max_tokens, n_ctx, resident);
-            let new = plan_oneshot_cells(prompt_len, max_tokens, n_ctx, resident, 0);
+            let new = plan_oneshot_cells(prompt_len, max_tokens, n_ctx, resident, 0, 0);
             assert_eq!(
                 old.evict_resident,
                 new.evict == OneshotEvict::Everything,

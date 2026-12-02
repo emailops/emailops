@@ -11739,12 +11739,24 @@ Preséntalos en una tabla markdown …";
         let registry = tools::default_registry();
         let provider = crate::ai::provider::FakeAiProvider::new();
 
-        let (_, compact) = system_prompt_inputs(&db, &registry, &provider, true).expect("compact");
-        // The fake is an HTTP-style provider: schemas go through its API.
+        let (compact_tpl, compact) = system_prompt_inputs(&db, &registry, &provider, true).expect("compact");
+        assert_eq!(compact_tpl, crate::services::prompts::defaults::CHAT_SYSTEM_COMPACT);
+        // The fake is an HTTP-style provider: schemas go through its API, so
+        // neither compact nor full duplicates the `<tools>` JSON block.
         assert!(compact.starts_with("Tools:\n") && !compact.contains("<tools>"));
 
-        let (_, full) = system_prompt_inputs(&db, &registry, &provider, false).expect("full");
-        assert_eq!(full, registry.render_system_prompt_section(&db));
+        let (full_tpl, full) = system_prompt_inputs(&db, &registry, &provider, false).expect("full");
+        assert_ne!(full_tpl, crate::services::prompts::defaults::CHAT_SYSTEM_COMPACT);
+        assert!(full.starts_with("Tools:\n") && !full.contains("<tools>"));
+        assert_eq!(
+            full,
+            registry.render_system_prompt_section_with(&db, tools::CatalogDetail::Full, true)
+        );
+        // Embedded llama.cpp (`schemas_via_api == false`) keeps the inline `<tools>` block.
+        assert_eq!(
+            registry.render_system_prompt_section_with(&db, tools::CatalogDetail::Full, false),
+            registry.render_system_prompt_section(&db)
+        );
     }
 
     #[test]

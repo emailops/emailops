@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFormatters } from '@/hooks/useFormatters';
 import type { ChatMessage, ChatPhase } from '@/types';
@@ -83,19 +83,34 @@ export function MessageList({
 }: MessageListProps) {
   const { t } = useTranslation(['chat']);
   const containerRef = useRef<HTMLDivElement>(null);
+  // Sticky auto-scroll: stay pinned to the bottom while streaming unless the
+  // user scrolls up to read earlier messages; re-pin when a new message lands.
+  const isAtBottomRef = useRef(true);
+  const prevMessageCountRef = useRef(messages.length);
+
+  const handleScroll = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isAtBottomRef.current = distanceFromBottom <= 48;
+  }, []);
 
   // System messages seed the chat with thread content; render them as a
   // collapsible context card, not as bubbles in the conversation flow.
-  const systemMessages = messages.filter((m) => m.role === 'system');
-  const conversationMessages = messages.filter((m) => m.role !== 'system');
+  const systemMessages = useMemo(() => messages.filter((m) => m.role === 'system'), [messages]);
+  const conversationMessages = useMemo(() => messages.filter((m) => m.role !== 'system'), [messages]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps act as triggers (new message / streaming tokens) — values themselves aren't read inside the effect.
   useEffect(() => {
-    // Scroll to bottom on new message or streaming tokens.
-    // Direct scrollTop assignment is more reliable than scrollIntoView during
-    // rapid streaming updates, which can interrupt smooth-scroll animations.
-    if (containerRef.current) {
-      containerRef.current.scrollTop = containerRef.current.scrollHeight;
+    const el = containerRef.current;
+    if (!el) return;
+    // A brand-new message (user send or assistant placeholder) re-engages auto-scroll.
+    if (messages.length > prevMessageCountRef.current) {
+      isAtBottomRef.current = true;
+    }
+    prevMessageCountRef.current = messages.length;
+    if (isAtBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
     }
   }, [messages.length, messages[messages.length - 1]?.content]);
 
@@ -108,7 +123,7 @@ export function MessageList({
   }
 
   return (
-    <div ref={containerRef} className="flex-1 overflow-y-auto px-6 py-4">
+    <div ref={containerRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-6 py-4">
       {systemMessages.map((m) => (
         <ThreadContextCard key={m.id} content={m.content} />
       ))}
@@ -124,7 +139,7 @@ export function MessageList({
           accountId={accountId}
           onOpenEmail={onOpenEmail}
           onShowEmailsInList={onShowEmailsInList}
-          onReject={onRejectMessage && m.role === 'assistant' ? (reason) => onRejectMessage(m.id, reason) : undefined}
+          onRejectMessage={m.role === 'assistant' ? onRejectMessage : undefined}
           isRejected={rejectedMessageIds?.includes(m.id)}
           isSending={isSending}
           onOpenAiSettings={onOpenAiSettings}

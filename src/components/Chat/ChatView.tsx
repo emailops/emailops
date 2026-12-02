@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 import { prewarmChat } from '@/lib/api';
 import { errorText } from '@/lib/errors';
 import { useChatStore } from '@/stores/chatStore';
@@ -54,7 +55,31 @@ export function ChatView({
     loadCategoriesPref,
     categoriesLoaded,
     selectedCategories,
-  } = useChatStore();
+  } = useChatStore(
+    useShallow((s) => ({
+      conversations: s.conversations,
+      activeConversationId: s.activeConversationId,
+      currentAccountId: s.currentAccountId,
+      messages: s.messages,
+      streamingMessageId: s.streamingMessageId,
+      streamingPhase: s.streamingPhase,
+      isSending: s.isSending,
+      isLoadingConversations: s.isLoadingConversations,
+      isLoadingMessages: s.isLoadingMessages,
+      error: s.error,
+      selectAccount: s.selectAccount,
+      createConversation: s.createConversation,
+      selectConversation: s.selectConversation,
+      renameConversation: s.renameConversation,
+      deleteConversation: s.deleteConversation,
+      sendMessage: s.sendMessage,
+      retryWithCorrection: s.retryWithCorrection,
+      rejectedMessageIds: s.rejectedMessageIds,
+      loadCategoriesPref: s.loadCategoriesPref,
+      categoriesLoaded: s.categoriesLoaded,
+      selectedCategories: s.selectedCategories,
+    })),
+  );
   const addLog = useLogStore((s) => s.addLog);
   // What the user has on screen, sent with each turn so "esto" / "aquí"
   // resolve and an open form can be edited from here.

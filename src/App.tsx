@@ -76,6 +76,7 @@ import { restoredBodyHtml } from '@/lib/outbox';
 import { createThrottle } from '@/lib/refreshScheduling';
 import { parseRightDockContent, type RightDockContent, railButtons, rightDockMode } from '@/lib/rightDockLayout';
 import { DEFAULT_SIDEBAR_DENSITY, isSidebarDensity, type SidebarDensity } from '@/lib/sidebarDensity';
+import { createStreamBatcher } from '@/lib/streamBatcher';
 import { isTagBoardDensity, isTagBoardType, type TagBoardDensity, type TagBoardType } from '@/lib/tagBoard';
 import {
   baseViewToken,
@@ -1112,9 +1113,14 @@ function AppInner() {
     );
 
     // Chat streaming — tokens and source citations from the backend chat service.
+    // Coalesce rapid token deltas to at most one store update per animation
+    // frame; done/error/replace events flush synchronously in exact order.
+    const streamBatcher = createStreamBatcher((payload) => {
+      useChatStore.getState().handleStreamToken(payload);
+    });
     unlisteners.push(
       listen<ChatStreamEvent>('chat-stream', (event) => {
-        useChatStore.getState().handleStreamToken(event.payload);
+        streamBatcher.push(event.payload);
       }),
     );
     unlisteners.push(
@@ -1193,6 +1199,7 @@ function AppInner() {
     );
 
     return () => {
+      streamBatcher.cancel();
       unlisteners.forEach((p) => {
         void p.then((fn) => fn());
       });

@@ -8,6 +8,7 @@
 //   tool_parser.rs — pure parsers that lift tool calls out of generated text
 
 pub(crate) mod actor;
+pub(crate) mod embed_actor;
 pub(crate) mod planner;
 pub mod runtime;
 pub(crate) mod tool_parser;
@@ -61,6 +62,10 @@ impl AIProvider for LlamaCppBackend {
 
     fn context_window(&self) -> Option<u32> {
         self.runtime.chat_context_window()
+    }
+
+    async fn resolve_context_window(&self) -> Option<u32> {
+        self.runtime.resolve_chat_context_window().await
     }
 
     async fn is_available(&self) -> bool {
@@ -151,11 +156,15 @@ impl AIProvider for LlamaCppBackend {
     }
 
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<EmbeddingResult>> {
-        let mut results = Vec::with_capacity(texts.len());
-        for text in texts {
-            results.push(self.embed(text).await?);
-        }
-        Ok(results)
+        let vectors = self.runtime.embed_batch(texts).await?;
+        Ok(vectors
+            .into_iter()
+            .map(|embedding| EmbeddingResult {
+                embedding,
+                tokens: 0,
+                cost_usd: 0.0,
+            })
+            .collect())
     }
 
     async fn chat_with_tools(&self, messages: &[AiMessage], tools: &[serde_json::Value]) -> Result<AiMessage> {

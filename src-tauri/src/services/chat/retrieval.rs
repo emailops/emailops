@@ -312,55 +312,51 @@ pub async fn retrieve_context_full(
         String::new()
     };
 
-    // ── 1. Vector scores (best-effort; tolerant to embedding/DB issues) ───
-    // Times embedding vs vec_search separately so the reasoning panel can
-    // show the user which one is actually slow. A single combined timeout
-    // still protects the whole path.
-    let t_vec = std::time::Instant::now();
-    let mut vector_fallback = false;
-    let mut embedding_ms: Option<i64> = None;
-    let mut vec_search_ms: Option<i64> = None;
-    let vec_fut = async {
-        let t_emb = std::time::Instant::now();
-        let emb = AiService::embed_metered(db, provider, effective_query).await?.embedding;
-        let emb_ms = t_emb.elapsed().as_millis() as i64;
-        let t_vs = std::time::Instant::now();
-        let scores = fetch_vector_with_chunks(
-            db,
-            VectorRequest {
-                account_id,
-                embedding: &emb,
-                categories: cat_filter,
-                limit: VEC_CANDIDATES,
-            },
-        )?;
-        let vs_ms = t_vs.elapsed().as_millis() as i64;
-        Ok::<(Vec<(String, f32, usize)>, i64, i64, Vec<f32>), crate::models::error::AppError>((
-            scores, emb_ms, vs_ms, emb,
-        ))
-    };
-    let mut query_embedding: Option<Vec<f32>> = None;
-    let vector_scores: Vec<(String, f32, usize)> = if !provider.embedding_configured() {
-        // No embedding model is set up (OpenRouter before one is chosen):
-        // nothing to ask, keyword search alone answers.
-        emit_log("debug", "no embedding model is set up; keyword search only");
-        vector_fallback = true;
-        Vec::new()
-    } else {
-        match timeout(VEC_SEARCH_TIMEOUT, vec_fut).await {
-            Ok(Ok((scores, emb_ms, vs_ms, emb))) => {
-                embedding_ms = Some(emb_ms);
-                vec_search_ms = Some(vs_ms);
-                query_embedding = Some(emb);
-                scores
-            }
+    // ── 1 & 2. Vector scores + FTS scores IN PARALLEL ───────────────────
+    // Run embedding + sqlite-vec KNN concurrently with FTS5 so SQLite keyword
+    // lookup never sits behind embedding latency on the critical path.
+    let vec_branch = async {
+        let t_vec = std::time::Instant::now();
+        if !provider.embedding_configured() {
+            // No embedding model is set up (OpenRouter before one is chosen):
+            // nothing to ask, keyword search alone answers.
+            emit_log("debug", "no embedding model is set up; keyword search only");
+            return (
+                Vec::new(),
+                true,
+                None,
+                None,
+                None,
+                t_vec.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
+        let vec_fut = async {
+            let t_emb = std::time::Instant::now();
+            let emb = AiService::embed_metered(db, provider, effective_query).await?.embedding;
+            let emb_ms = t_emb.elapsed().as_millis() as i64;
+            let t_vs = std::time::Instant::now();
+            let scores = fetch_vector_with_chunks(
+                db,
+                VectorRequest {
+                    account_id,
+                    embedding: &emb,
+                    categories: cat_filter,
+                    limit: VEC_CANDIDATES,
+                },
+            )?;
+            let vs_ms = t_vs.elapsed().as_millis() as i64;
+            Ok::<(Vec<(String, f32, usize)>, i64, i64, Vec<f32>), crate::models::error::AppError>((
+                scores, emb_ms, vs_ms, emb,
+            ))
+        };
+        let res = match timeout(VEC_SEARCH_TIMEOUT, vec_fut).await {
+            Ok(Ok((scores, emb_ms, vs_ms, emb))) => (scores, false, Some(emb_ms), Some(vs_ms), Some(emb)),
             Ok(Err(e)) => {
                 emit_log(
                     "warn",
                     &format!("vector search failed ({}); falling back to FTS-only", e),
                 );
-                vector_fallback = true;
-                Vec::new()
+                (Vec::new(), true, None, None, None)
             }
             Err(_) => {
                 emit_log(
@@ -370,26 +366,44 @@ pub async fn retrieve_context_full(
                         VEC_SEARCH_TIMEOUT.as_secs()
                     ),
                 );
-                vector_fallback = true;
-                Vec::new()
+                (Vec::new(), true, None, None, None)
             }
+        };
+        let vec_ms = t_vec.elapsed().as_secs_f64() * 1000.0;
+        (res.0, res.1, res.2, res.3, res.4, vec_ms)
+    };
+
+    let fts_branch = {
+        let db_fts = Arc::clone(db);
+        let account_fts = account_id.to_string();
+        let query_fts = query.to_string();
+        let cats_fts: Option<Vec<String>> = cat_filter.map(|c| c.to_vec());
+        async move {
+            let t_fts = std::time::Instant::now();
+            let scores = tokio::task::spawn_blocking(move || {
+                fetch_fts(
+                    &db_fts,
+                    FtsRequest {
+                        account_id: &account_fts,
+                        query: &query_fts,
+                        categories: cats_fts.as_deref(),
+                        sender_email_eq: None,
+                        limit: FTS_CANDIDATES,
+                    },
+                )
+            })
+            .await
+            .map_err(|e| crate::models::error::AppError::AiError(format!("FTS task panicked: {e}")))??;
+            Ok::<(Vec<(String, f64)>, f64), crate::models::error::AppError>((
+                scores,
+                t_fts.elapsed().as_secs_f64() * 1000.0,
+            ))
         }
     };
-    let vec_ms = t_vec.elapsed().as_secs_f64() * 1000.0;
 
-    // ── 2. FTS scores ─────────────────────────────────────────────────────
-    let t_fts = std::time::Instant::now();
-    let fts_scores = fetch_fts(
-        db,
-        FtsRequest {
-            account_id,
-            query,
-            categories: cat_filter,
-            sender_email_eq: None,
-            limit: FTS_CANDIDATES,
-        },
-    )?;
-    let fts_ms = t_fts.elapsed().as_secs_f64() * 1000.0;
+    let ((vector_scores, vector_fallback, embedding_ms, vec_search_ms, query_embedding, vec_ms), fts_result) =
+        tokio::join!(vec_branch, fts_branch);
+    let (fts_scores, fts_ms) = fts_result?;
     let fts_ms_i64 = fts_ms.round() as i64;
 
     if vector_scores.is_empty() && fts_scores.is_empty() {

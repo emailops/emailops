@@ -339,7 +339,11 @@ impl ActorExitWaiter {
     }
 }
 
-fn actor_loop(model: &LlamaModel, rx: &Receiver<GenRequest>, n_ctx_override: u32, published_n_ctx: &AtomicU32) {
+/// Compute the effective context window `actor_loop` will create its
+/// `LlamaContext` with for `model` and `n_ctx_override`. Shared with
+/// `LlamaCppRuntime::resolve_chat_context_window` so `prewarm_chat` chooses
+/// the exact same compact-vs-full system prompt before the actor spawns.
+pub(crate) fn compute_model_n_ctx(model: &LlamaModel, n_ctx_override: u32) -> (u32, u32, u64) {
     // KV bytes per token from the model's real geometry (f16 K+V per layer).
     // Hybrid/SWA layers cap their own KV, so this is a safe upper bound.
     let kv_bytes_per_token = {
@@ -349,6 +353,11 @@ fn actor_loop(model: &LlamaModel, rx: &Receiver<GenRequest>, n_ctx_override: u32
     };
     let auto_cap = plan_auto_n_ctx_cap(crate::util::system::total_ram_bytes(), model.size(), kv_bytes_per_token);
     let n_ctx = effective_n_ctx(n_ctx_override, model.n_ctx_train(), auto_cap);
+    (n_ctx, auto_cap, kv_bytes_per_token)
+}
+
+fn actor_loop(model: &LlamaModel, rx: &Receiver<GenRequest>, n_ctx_override: u32, published_n_ctx: &AtomicU32) {
+    let (n_ctx, auto_cap, kv_bytes_per_token) = compute_model_n_ctx(model, n_ctx_override);
     published_n_ctx.store(n_ctx, Ordering::Relaxed);
     crate::services::logger::log(
         "info",
@@ -761,9 +770,29 @@ fn generate_with_cache(
         prefill_seq = 0;
     } else {
         // One-shot request: keep the seq-0 chat prefix warm and run this
-        // prompt entirely on the throwaway generation sequence. Evict the
-        // resident prefix only when the prompt cannot fit beside it.
-        let plan = plan_oneshot_cells(tokens.len(), max_tokens, n_ctx, cached.len(), aux_prefix.len());
+        // prompt entirely on the throwaway generation sequence. Resolve the
+        // auxiliary prefix boundary first so `plan_oneshot_cells` knows how
+        // many cells will be shared via cell-tagging (`Reuse`) instead of
+        // double-counting `aux_prefix.len() + tokens.len()`.
+        let prelim_aux_tok = match aux_prefix_bytes {
+            Some(b) if b < prompt.len() && prompt.is_char_boundary(b) => {
+                let prefix_tokens = model.vocab().tokenize(&prompt.as_bytes()[..b], true, true);
+                plan_stable_boundary(&tokens, &prefix_tokens, 0)
+            }
+            _ => 0,
+        };
+        let aux_shared = match plan_aux_prefix(aux_prefix, &tokens, prelim_aux_tok, n_ctx as u32) {
+            AuxPrefixPlan::Reuse { reuse } => reuse,
+            _ => 0,
+        };
+        let plan = plan_oneshot_cells(
+            tokens.len(),
+            max_tokens,
+            n_ctx,
+            cached.len(),
+            aux_prefix.len(),
+            aux_shared,
+        );
         crate::services::logger::log(
             "info",
             "ai",
@@ -806,18 +835,9 @@ fn generate_with_cache(
         prefill_seq = 1;
         plan_name = None;
 
-        // Hold the invariant head of the prompt in a sequence of its own, so
-        // the next one-shot that shares it decodes only its own tail. The
-        // boundary is resolved the same way the chat path resolves its stable
-        // boundary: tokenise the byte prefix and let `plan_stable_boundary`
-        // absorb the merge at the seam.
-        let aux_tok = match aux_prefix_bytes {
-            Some(b) if dropped_front == 0 && b < prompt.len() && prompt.is_char_boundary(b) => {
-                let prefix_tokens = model.vocab().tokenize(&prompt.as_bytes()[..b], true, true);
-                plan_stable_boundary(&tokens, &prefix_tokens, 0)
-            }
-            _ => 0,
-        };
+        // Reuse the boundary computed above unless front truncation shifted
+        // token positions (in which case the aux prefix no longer aligns).
+        let aux_tok = if dropped_front == 0 { prelim_aux_tok } else { 0 };
 
         let aux_plan = plan_aux_prefix(aux_prefix, &tokens, aux_tok, n_ctx as u32);
         aux_plan_name = Some(match aux_plan {
