@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useOpenAttachment } from '@/hooks/useOpenAttachment';
 import * as api from '@/lib/api';
@@ -29,6 +29,9 @@ interface MessageBubbleProps {
    *  Omitted where retrying makes no sense (an already-rejected answer, or a
    *  surface with no store wired). */
   onReject?: (reason: string) => void;
+  /** Stable parent callback accepting `(messageId, reason)` so `MessageList`
+   *  does not allocate a fresh closure per row on every streaming frame. */
+  onRejectMessage?: (messageId: string, reason: string) => void;
   /** Already marked wrong: the control is replaced by a note, so the user
    *  cannot stack corrections on the same dead answer. */
   isRejected?: boolean;
@@ -312,7 +315,28 @@ function WrongAnswerControl({ onReject, disabled }: { onReject: (reason: string)
   );
 }
 
-export function MessageBubble({
+/** Compact cancel control shown while a turn is actively streaming text or
+ *  thinking tokens (after `ProcessingStatus` has handed off to live output). */
+function StreamingCancelButton() {
+  const { t } = useTranslation(['chat']);
+  const stopping = useChatStore((s) => s.turnCancelling);
+  const cancelTurn = useChatStore((s) => s.cancelTurn);
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        data-testid="turn-cancel"
+        disabled={stopping}
+        onClick={() => void cancelTurn()}
+        className="rounded border border-gray-300 bg-white px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+      >
+        {stopping ? t('chat:processing.cancelling') : t('chat:processing.cancel')}
+      </button>
+    </div>
+  );
+}
+
+export const MessageBubble = memo(function MessageBubble({
   message,
   isStreaming,
   phase,
@@ -320,6 +344,7 @@ export function MessageBubble({
   onOpenEmail,
   onShowEmailsInList,
   onReject,
+  onRejectMessage,
   isRejected,
   isSending,
   onOpenAiSettings,
@@ -330,29 +355,44 @@ export function MessageBubble({
   const { openAttachment, confirmDialog } = useOpenAttachment();
   const referencedEmailIds = isUser ? [] : collectReferencedEmailIds(message);
 
-  const handleOpenAttachment = async (ns: 'meta' | 'attach', id: string) => {
-    const openIn = (namespace: 'meta' | 'attach', confirmed: boolean) =>
-      namespace === 'meta'
-        ? api.openEmailAttachmentMeta(accountId, id, confirmed)
-        : api.openAttachmentExternally(accountId, id, confirmed);
-    try {
-      await openAttachment(async (confirmed) => {
-        try {
-          await openIn(ns, confirmed);
-        } catch (err) {
-          // The file exists and needs the user's confirmation: ask, do not
-          // look for it elsewhere.
-          if (isAppErrorPayload(err) && err.code === 'attachment_confirmation_required') throw err;
-          // Try the other namespace as a fallback — the tool's preference for
-          // `meta` over `attach` can miss when the meta row was never
-          // materialized for a rule-matched download, and vice versa.
-          await openIn(ns === 'meta' ? 'attach' : 'meta', confirmed);
-        }
-      });
-    } catch (err) {
-      addLog('error', 'chat', `Failed to open attachment: ${errorText(err)}`);
-    }
-  };
+  const handleReject = useCallback(
+    (reason: string) => {
+      if (onReject) {
+        onReject(reason);
+      } else if (onRejectMessage) {
+        onRejectMessage(message.id, reason);
+      }
+    },
+    [onReject, onRejectMessage, message.id],
+  );
+  const canReject = Boolean(onReject || onRejectMessage);
+
+  const handleOpenAttachment = useCallback(
+    async (ns: 'meta' | 'attach', id: string) => {
+      const openIn = (namespace: 'meta' | 'attach', confirmed: boolean) =>
+        namespace === 'meta'
+          ? api.openEmailAttachmentMeta(accountId, id, confirmed)
+          : api.openAttachmentExternally(accountId, id, confirmed);
+      try {
+        await openAttachment(async (confirmed) => {
+          try {
+            await openIn(ns, confirmed);
+          } catch (err) {
+            // The file exists and needs the user's confirmation: ask, do not
+            // look for it elsewhere.
+            if (isAppErrorPayload(err) && err.code === 'attachment_confirmation_required') throw err;
+            // Try the other namespace as a fallback — the tool's preference for
+            // `meta` over `attach` can miss when the meta row was never
+            // materialized for a rule-matched download, and vice versa.
+            await openIn(ns === 'meta' ? 'attach' : 'meta', confirmed);
+          }
+        });
+      } catch (err) {
+        addLog('error', 'chat', `Failed to open attachment: ${errorText(err)}`);
+      }
+    },
+    [accountId, addLog, openAttachment],
+  );
 
   // Reasoning models emit their scratchpad inline as <think>...</think>. Split
   // it out so we can render the actual answer as markdown and the reasoning as
@@ -419,6 +459,7 @@ export function MessageBubble({
             {isStreaming && hasAnswer && (
               <span className="inline-block w-1.5 h-4 ml-0.5 bg-gray-500 align-middle animate-pulse" />
             )}
+            {isStreaming && !(showTypingDots && phase) && <StreamingCancelButton />}
             {!isStreaming && <StatsFooter message={message} />}
             {!isStreaming && <SourcesList sources={message.sources} accountId={accountId} onOpenEmail={onOpenEmail} />}
             {!isStreaming && onShowEmailsInList && referencedEmailIds.length > 0 && (
@@ -466,8 +507,8 @@ export function MessageBubble({
               </div>
             )}
             {!isStreaming && message.trace && <ReasoningSection trace={message.trace} />}
-            {!isStreaming && hasAnswer && onReject && !isRejected && (
-              <WrongAnswerControl onReject={onReject} disabled={Boolean(isSending)} />
+            {!isStreaming && hasAnswer && canReject && !isRejected && (
+              <WrongAnswerControl onReject={handleReject} disabled={Boolean(isSending)} />
             )}
             {isRejected && (
               <div data-testid="chat-rejected-note" className="mt-2 text-xs italic text-amber-700">
@@ -479,4 +520,4 @@ export function MessageBubble({
       </div>
     </div>
   );
-}
+});

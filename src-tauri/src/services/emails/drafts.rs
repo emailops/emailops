@@ -756,7 +756,8 @@ pub async fn polish_draft_with(
 /// For each surviving thread we prefer the user's own reply (best precedent
 /// of voice) and fall back to the latest message in that thread otherwise.
 async fn retrieve_rag_sources(db: &Arc<Database>, email: &Email, user_email: &str) -> Result<Vec<DraftSource>> {
-    let ai = AiService::new(db.clone())?;
+    let provider = AiService::load_embedding_provider(db)?;
+    let ai = AiService::with_provider(db.clone(), provider);
 
     let embed_text = format!("{}\n{}", email.subject, truncate_utf8(&email.snippet, 2000));
     emit_log("info", "retrieving similar threads…");

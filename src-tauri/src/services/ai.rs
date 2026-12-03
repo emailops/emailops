@@ -286,6 +286,24 @@ pub fn shutdown_and_exit(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// Whether a cached `LlamaCppRuntime` keyed by `(cached_chat, cached_embed)`
+/// satisfies a request for `(requested_chat, requested_embed)`.
+///
+/// An embed-only request (`requested_chat == None`) reuses any cached runtime
+/// with the same `embed_path`, keeping the loaded chat model (weights + KV
+/// cache) warm instead of evicting it whenever semantic search, background
+/// indexing, or memory recall computes an embedding while a different chat
+/// model is active (e.g. CLI `--model` / per-turn override).
+#[cfg(any(test, feature = "llamacpp"))]
+fn llamacpp_runtime_matches(
+    cached_chat: Option<&std::path::Path>,
+    cached_embed: Option<&std::path::Path>,
+    requested_chat: Option<&std::path::Path>,
+    requested_embed: Option<&std::path::Path>,
+) -> bool {
+    cached_embed == requested_embed && (requested_chat.is_none() || cached_chat == requested_chat)
+}
+
 #[cfg(feature = "llamacpp")]
 fn get_or_create_llamacpp_runtime(
     chat_path: Option<std::path::PathBuf>,
@@ -296,30 +314,45 @@ fn get_or_create_llamacpp_runtime(
     use crate::ai::llama_cpp::runtime::LlamaCppRuntime;
 
     let cache = LLAMACPP_RUNTIME_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-    let mut guard = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let replaced = {
+        let mut guard = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    // Reuse when the paths match exactly. A `None` path on either side means
-    // the user hasn't configured that model yet; we still treat matching
-    // `None`s as a cache hit so repeated calls before the user picks a
-    // model don't thrash. Push the live preferences onto the reused runtime —
-    // `set_n_ctx_override` respawns the actor if the window changed.
-    if let Some(existing) = guard.as_ref() {
-        if existing.chat_path == chat_path && existing.embed_path == embed_path {
-            existing.runtime.set_keep_alive_secs(keep_alive_secs);
-            existing.runtime.set_n_ctx_override(n_ctx_override);
-            return Arc::clone(&existing.runtime);
+        // Reuse when the cached runtime satisfies the request. Push live
+        // preferences onto the reused runtime — `set_n_ctx_override` respawns
+        // the actor if the window changed.
+        if let Some(existing) = guard.as_ref() {
+            if llamacpp_runtime_matches(
+                existing.chat_path.as_deref(),
+                existing.embed_path.as_deref(),
+                chat_path.as_deref(),
+                embed_path.as_deref(),
+            ) {
+                existing.runtime.set_keep_alive_secs(keep_alive_secs);
+                existing.runtime.set_n_ctx_override(n_ctx_override);
+                return Arc::clone(&existing.runtime);
+            }
         }
+
+        let runtime = LlamaCppRuntime::new(chat_path.clone(), embed_path.clone());
+        runtime.set_keep_alive_secs(keep_alive_secs);
+        runtime.set_n_ctx_override(n_ctx_override);
+        let old = guard.replace(CachedLlamaCppRuntime {
+            chat_path,
+            embed_path,
+            runtime: Arc::clone(&runtime),
+        });
+        (old, runtime)
+    };
+
+    // Release the previous runtime's loaded weights and Metal context BEFORE
+    // returning the new (still-unloaded) runtime so two multi-GB chat models
+    // cannot stay resident in unified RAM simultaneously and trigger Metal OOM.
+    if let Some(old) = replaced.0 {
+        const SWAP_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+        let _ = old.runtime.shutdown(SWAP_SHUTDOWN_TIMEOUT);
     }
 
-    let runtime = LlamaCppRuntime::new(chat_path.clone(), embed_path.clone());
-    runtime.set_keep_alive_secs(keep_alive_secs);
-    runtime.set_n_ctx_override(n_ctx_override);
-    *guard = Some(CachedLlamaCppRuntime {
-        chat_path,
-        embed_path,
-        runtime: Arc::clone(&runtime),
-    });
-    runtime
+    replaced.1
 }
 
 /// `keep_alive_secs` value meaning "never evict" (Settings writes `-1`).
@@ -503,11 +536,11 @@ impl AiService {
             "llamacpp" => {
                 use crate::ai::llama_cpp::LlamaCppBackend;
                 ensure_embedded_runtime_supported()?;
-                let embedding_model = db
-                    .get_preference("ai_embedding_model")
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
+                // Resolve the embedding model via `get_config` (not a raw pref
+                // read) so `build_provider` and `load_provider_with_model`
+                // compute identical `(chat_path, embed_path)` cache keys even
+                // when `ai_embedding_model` has not been written explicitly.
+                let embedding_model = Self::get_config(db)?.embedding_model;
                 let (chat_path, embed_path) = llamacpp_model_paths(db, model, &embedding_model);
                 // Reuse the cached runtime when (chat_path, embed_path) match
                 // an earlier load — avoids reloading the multi-GB GGUF every
@@ -533,6 +566,25 @@ impl AiService {
     }
 
     pub fn load_provider(db: &Database) -> Result<Arc<dyn AIProvider>> {
+        Self::load_provider_with_model(db, None)
+    }
+
+    /// Load a provider purely for computing embeddings (semantic search,
+    /// background email/memory indexing, draft RAG lookup).
+    ///
+    /// For embedded `llamacpp`, passes `chat_path = None` into the runtime
+    /// cache so any already-loaded chat runtime sharing the same embedding
+    /// model is reused directly — never evicting a 22 GB chat model just
+    /// because the stored `ai_model` pref differs from an active per-turn or
+    /// CLI `--model` override.
+    pub fn load_embedding_provider(db: &Database) -> Result<Arc<dyn AIProvider>> {
+        if !db.is_ai_enabled()? {
+            return Err(AppError::AiDisabled);
+        }
+        let config = Self::get_config(db)?;
+        if config.provider == "llamacpp" {
+            return Self::in_app_embedder(db, &config.embedding_model);
+        }
         Self::load_provider_with_model(db, None)
     }
 
@@ -1704,6 +1756,54 @@ fn llamacpp_model_paths(
 mod provider_tests {
     use super::*;
     use crate::db::Database;
+
+    #[test]
+    fn llamacpp_runtime_cache_reuses_active_chat_runtime_for_embed_only_requests() {
+        let chat_35b = std::path::Path::new("/models/chat/qwen3.6-35b.gguf");
+        let chat_4b = std::path::Path::new("/models/chat/qwen3.5-4b.gguf");
+        let nomic = std::path::Path::new("/models/embed/nomic.gguf");
+        let other_embed = std::path::Path::new("/models/embed/bge.gguf");
+
+        // Embed-only request reuses an active chat+embed runtime with the same embed model.
+        assert!(llamacpp_runtime_matches(Some(chat_35b), Some(nomic), None, Some(nomic),));
+        // Embed-only request misses if the embedding model changed.
+        assert!(!llamacpp_runtime_matches(
+            Some(chat_35b),
+            Some(nomic),
+            None,
+            Some(other_embed),
+        ));
+        // Chat+embed request hits when both paths match.
+        assert!(llamacpp_runtime_matches(
+            Some(chat_35b),
+            Some(nomic),
+            Some(chat_35b),
+            Some(nomic),
+        ));
+        // Chat+embed request misses when the chat model changed or was absent.
+        assert!(!llamacpp_runtime_matches(
+            Some(chat_35b),
+            Some(nomic),
+            Some(chat_4b),
+            Some(nomic),
+        ));
+        assert!(!llamacpp_runtime_matches(
+            None,
+            Some(nomic),
+            Some(chat_35b),
+            Some(nomic),
+        ));
+    }
+
+    #[test]
+    fn load_embedding_provider_respects_ai_disabled_master_switch() {
+        let db = Database::new_for_testing().expect("test db");
+        db.set_preference("ai_enabled", "false").expect("disable ai");
+        assert!(matches!(
+            AiService::load_embedding_provider(&db),
+            Err(AppError::AiDisabled)
+        ));
+    }
 
     #[test]
     fn a_pinned_window_wins_over_the_stored_preference_and_leaves_it_alone() {

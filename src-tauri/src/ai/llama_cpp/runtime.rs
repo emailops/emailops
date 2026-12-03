@@ -43,7 +43,6 @@
 // `render_template` substitutes the hand-rolled Gemma 4 render whenever
 // `looks_like_gemma4_template` matches.
 
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError};
@@ -57,7 +56,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// which only needs to land once.
 static GEMMA4_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, Semaphore};
 
 /// How often the idle-eviction background task wakes up to check if loaded
 /// models have been unused long enough to drop. Short, so a keep-alive of `0`
@@ -66,13 +65,12 @@ use tokio::sync::{Mutex, Semaphore};
 const EVICTION_POLL_INTERVAL_SECS: u64 = 10;
 
 use llama_cpp_2::{
-    context::params::LlamaContextParams,
     llama_backend::LlamaBackend,
-    llama_batch::LlamaBatch,
     model::{params::LlamaModelParams, LlamaChatMessage, LlamaModel},
 };
 
 use super::actor::{GenOutcome, InferenceActorHandle, OnToken};
+use super::embed_actor::EmbedActorHandle;
 use super::tool_parser::parse_qwen_tool_calls;
 use crate::ai::prompt_guard::SpecialTokenGuard;
 use crate::ai::provider::{AiMessage, AiToolCall, ChatStreamResult, CompletionOptions, ToolStreamResult};
@@ -413,6 +411,75 @@ fn model_params_for(path: &std::path::Path, label: &str) -> LlamaModelParams {
 
 // ── Runtime ───────────────────────────────────────────────────────────────────
 
+/// Single-permit GPU/CPU inference gate with two priorities: interactive chat
+/// turns jump ahead of queued background jobs (embedding indexing, lenses,
+/// prewarm) instead of waiting behind them in strict FIFO order.
+struct PriorityGate {
+    sem: Arc<Semaphore>,
+    interactive_waiters: Arc<AtomicUsize>,
+    bg_notify: Arc<Notify>,
+}
+
+/// Decrements `interactive_waiters` even if an awaiting future is cancelled,
+/// and wakes waiting background tasks once the last interactive waiter clears.
+struct InteractiveWaitGuard {
+    waiters: Arc<AtomicUsize>,
+    notify: Arc<Notify>,
+}
+
+impl Drop for InteractiveWaitGuard {
+    fn drop(&mut self) {
+        if self.waiters.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.notify.notify_waiters();
+        }
+    }
+}
+
+impl PriorityGate {
+    fn new() -> Self {
+        Self {
+            sem: Arc::new(Semaphore::new(1)),
+            interactive_waiters: Arc::new(AtomicUsize::new(0)),
+            bg_notify: Arc::new(Notify::new()),
+        }
+    }
+
+    async fn acquire_interactive(&self) -> Result<OwnedSemaphorePermit> {
+        self.interactive_waiters.fetch_add(1, Ordering::AcqRel);
+        let _guard = InteractiveWaitGuard {
+            waiters: Arc::clone(&self.interactive_waiters),
+            notify: Arc::clone(&self.bg_notify),
+        };
+        Arc::clone(&self.sem)
+            .acquire_owned()
+            .await
+            .map_err(|_| AppError::AiError("Inference semaphore closed".into()))
+    }
+
+    async fn acquire_background(&self) -> Result<OwnedSemaphorePermit> {
+        loop {
+            // Register the notification BEFORE checking the counter so an
+            // interactive waiter dropping to 0 between check and await cannot
+            // cause a lost wakeup.
+            let notified = self.bg_notify.notified();
+            if self.interactive_waiters.load(Ordering::Acquire) > 0 {
+                notified.await;
+                continue;
+            }
+            let permit = Arc::clone(&self.sem)
+                .acquire_owned()
+                .await
+                .map_err(|_| AppError::AiError("Inference semaphore closed".into()))?;
+            if self.interactive_waiters.load(Ordering::Acquire) > 0 {
+                drop(permit);
+                tokio::task::yield_now().await;
+                continue;
+            }
+            return Ok(permit);
+        }
+    }
+}
+
 /// Shared runtime that owns the loaded model(s) and drives inference.
 ///
 /// Multiple `LlamaCppBackend` instances may share the same `Arc<LlamaCppRuntime>`.
@@ -429,10 +496,12 @@ pub struct LlamaCppRuntime {
     chat_actor: Mutex<Option<InferenceActorHandle>>,
     /// Lazily loaded embedding model.  Initialised on first embed call.
     embed_model: Mutex<Option<Arc<LlamaModel>>>,
-    /// Ensures only one inference (chat or embed) runs at a time on this
-    /// runtime.  Concurrent requests on the same Metal/CPU device contend on
-    /// the same hardware and hurt total throughput, so we serialise them here.
-    inference_sem: Arc<Semaphore>,
+    /// Persistent embedding actor holding one reused `LlamaContext` so
+    /// repeated embeddings do not reallocate Metal buffers per chunk.
+    embed_actor: Mutex<Option<EmbedActorHandle>>,
+    /// Serialises GPU/CPU inference on this runtime while letting interactive
+    /// chat turns jump ahead of queued background indexing/prewarm work.
+    inference_gate: PriorityGate,
     /// Unix-seconds timestamp of the last inference activity. Stamped when a
     /// chat/embed pass starts and when it ends (`begin_request`) so the
     /// idle-eviction task can tell when the model is truly cold.
@@ -480,7 +549,8 @@ impl LlamaCppRuntime {
             chat_model: Mutex::new(None),
             chat_actor: Mutex::new(None),
             embed_model: Mutex::new(None),
-            inference_sem: Arc::new(Semaphore::new(1)),
+            embed_actor: Mutex::new(None),
+            inference_gate: PriorityGate::new(),
             last_used: Arc::new(AtomicI64::new(now_secs())),
             in_flight: Arc::new(AtomicUsize::new(0)),
             keep_alive_secs: Arc::new(AtomicU32::new(30 * 60)),
@@ -628,14 +698,17 @@ impl LlamaCppRuntime {
                         *model_guard = None;
                     }
                 }
-                if let Ok(mut guard) = runtime.embed_model.try_lock() {
-                    if guard.is_some() {
+                if let (Ok(mut actor_guard), Ok(mut model_guard)) =
+                    (runtime.embed_actor.try_lock(), runtime.embed_model.try_lock())
+                {
+                    if actor_guard.is_some() || model_guard.is_some() {
                         crate::services::logger::log(
                             "debug",
                             "ai",
                             format!("llamacpp: evicting embed model after {}s idle", idle),
                         );
-                        *guard = None;
+                        *actor_guard = None;
+                        *model_guard = None;
                     }
                 };
 
@@ -672,12 +745,23 @@ impl LlamaCppRuntime {
         let deadline = std::time::Instant::now() + timeout;
         let remaining = || deadline.saturating_duration_since(std::time::Instant::now());
 
-        // Take the handle out first and keep a waiter, because the thread only
-        // observes the closed channel once every clone has been dropped.
-        let waiter = loop {
+        // Take both actor handles out first and keep waiters, because each
+        // thread only observes the closed channel once every clone is dropped.
+        let chat_waiter = loop {
             if let Ok(mut guard) = self.chat_actor.try_lock() {
                 let waiter = guard.as_ref().map(super::actor::InferenceActorHandle::exit_waiter);
                 *guard = None; // drops this clone → closes the channel
+                break waiter;
+            }
+            if remaining().is_zero() {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let embed_waiter = loop {
+            if let Ok(mut guard) = self.embed_actor.try_lock() {
+                let waiter = guard.as_ref().map(super::embed_actor::EmbedActorHandle::exit_waiter);
+                *guard = None;
                 break waiter;
             }
             if remaining().is_zero() {
@@ -699,11 +783,15 @@ impl LlamaCppRuntime {
             }
         }
 
-        match waiter {
+        let chat_done = match chat_waiter {
             Some(waiter) => waiter.wait_for_exit(remaining()),
-            // No actor was ever spawned, so no context exists to release.
             None => true,
-        }
+        };
+        let embed_done = match embed_waiter {
+            Some(waiter) => waiter.wait_for_exit(remaining()),
+            None => true,
+        };
+        chat_done && embed_done
     }
 
     /// Returns `true` when a chat model file is configured and present on disk.
@@ -764,6 +852,24 @@ impl LlamaCppRuntime {
         self.chat_actor.try_lock().ok()?.as_ref()?.n_ctx()
     }
 
+    /// Resolve the effective chat context window even before the actor has
+    /// spawned (e.g. during `prewarm_chat` on cold start). Uses the live
+    /// actor's window when already running; otherwise loads the chat model and
+    /// applies the exact same RAM + KV-fit formula (`compute_model_n_ctx`) so
+    /// `prewarm_chat` and the first real turn never disagree on compact vs
+    /// full system prompts.
+    pub async fn resolve_chat_context_window(&self) -> Option<u32> {
+        if let Some(live) = self.chat_context_window() {
+            return Some(live);
+        }
+        if !self.is_ready() {
+            return None;
+        }
+        let model = self.get_chat_model().await.ok()?;
+        let n_ctx_override = self.n_ctx_override.load(Ordering::Relaxed);
+        Some(super::actor::compute_model_n_ctx(&model, n_ctx_override).0)
+    }
+
     /// Get (or lazily spawn) the persistent inference actor for the chat
     /// model. The actor owns the context whose KV cache is reused across
     /// requests; it lives until evicted alongside `chat_model`.
@@ -822,6 +928,28 @@ impl LlamaCppRuntime {
         let model = Arc::new(model);
         *guard = Some(model.clone());
         Ok(model)
+    }
+
+    /// Get (or lazily spawn) the persistent embedding actor that owns a single
+    /// reused `LlamaContext` so repeated embeddings skip per-chunk Metal
+    /// buffer allocation.
+    async fn get_embed_actor(&self) -> Result<EmbedActorHandle> {
+        let mut guard = self.embed_actor.lock().await;
+        if let Some(actor) = guard.as_ref() {
+            if actor.is_alive() {
+                return Ok(actor.clone());
+            }
+            crate::services::logger::log(
+                "warn",
+                "ai",
+                "llamacpp: the embedding thread had stopped; starting a new one",
+            );
+            *guard = None;
+        }
+        let model = self.get_embed_model().await?;
+        let actor = EmbedActorHandle::spawn(model).map_err(AppError::AiError)?;
+        *guard = Some(actor.clone());
+        Ok(actor)
     }
 
     // ── Prompt rendering ──────────────────────────────────────────────────────
@@ -1066,7 +1194,7 @@ impl LlamaCppRuntime {
         let _busy = self.begin_request();
         let model = self.get_chat_model().await?;
         let actor = self.get_chat_actor().await?;
-        let temperature = opts.temperature.unwrap_or(0.8) as f32;
+        let temperature = opts.temperature.unwrap_or(0.2) as f32;
         let max_tokens = opts.max_tokens.unwrap_or(2048) as usize;
         let grammar = opts.json_shape.as_ref().map(|shape| shape.to_gbnf());
 
@@ -1082,10 +1210,7 @@ impl LlamaCppRuntime {
             }],
         );
 
-        let _permit = Arc::clone(&self.inference_sem)
-            .acquire_owned()
-            .await
-            .map_err(|_| AppError::AiError("Inference semaphore closed".into()))?;
+        let _permit = self.inference_gate.acquire_interactive().await?;
 
         let mut prompt_str = Self::render_template(Arc::clone(&model), messages, true).await?;
         // One-shot completions (classification, rewrite, rerank, summary
@@ -1126,13 +1251,13 @@ impl LlamaCppRuntime {
         let model = self.get_chat_model().await?;
         let actor = self.get_chat_actor().await?;
         let messages = self.guard_messages(&model, messages);
-        let temperature = 0.8f32;
+        // Grounded default matching Ollama (`ollama.rs`) and OpenRouter
+        // (`openrouter.rs`) so chat synthesis does not invent dates, amounts
+        // or email IDs.
+        let temperature = 0.2f32;
         let max_tokens = 2048usize;
 
-        let _permit = Arc::clone(&self.inference_sem)
-            .acquire_owned()
-            .await
-            .map_err(|_| AppError::AiError("Inference semaphore closed".into()))?;
+        let _permit = self.inference_gate.acquire_interactive().await?;
 
         let mut prompt_str = Self::render_template(Arc::clone(&model), messages.clone(), true).await?;
         let stable_bytes = Self::stable_prompt_bytes(Arc::clone(&model), messages.clone(), &prompt_str).await;
@@ -1224,31 +1349,18 @@ impl LlamaCppRuntime {
                                   // or wide structured schemas (e.g. Lens extraction with many fields).
         let max_tokens = 4096usize;
 
-        let _permit = Arc::clone(&self.inference_sem)
-            .acquire_owned()
-            .await
-            .map_err(|_| AppError::AiError("Inference semaphore closed".into()))?;
+        let _permit = self.inference_gate.acquire_background().await?;
 
         let mut prompt_str = Self::render_template(Arc::clone(&model), messages.to_vec(), true).await?;
-        let stable_bytes = Self::stable_prompt_bytes(Arc::clone(&model), messages.to_vec(), &prompt_str).await;
-        let system_bytes = Self::system_prefix_bytes(model, messages, &prompt_str).await;
         // Disable thinking on tool-call rounds — keeps the reserve for the
         // tool call / answer instead of an unbounded `<think>` span.
         prompt_str.push_str(self.no_think_priming());
+        // Non-streaming `chat_with_tools` is used by one-shot background
+        // extractors (e.g. Lenses) whose system prompt differs from the chat's.
+        // Run with `cache_prompt = false` so they execute on seq 1 without
+        // wiping the warm chat prefix (`seq 0`) or system anchor (`seq 2`).
         let outcome = actor
-            .generate(
-                prompt_str,
-                temperature,
-                max_tokens,
-                true,
-                // Chat turns cache their own prefix; the one-shot slot is not
-                // theirs to use.
-                None,
-                stable_bytes,
-                system_bytes,
-                None,
-                None,
-            )
+            .generate(prompt_str, temperature, max_tokens, false, None, None, None, None, None)
             .await
             .map_err(AppError::AiError)?;
 
@@ -1275,10 +1387,7 @@ impl LlamaCppRuntime {
         let temperature = 0.0f32; // greedy for deterministic tool selection
         let max_tokens = 4096usize;
 
-        let _permit = Arc::clone(&self.inference_sem)
-            .acquire_owned()
-            .await
-            .map_err(|_| AppError::AiError("Inference semaphore closed".into()))?;
+        let _permit = self.inference_gate.acquire_interactive().await?;
 
         let mut prompt_str = Self::render_template(Arc::clone(&model), messages.to_vec(), true).await?;
         let stable_bytes = Self::stable_prompt_bytes(Arc::clone(&model), messages.to_vec(), &prompt_str).await;
@@ -1363,70 +1472,31 @@ impl LlamaCppRuntime {
 
     /// Generate a normalised embedding vector for `text`.
     ///
-    /// Uses the embedding model (encoder-mode GGUF) and returns the mean-pooled,
-    /// L2-normalised vector via `embeddings_seq_ith(0)`.
+    /// Uses the persistent embedding actor (`embed_actor`) so Metal buffers
+    /// are allocated once and reused across calls.
     pub async fn embed(&self, text: &str) -> Result<Vec<f32>> {
+        let mut results = self.embed_batch(&[text.to_string()]).await?;
+        Ok(results.pop().unwrap_or_default())
+    }
+
+    /// Generate normalised embedding vectors for a slice of texts, reusing the
+    /// persistent embedding `LlamaContext` across the entire batch while
+    /// yielding to waiting interactive chat turns every `EMBED_YIELD_CHUNK`
+    /// items.
+    pub async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        const EMBED_YIELD_CHUNK: usize = 8;
         let _busy = self.begin_request();
-        let model = self.get_embed_model().await?;
-        let text_owned = text.to_string();
-
-        let _permit = Arc::clone(&self.inference_sem)
-            .acquire_owned()
-            .await
-            .map_err(|_| AppError::AiError("Inference semaphore closed".into()))?;
-
-        let embedding = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<f32>, String> {
-            // Max context for most embedding models is 512 tokens.
-            let ctx_params = LlamaContextParams::default()
-                .with_n_ctx(NonZeroU32::new(512))
-                .with_embeddings(true);
-
-            let mut ctx = model
-                .new_context(backend(), ctx_params)
-                .map_err(|e| format!("Embedding context creation failed: {}", e))?;
-
-            let tokens = model.vocab().tokenize(text_owned.as_bytes(), true, true);
-
-            if tokens.is_empty() {
-                return Ok(vec![]);
-            }
-
-            // Clamp to the context window.
-            let n = tokens.len().min(511);
-            let mut batch = LlamaBatch::new(n, 1);
-            for (i, &token) in tokens.iter().take(n).enumerate() {
-                // Enable logits for every token so mean pooling works correctly.
-                batch
-                    .add(token, i as i32, &[0], true)
-                    .map_err(|e| format!("Batch add error: {}", e))?;
-            }
-
-            // For encoder-mode (embedding) models, use `encode` not `decode`.
-            // `decode` also works for causal models with embeddings=true.
-            ctx.decode(&mut batch)
-                .map_err(|e| decode_failure("Embedding decode failed", e))?;
-
-            // `embeddings_seq_ith(0)` returns the mean-pooled embedding for
-            // sequence 0, which is exactly what nomic-embed and e5 expect.
-            let raw = ctx
-                .embeddings_seq_ith(0)
-                .map_err(|e| format!("Failed to read embeddings: {}", e))?;
-
-            // L2-normalise so cosine similarity == dot product.
-            let norm: f32 = raw.iter().map(|x| x * x).sum::<f32>().sqrt();
-            let vec: Vec<f32> = if norm > 1e-9 {
-                raw.iter().map(|x| x / norm).collect()
-            } else {
-                raw.to_vec()
-            };
-
-            Ok(vec)
-        })
-        .await
-        .map_err(|e| AppError::AiError(format!("Embedding task panicked: {}", e)))?
-        .map_err(AppError::AiError)?;
-
-        Ok(embedding)
+        let actor = self.get_embed_actor().await?;
+        let mut out = Vec::with_capacity(texts.len());
+        for chunk in texts.chunks(EMBED_YIELD_CHUNK) {
+            let _permit = self.inference_gate.acquire_background().await?;
+            let batch_vecs = actor.embed_batch(chunk.to_vec()).await.map_err(AppError::AiError)?;
+            out.extend(batch_vecs);
+        }
+        Ok(out)
     }
 
     // ── Warmup ────────────────────────────────────────────────────────────────
@@ -1475,10 +1545,7 @@ impl LlamaCppRuntime {
         let actor = self.get_chat_actor().await?;
         let messages = self.guard_messages(&model, messages);
 
-        let _permit = Arc::clone(&self.inference_sem)
-            .acquire_owned()
-            .await
-            .map_err(|_| AppError::AiError("Inference semaphore closed".into()))?;
+        let _permit = self.inference_gate.acquire_background().await?;
 
         let mut prompt_str = Self::render_template(Arc::clone(&model), messages.clone(), true).await?;
         let stable_bytes = Self::stable_prompt_bytes(Arc::clone(&model), messages.clone(), &prompt_str).await;
@@ -2165,5 +2232,66 @@ mod tests {
             out,
             "<|turn>user\nline one\nline two<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
         );
+    }
+
+    #[tokio::test]
+    async fn priority_gate_hands_permit_to_interactive_before_queued_background() {
+        let gate = Arc::new(PriorityGate::new());
+        // Hold the sole permit so both callers queue behind it.
+        let held = gate.acquire_interactive().await.expect("initial permit");
+
+        let order = Arc::new(std::sync::Mutex::new(Vec::<&'static str>::new()));
+
+        let bg_gate = Arc::clone(&gate);
+        let bg_order = Arc::clone(&order);
+        let bg = tokio::spawn(async move {
+            let _p = bg_gate.acquire_background().await.expect("bg permit");
+            bg_order.lock().expect("lock").push("background");
+        });
+        // Give the background task a tick to queue on the semaphore first.
+        tokio::task::yield_now().await;
+
+        let fg_gate = Arc::clone(&gate);
+        let fg_order = Arc::clone(&order);
+        let fg = tokio::spawn(async move {
+            let _p = fg_gate.acquire_interactive().await.expect("fg permit");
+            fg_order.lock().expect("lock").push("interactive");
+        });
+        tokio::task::yield_now().await;
+
+        drop(held);
+        fg.await.expect("fg join");
+        bg.await.expect("bg join");
+
+        assert_eq!(*order.lock().expect("lock"), vec!["interactive", "background"]);
+    }
+
+    #[tokio::test]
+    async fn priority_gate_unblocks_background_when_interactive_waiter_is_cancelled() {
+        let gate = Arc::new(PriorityGate::new());
+        let held = gate.acquire_interactive().await.expect("initial permit");
+
+        let fg_gate = Arc::clone(&gate);
+        let fg = tokio::spawn(async move {
+            let _ = fg_gate.acquire_interactive().await;
+        });
+        tokio::task::yield_now().await;
+
+        // Cancel the waiting interactive task before releasing the permit.
+        fg.abort();
+        let _ = fg.await;
+
+        let bg_gate = Arc::clone(&gate);
+        let bg = tokio::spawn(async move {
+            let _p = bg_gate.acquire_background().await.expect("bg permit");
+            "ok"
+        });
+        drop(held);
+
+        let res = tokio::time::timeout(std::time::Duration::from_secs(2), bg)
+            .await
+            .expect("background task must not starve after interactive cancel")
+            .expect("bg join");
+        assert_eq!(res, "ok");
     }
 }

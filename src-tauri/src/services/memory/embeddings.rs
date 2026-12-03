@@ -25,8 +25,8 @@ pub async fn embed_pending_facts(db: &Arc<Database>, app: &AppHandle, account_id
         return Ok(0);
     }
 
-    let ai = match AiService::new(db.clone()) {
-        Ok(svc) => svc,
+    let ai = match AiService::load_embedding_provider(db) {
+        Ok(provider) => AiService::with_provider(db.clone(), provider),
         Err(e) => {
             emit_log(
                 app,
@@ -106,8 +106,8 @@ pub async fn hybrid_search_facts(
 
     // Vector path — optional (requires embedding provider).
     let vec_hits: Vec<(MemoryFact, f32)> = if app.is_some() {
-        match AiService::new(db.clone()) {
-            Ok(ai) => match ai.embed(query).await {
+        match AiService::load_embedding_provider(db) {
+            Ok(provider) => match AiService::with_provider(db.clone(), provider).embed(query).await {
                 Ok(v) => db
                     .vec_search_memory_facts(&v, account_id, limit as i32 * 2)
                     .unwrap_or_default(),

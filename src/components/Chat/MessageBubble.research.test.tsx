@@ -87,6 +87,17 @@ describe('cancelling a running turn', () => {
     act(() => cancel?.click());
     expect(cancelTurn).toHaveBeenCalled();
   });
+
+  it('keeps Cancel visible while answer tokens are actively streaming', () => {
+    const cancelTurn = vi.fn(async () => {});
+    useChatStore.setState({ turnCancelling: false, cancelTurn, researchProgress: null });
+    const partial: ChatMessage = { ...message, content: 'Working through your inbox…' };
+    act(() => root.render(<MessageBubble message={partial} isStreaming phase="generating" accountId="acc1" />));
+    const buttons = container.querySelectorAll<HTMLButtonElement>('[data-testid="turn-cancel"]');
+    expect(buttons).toHaveLength(1);
+    act(() => buttons[0]?.click());
+    expect(cancelTurn).toHaveBeenCalled();
+  });
 });
 
 describe('latest matches while a research reads', () => {

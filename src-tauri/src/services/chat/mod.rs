@@ -571,6 +571,32 @@ pub(crate) fn truncate_chars(s: &str, max_chars: usize) -> String {
 /// returns the top `limit` results by timestamp. Returns `None` when the
 /// query has <2 substantive tokens (no point broadening a single-word query)
 /// or when the merged set is empty.
+/// Substantive tokens (`≥3` chars, capped at 8, stopwords stripped) used by
+/// [`or_fallback_search`]. Dropping high-frequency function words ("que",
+/// "con", "the", "and", "from") stops the fallback from flooding results with
+/// unrelated recent mail.
+pub(crate) fn or_fallback_tokens(query: &str) -> Vec<&str> {
+    const STOPWORDS: &[&str] = &[
+        // ES
+        "que", "qué", "con", "por", "para", "del", "las", "los", "una", "uno", "unos", "unas", "como", "cómo", "pero",
+        "mas", "más", "sin", "sobre", "entre", "esta", "este", "esto", "estos", "estas", "ese", "esa", "eso", "hoy",
+        "ayer", "hay", "son", "fue", "han", "sus", "mis", "tus", // EN
+        "the", "and", "for", "with", "from", "that", "this", "are", "was", "were", "have", "has", "had", "not", "but",
+        "you", "your", "our", "all", "any", "can", "did", "does", "about", "into", // FR
+        "les", "des", "une", "pour", "avec", "dans", "par", "sur", "pas", "plus", "qui", "est", "sont", // DE
+        "der", "die", "das", "den", "dem", "des", "ein", "eine", "und", "oder", "mit", "von", "für", "fur", "aus",
+        "bei", "ist", "sind", "war", "nicht",
+    ];
+    query
+        .split_whitespace()
+        .filter(|t| {
+            let trimmed = t.trim_matches(|c: char| !c.is_alphanumeric());
+            trimmed.chars().count() >= 3 && !STOPWORDS.contains(&trimmed.to_lowercase().as_str())
+        })
+        .take(8)
+        .collect()
+}
+
 pub(crate) fn or_fallback_search(
     db: &Arc<Database>,
     account_id: &str,
@@ -586,7 +612,7 @@ pub(crate) fn or_fallback_search(
     // "Emails with X" terms: broadening the keywords never drops the person.
     participants: Option<&[String]>,
 ) -> Option<Vec<Email>> {
-    let tokens: Vec<&str> = query.split_whitespace().filter(|t| t.len() >= 3).take(8).collect();
+    let tokens = or_fallback_tokens(query);
     if tokens.len() < 2 {
         return None;
     }
@@ -1356,5 +1382,17 @@ mod tests {
     #[test]
     fn strip_tool_call_markup_marker_only_yields_empty() {
         assert_eq!(strip_tool_call_markup("<tool_call>{}"), "");
+    }
+
+    #[test]
+    fn or_fallback_tokens_drops_stopwords() {
+        assert_eq!(
+            or_fallback_tokens("que pasa con factura recibo para hoy"),
+            vec!["pasa", "factura", "recibo"]
+        );
+        assert_eq!(
+            or_fallback_tokens("the invoice and receipt from vendor"),
+            vec!["invoice", "receipt", "vendor"]
+        );
     }
 }

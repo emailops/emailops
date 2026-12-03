@@ -26,8 +26,8 @@ use super::budget::{
 use super::conversations::{derive_title, title_is_default};
 use super::open_draft::{draft_too_long_reply, draft_trace, open_draft_block, DRAFT_HISTORY_NOTE};
 use super::retrieval::{
-    mark_relevant_region, retrieve_context_full, smart_body_slice, smart_body_slice_indexed, ScoredEmail,
-    MAX_SOURCE_BODY_CHARS, TOP_K_SOURCES,
+    mark_relevant_region, retrieve_context_full, smart_body_slice_for_source, ScoredEmail, MAX_SOURCE_BODY_CHARS,
+    TOP_K_SOURCES,
 };
 use super::routing::classify_route;
 use super::tools;
@@ -707,7 +707,13 @@ when the answer needs the whole conversation, e.g. to summarise an exchange)\n",
         let mut block = String::with_capacity(sources.len() * 1200);
         for src in sources {
             let body_text = strip_html_for_fts(&src.body);
-            let sliced = smart_body_slice_indexed(&body_text, user_question, source_body_chars);
+            let sliced = smart_body_slice_for_source(
+                &body_text,
+                &src.body,
+                user_question,
+                src.winning_chunk_index,
+                source_body_chars,
+            );
             let marked = mark_relevant_region(&sliced);
             // `id=` lets a RAG answer link the email (`email://ID`) the same
             // way a tool result does; without it the model invented ids.
@@ -2247,28 +2253,59 @@ fn heuristic_direct_tools_at(
         || q.contains("summary")
         || q.contains("summarize")
         || q.contains("summarise");
+    // The summary shortcuts hardcode `received_only: true` (the user's own
+    // replies would otherwise pollute an inbox digest). When the user asks to
+    // summarise mail they SENT, defer to the query planner so it builds
+    // `from = user_email`.
+    let asks_sent_mail = [
+        "envié",
+        "envie",
+        "enviados",
+        "mandé",
+        "mande",
+        "i sent",
+        "sent by me",
+        "my sent",
+        "sent today",
+        "sent this week",
+        "sent last week",
+    ]
+    .iter()
+    .any(|p| q.contains(p));
 
     // Summary of today's emails (EN + ES).
-    if has_today && has_summary && !has_week && !has_month {
+    if has_today && has_summary && !has_week && !has_month && !asks_sent_mail {
         // `until` includes its own day: today is since == until.
         return Some(search_since_until(today, today));
     }
 
-    // Summary of this week's emails (EN + ES). When the account has calendar
-    // integration, also preseed the week's calendar events so the report
-    // covers meetings — the model summarises both in one pass.
-    if has_week && has_summary && !has_month {
+    // Summary of this week's (or last week's) emails (EN + ES). When the
+    // account has calendar integration, also preseed that week's calendar
+    // events so the report covers meetings — the model summarises both in one
+    // pass.
+    if has_week && has_summary && !has_month && !asks_sent_mail {
         let days_since_monday = today.weekday().num_days_from_monday() as i64;
-        let monday = today - chrono::Duration::days(days_since_monday);
-        let sunday = monday + chrono::Duration::days(6);
-        let mut calls = search_since_until(monday, sunday);
+        let this_monday = today - chrono::Duration::days(days_since_monday);
+        let is_last_week = q.contains("semana pasada")
+            || q.contains("semana anterior")
+            || q.contains("last week")
+            || q.contains("previous week");
+        let (since, until) = if is_last_week {
+            (
+                this_monday - chrono::Duration::days(7),
+                this_monday - chrono::Duration::days(1),
+            )
+        } else {
+            (this_monday, this_monday + chrono::Duration::days(6))
+        };
+        let mut calls = search_since_until(since, until);
         if calendar_available {
             calls.push(AiToolCall {
                 function: AiToolCallFunction {
                     name: "list_calendar_events".to_string(),
                     arguments: serde_json::json!({
-                        "since": monday.format("%Y-%m-%d").to_string(),
-                        "until": sunday.format("%Y-%m-%d").to_string(),
+                        "since": since.format("%Y-%m-%d").to_string(),
+                        "until": until.format("%Y-%m-%d").to_string(),
                     }),
                 },
             });
@@ -2276,11 +2313,35 @@ fn heuristic_direct_tools_at(
         return Some(calls);
     }
 
+    // Open threads / waiting on — checked BEFORE pending_triggers so phrases
+    // like "qué tengo pendiente de responder" land on `list_open_threads`.
+    let open_threads_patterns = [
+        "open threads",
+        "what am i waiting on",
+        "waiting on me",
+        "hilos abiertos",
+        "qué tengo pendiente de responder",
+        "que tengo pendiente de responder",
+    ];
+    if open_threads_patterns.iter().any(|p| q.contains(p)) {
+        return Some(vec![AiToolCall {
+            function: AiToolCallFunction {
+                name: "list_open_threads".to_string(),
+                arguments: serde_json::json!({}),
+            },
+        }]);
+    }
+
     // Pending tasks: frontend sends "Identifica los emails que requieren mi
-    // respuesta o acción…" — match on the action verbs rather than exact phrases.
+    // respuesta o acción…" — match on task/action phrases rather than bare
+    // "pendiente" (which hijacked sender/invoice searches like "factura
+    // pendiente de Acme" or "correo pendiente de Marcos").
     let pending_triggers = [
-        "pendiente",
-        "pendientes",
+        "tareas pendientes",
+        "tarea pendiente",
+        "mis pendientes",
+        "qué tengo pendiente",
+        "que tengo pendiente",
         "requieren mi respuesta",
         "requieren respuesta",
         "mi acción",
@@ -2297,24 +2358,6 @@ fn heuristic_direct_tools_at(
         return Some(vec![AiToolCall {
             function: AiToolCallFunction {
                 name: "list_pending_tasks".to_string(),
-                arguments: serde_json::json!({}),
-            },
-        }]);
-    }
-
-    // Open threads / waiting on
-    let open_threads_patterns = [
-        "open threads",
-        "what am i waiting on",
-        "waiting on me",
-        "hilos abiertos",
-        "qué tengo pendiente de responder",
-        "que tengo pendiente de responder",
-    ];
-    if open_threads_patterns.iter().any(|p| q.contains(p)) {
-        return Some(vec![AiToolCall {
-            function: AiToolCallFunction {
-                name: "list_open_threads".to_string(),
                 arguments: serde_json::json!({}),
             },
         }]);
@@ -4603,6 +4646,36 @@ struct SynthesisRecovery {
     draft_refs: Vec<String>,
 }
 
+/// Fold email and draft ids discovered during `synthesize_with_recovery` into
+/// both the citation allowlists (`aggregated_email_refs` / `aggregated_draft_refs`)
+/// and the tool-grounding list (`tool_email_refs`) consumed by
+/// `plan_answer_grounding`.
+///
+/// Without updating `tool_email_refs`, an email discovered only via final
+/// synthesis salvage is allowed as an `email://` link but omitted from the
+/// persisted `chat_message_sources`, surfacing as `<no source>`.
+fn merge_recovery_refs(
+    aggregated_email_refs: &mut Vec<String>,
+    tool_email_refs: &mut Vec<String>,
+    aggregated_draft_refs: &mut Vec<String>,
+    recovery_email_refs: Vec<String>,
+    recovery_draft_refs: Vec<String>,
+) {
+    for id in recovery_email_refs {
+        if !aggregated_email_refs.contains(&id) {
+            aggregated_email_refs.push(id.clone());
+        }
+        if !tool_email_refs.contains(&id) {
+            tool_email_refs.push(id);
+        }
+    }
+    for id in recovery_draft_refs {
+        if !aggregated_draft_refs.contains(&id) {
+            aggregated_draft_refs.push(id);
+        }
+    }
+}
+
 /// Run the final tools-free synthesis stream with an empty-answer recovery
 /// ladder. A weak or stubborn model can answer the synthesis with nothing but
 /// tool-call markup — the gate suppresses it and the user would get a silently
@@ -5568,7 +5641,14 @@ async fn run_chat_turn_inner(
         .iter()
         .map(|s| {
             let body_text = strip_html_for_fts(&s.body);
-            let excerpt = smart_body_slice(&body_text, &user_question, SOURCES_EXCERPT_CHARS);
+            let excerpt = smart_body_slice_for_source(
+                &body_text,
+                &s.body,
+                &user_question,
+                s.winning_chunk_index,
+                SOURCES_EXCERPT_CHARS,
+            )
+            .text;
             ChatMessageSource {
                 citation_number: s.citation_number,
                 email_id: s.email.id.clone(),
@@ -5869,7 +5949,7 @@ async fn run_chat_turn_inner(
         mut aggregated_email_refs,
         mut aggregated_draft_refs,
         loop_answer_streamed_live,
-        tool_email_refs,
+        mut tool_email_refs,
         loop_answer_truncated,
     ) = if research_active {
         // Research mode replaces the tool loop: gather → read in batches →
@@ -6232,16 +6312,13 @@ async fn run_chat_turn_inner(
                         &turn_guard.flag,
                     )
                     .await;
-                    for id in recovery.email_refs {
-                        if !aggregated_email_refs.contains(&id) {
-                            aggregated_email_refs.push(id);
-                        }
-                    }
-                    for id in recovery.draft_refs {
-                        if !aggregated_draft_refs.contains(&id) {
-                            aggregated_draft_refs.push(id);
-                        }
-                    }
+                    merge_recovery_refs(
+                        &mut aggregated_email_refs,
+                        &mut tool_email_refs,
+                        &mut aggregated_draft_refs,
+                        recovery.email_refs,
+                        recovery.draft_refs,
+                    );
                     match recovery.result {
                         Ok(result) if !strip_tool_call_markup(&result.content).trim().is_empty() => Ok(result),
                         _ => {
@@ -6363,17 +6440,15 @@ async fn run_chat_turn_inner(
                 )
                 .await;
                 // Salvaged tool calls can contribute email/draft refs the
-                // final answer may cite — fold them into the allowlists.
-                for id in recovery.email_refs {
-                    if !aggregated_email_refs.contains(&id) {
-                        aggregated_email_refs.push(id);
-                    }
-                }
-                for id in recovery.draft_refs {
-                    if !aggregated_draft_refs.contains(&id) {
-                        aggregated_draft_refs.push(id);
-                    }
-                }
+                // final answer may cite — fold them into both the citation
+                // allowlists and `tool_email_refs` (answer grounding).
+                merge_recovery_refs(
+                    &mut aggregated_email_refs,
+                    &mut tool_email_refs,
+                    &mut aggregated_draft_refs,
+                    recovery.email_refs,
+                    recovery.draft_refs,
+                );
                 recovery.result
             }
         }
@@ -6851,6 +6926,7 @@ mod tests {
             score: 1.0 / citation_number as f32,
             citation_number,
             thread_size: 1,
+            winning_chunk_index: None,
         }
     }
 
@@ -9899,6 +9975,53 @@ Preséntalos en una tabla markdown …";
         let monday = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d").unwrap();
         assert_eq!(monday.weekday(), chrono::Weekday::Mon);
     }
+
+    #[test]
+    fn direct_shortcut_last_week_summary_uses_last_week_window() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 4, 8).unwrap(); // Wednesday
+        for q in [
+            "resumen de la semana pasada",
+            "summary of last week",
+            "resumen de la semana anterior",
+        ] {
+            let calls = heuristic_direct_tools_at(q, false, today)
+                .unwrap_or_else(|| panic!("expected last-week shortcut for: {q}"));
+            let args = &calls[0].function.arguments;
+            assert_eq!(args.get("since").and_then(|v| v.as_str()), Some("2026-03-30"), "{q}");
+            assert_eq!(args.get("until").and_then(|v| v.as_str()), Some("2026-04-05"), "{q}");
+        }
+    }
+
+    #[test]
+    fn direct_shortcut_skips_sent_mail_summaries() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 4, 8).unwrap();
+        for q in [
+            "resumen de los emails que envié hoy",
+            "summary of emails I sent today",
+            "resumen de mis correos enviados esta semana",
+        ] {
+            assert!(
+                heuristic_direct_tools_at(q, false, today).is_none(),
+                "sent-mail summary must defer to planner instead of forcing received_only: {q}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_shortcut_does_not_hijack_specific_pending_mail_and_reaches_open_threads() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 4, 8).unwrap();
+        assert!(
+            heuristic_direct_tools_at("¿tengo algún correo pendiente de Marcos?", false, today).is_none(),
+            "a sender-specific pending email question must not be hijacked to list_pending_tasks"
+        );
+        assert!(
+            heuristic_direct_tools_at("factura pendiente de Acme", false, today).is_none(),
+            "an unpaid invoice question must not be hijacked to list_pending_tasks"
+        );
+        let calls = heuristic_direct_tools_at("¿qué tengo pendiente de responder?", false, today)
+            .expect("open threads pattern must match");
+        assert_eq!(calls[0].function.name, "list_open_threads");
+    }
     // ── XML tool-call rescue ────────────────────────────────────────────
     //
     // Some small models emit tool calls as plain `<tool_call>` text
@@ -11616,12 +11739,24 @@ Preséntalos en una tabla markdown …";
         let registry = tools::default_registry();
         let provider = crate::ai::provider::FakeAiProvider::new();
 
-        let (_, compact) = system_prompt_inputs(&db, &registry, &provider, true).expect("compact");
-        // The fake is an HTTP-style provider: schemas go through its API.
+        let (compact_tpl, compact) = system_prompt_inputs(&db, &registry, &provider, true).expect("compact");
+        assert_eq!(compact_tpl, crate::services::prompts::defaults::CHAT_SYSTEM_COMPACT);
+        // The fake is an HTTP-style provider: schemas go through its API, so
+        // neither compact nor full duplicates the `<tools>` JSON block.
         assert!(compact.starts_with("Tools:\n") && !compact.contains("<tools>"));
 
-        let (_, full) = system_prompt_inputs(&db, &registry, &provider, false).expect("full");
-        assert_eq!(full, registry.render_system_prompt_section(&db));
+        let (full_tpl, full) = system_prompt_inputs(&db, &registry, &provider, false).expect("full");
+        assert_ne!(full_tpl, crate::services::prompts::defaults::CHAT_SYSTEM_COMPACT);
+        assert!(full.starts_with("Tools:\n") && !full.contains("<tools>"));
+        assert_eq!(
+            full,
+            registry.render_system_prompt_section_with(&db, tools::CatalogDetail::Full, true)
+        );
+        // Embedded llama.cpp (`schemas_via_api == false`) keeps the inline `<tools>` block.
+        assert_eq!(
+            registry.render_system_prompt_section_with(&db, tools::CatalogDetail::Full, false),
+            registry.render_system_prompt_section(&db)
+        );
     }
 
     #[test]
@@ -12162,5 +12297,32 @@ shown next to it."
         );
         let system = &first.first().expect("system").content;
         assert!(system.contains("You have NO tools on this turn"), "{system}");
+    }
+
+    #[test]
+    fn merge_recovery_refs_populates_tool_email_refs_for_grounding() {
+        let mut aggregated_email_refs = vec!["pre-1".to_string()];
+        let mut tool_email_refs: Vec<String> = Vec::new();
+        let mut aggregated_draft_refs: Vec<String> = Vec::new();
+
+        merge_recovery_refs(
+            &mut aggregated_email_refs,
+            &mut tool_email_refs,
+            &mut aggregated_draft_refs,
+            vec!["salvaged-1".to_string(), "pre-1".to_string()],
+            vec!["draft-1".to_string()],
+        );
+
+        assert_eq!(aggregated_email_refs, vec!["pre-1", "salvaged-1"]);
+        assert_eq!(tool_email_refs, vec!["salvaged-1", "pre-1"]);
+        assert_eq!(aggregated_draft_refs, vec!["draft-1"]);
+
+        let grounding = plan_answer_grounding(
+            &[],
+            &tool_email_refs,
+            "Priya wrote [Freelance help](email://salvaged-1).",
+            true,
+        );
+        assert_eq!(grounding, AnswerGrounding::Emails(vec!["salvaged-1".to_string()]));
     }
 }

@@ -214,6 +214,102 @@ pub(crate) fn plan_anchor_seed(cached_system: &[LlamaToken], new: &[LlamaToken],
     }
 }
 
+/// How to split the stable-suffix prefill on `seq 0` so the system anchor
+/// (`seq 2`) is snapshotted via a **whole-sequence** copy when `seq 0` ends
+/// at `sys_tok`.
+///
+/// On hybrid attention + recurrent/SSM models (Qwen 3.5 / Qwen 3.6
+/// GatedDeltaNet), a ranged `copy_kv_cache_seq(0, 2, None, Some(sys_tok))`
+/// run *after* decoding past `sys_tok` copies the recurrent state from the
+/// END of `seq 0` (conversation 1's emails), poisoning future conversations
+/// that restart from `seq 2`. Decoding `head` first, copying the whole
+/// sequence while `seq 0` is at `sys_tok`, and then decoding `tail` keeps
+/// both attention KV and recurrent state exact at zero extra token cost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AnchorPrefillSplit {
+    /// Tokens to decode on `seq 0` before snapshotting `seq 2`.
+    pub head: std::ops::Range<usize>,
+    /// When true, `seq 0` ends at `sys_tok` after `head` decodes — clear
+    /// `seq 2` and copy `seq 0 -> seq 2` whole-sequence.
+    pub snapshot_anchor: bool,
+    /// Remaining stable tokens to decode on `seq 0` after the snapshot.
+    pub tail: std::ops::Range<usize>,
+}
+
+/// Plan the two-phase stable prefill around `sys_tok`.
+///
+/// If `lcp > sys_tok`, `seq 0` has already decoded past `sys_tok` on an
+/// earlier pass, so its recurrent state no longer represents position
+/// `sys_tok` — skip snapshotting rather than poisoning `seq 2`.
+pub(crate) fn plan_anchor_prefill_split(
+    lcp: usize,
+    sys_tok: usize,
+    stable_tok: usize,
+    reseed: bool,
+) -> AnchorPrefillSplit {
+    let split_at = sys_tok.min(stable_tok);
+    if reseed && split_at > 0 && lcp <= split_at {
+        AnchorPrefillSplit {
+            head: lcp..split_at,
+            snapshot_anchor: true,
+            tail: split_at..stable_tok,
+        }
+    } else {
+        AnchorPrefillSplit {
+            head: lcp..stable_tok,
+            snapshot_anchor: false,
+            tail: stable_tok..stable_tok,
+        }
+    }
+}
+
+/// Sampling chain configuration for embedded `llama.cpp` generation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SamplingPlan {
+    /// Deterministic argmax (used for `temperature <= 0.0`, e.g. tool rounds
+    /// and query planning).
+    Greedy,
+    /// Grounded nucleus sampling with tail truncation (`top_k` → `top_p` →
+    /// `min_p` → `temp` → `dist`) matching the grounded defaults used by the
+    /// Ollama and OpenRouter backends.
+    Nucleus {
+        top_k: i32,
+        top_p: f32,
+        min_p: f32,
+        temperature: f32,
+    },
+}
+
+/// Choose the sampler chain for a requested `temperature`.
+pub(crate) fn plan_sampling(temperature: f32) -> SamplingPlan {
+    if temperature <= 0.0 {
+        SamplingPlan::Greedy
+    } else {
+        SamplingPlan::Nucleus {
+            top_k: 40,
+            top_p: 0.9,
+            min_p: 0.05,
+            temperature,
+        }
+    }
+}
+
+/// Whether a generation error left the underlying ggml backend (e.g. Metal
+/// command queue after an OOM) in a permanently poisoned state that cannot be
+/// cleared with `clear_kv_cache()`.
+///
+/// When `true`, the inference actor exits after replying so its `LlamaContext`
+/// is dropped and the next request spawns a fresh actor with a healthy backend
+/// instead of failing every subsequent turn until restart.
+pub(crate) fn backend_requires_recreation(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("recreate the backend")
+        || lower.contains("backend is in error state")
+        || lower.contains("outofmemory")
+        || lower.contains("insufficient memory")
+        || lower.contains("decode error -3")
+}
+
 /// How to fit a prompt plus generation into a fixed `n_ctx` window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PromptBudget {
@@ -366,6 +462,12 @@ pub(crate) struct OneshotCells {
 /// Plan the cells for a one-shot (uncached) prompt, given what the chat
 /// prefix and the auxiliary slot are holding.
 ///
+/// `aux_shared` is the number of leading prompt tokens that will be served by
+/// copying `AUX_SEQ` via cell-tagging (`AuxPrefixPlan::Reuse`). Those cells
+/// are already accounted for in `aux_resident`, so counting them again in
+/// `prompt_len` would double-count up to ~2.6k tokens and falsely evict
+/// `AUX_SEQ` on 16k windows.
+///
 /// The auxiliary slot is always given up before the chat prefix: chat latency
 /// is what the user waits on, and a re-seeded one-shot prefix costs one
 /// prefill of its own, not a turn.
@@ -375,8 +477,11 @@ pub(crate) fn plan_oneshot_cells(
     n_ctx: usize,
     chat_resident: usize,
     aux_resident: usize,
+    aux_shared: usize,
 ) -> OneshotCells {
-    let beside_both = plan_uncached_budget(prompt_len, max_tokens, n_ctx, chat_resident + aux_resident);
+    let shared = aux_shared.min(aux_resident).min(prompt_len);
+    let effective_resident = chat_resident + aux_resident - shared;
+    let beside_both = plan_uncached_budget(prompt_len, max_tokens, n_ctx, effective_resident);
     if !beside_both.evict_resident {
         return OneshotCells {
             evict: OneshotEvict::Nothing,
@@ -1089,25 +1194,34 @@ mod tests {
     fn oneshot_cells_table() {
         // Fits beside both the chat prefix and the aux slot
         // (16384 - 6900 - 1900 = 7584 cells free).
-        let plan = plan_oneshot_cells(1800, 128, 16384, 6900, 1900);
+        let plan = plan_oneshot_cells(1800, 128, 16384, 6900, 1900, 0);
         assert_eq!(plan.evict, OneshotEvict::Nothing);
         assert_eq!(plan.budget.drop_front, 0);
         assert_eq!(plan.budget.max_gen, 128);
 
         // 8128 cells needed: more than the 7584 free beside both, less than
         // the 9484 free beside the chat prefix alone.
-        let plan = plan_oneshot_cells(8000, 128, 16384, 6900, 1900);
+        let plan = plan_oneshot_cells(8000, 128, 16384, 6900, 1900, 0);
         assert_eq!(plan.evict, OneshotEvict::Aux);
         assert_eq!(plan.budget.drop_front, 0);
 
         // Does not fit even without the aux slot.
-        let plan = plan_oneshot_cells(12000, 128, 16384, 6900, 1900);
+        let plan = plan_oneshot_cells(12000, 128, 16384, 6900, 1900, 0);
         assert_eq!(plan.evict, OneshotEvict::Everything);
 
         // The 8k tier with a chat prefix resident: the aux slot is empty there
         // by construction, and a planner prompt still needs the window.
-        let plan = plan_oneshot_cells(1800, 128, 8192, 6900, 0);
+        let plan = plan_oneshot_cells(1800, 128, 8192, 6900, 0, 0);
         assert_eq!(plan.evict, OneshotEvict::Everything);
+
+        // Reusing AUX_SEQ shares its cells via cell-tagging: on a 16k window
+        // with 12k chat resident and a 2586-token planner prefix, only the 25
+        // unshared tail tokens + 128 gen tokens need new cells (14739 <= 16384),
+        // so AUX_SEQ must NOT be evicted.
+        let plan = plan_oneshot_cells(2611, 128, 16384, 12000, 2586, 2586);
+        assert_eq!(plan.evict, OneshotEvict::Nothing);
+        assert_eq!(plan.budget.drop_front, 0);
+        assert_eq!(plan.budget.max_gen, 128);
     }
 
     #[test]
@@ -1118,7 +1232,7 @@ mod tests {
             (500, 256, 8192, 0),
         ] {
             let old = plan_uncached_budget(prompt_len, max_tokens, n_ctx, resident);
-            let new = plan_oneshot_cells(prompt_len, max_tokens, n_ctx, resident, 0);
+            let new = plan_oneshot_cells(prompt_len, max_tokens, n_ctx, resident, 0, 0);
             assert_eq!(
                 old.evict_resident,
                 new.evict == OneshotEvict::Everything,
@@ -1157,5 +1271,129 @@ mod generation_limit_tests {
         );
         assert!(!ran_out_of_budget(true, 40, 512));
         assert!(!ran_out_of_budget(false, 40, 512), "the caller stopped it early");
+    }
+}
+
+#[cfg(test)]
+mod anchor_prefill_split_tests {
+    use super::{plan_anchor_prefill_split, AnchorPrefillSplit};
+
+    #[test]
+    fn splits_stable_prefill_around_sys_tok_so_hybrid_anchor_is_copied_whole_sequence() {
+        // (lcp, sys_tok, stable_tok, reseed, expected, label)
+        let cases: &[(usize, usize, usize, bool, AnchorPrefillSplit, &str)] = &[
+            (
+                0,
+                2500,
+                4500,
+                true,
+                AnchorPrefillSplit {
+                    head: 0..2500,
+                    snapshot_anchor: true,
+                    tail: 2500..4500,
+                },
+                "cold prefill: decode system prefix first, snapshot seq 2, then decode conv suffix",
+            ),
+            (
+                0,
+                2500,
+                2500,
+                true,
+                AnchorPrefillSplit {
+                    head: 0..2500,
+                    snapshot_anchor: true,
+                    tail: 2500..2500,
+                },
+                "prewarm with no user suffix: head decodes system prefix, snapshot seq 2, empty tail",
+            ),
+            (
+                2500,
+                2500,
+                4500,
+                true,
+                AnchorPrefillSplit {
+                    head: 2500..2500,
+                    snapshot_anchor: true,
+                    tail: 2500..4500,
+                },
+                "seq 0 already ends exactly at sys_tok: snapshot immediately, then decode conv suffix",
+            ),
+            (
+                2500,
+                2500,
+                4500,
+                false,
+                AnchorPrefillSplit {
+                    head: 2500..4500,
+                    snapshot_anchor: false,
+                    tail: 4500..4500,
+                },
+                "anchor already matches: single decode, no snapshot",
+            ),
+            (
+                0,
+                0,
+                4500,
+                true,
+                AnchorPrefillSplit {
+                    head: 0..4500,
+                    snapshot_anchor: false,
+                    tail: 4500..4500,
+                },
+                "sys_tok == 0 (anchoring disabled): single decode, no snapshot",
+            ),
+            (
+                3000,
+                2500,
+                4500,
+                true,
+                AnchorPrefillSplit {
+                    head: 3000..4500,
+                    snapshot_anchor: false,
+                    tail: 4500..4500,
+                },
+                "lcp > sys_tok: seq 0 recurrent state is already past sys_tok — never poison seq 2",
+            ),
+        ];
+        for (lcp, sys_tok, stable_tok, reseed, want, label) in cases {
+            let got = plan_anchor_prefill_split(*lcp, *sys_tok, *stable_tok, *reseed);
+            assert_eq!(&got, want, "{label}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod sampling_plan_tests {
+    use super::{backend_requires_recreation, plan_sampling, SamplingPlan};
+
+    #[test]
+    fn greedy_at_zero_and_grounded_nucleus_above_zero() {
+        assert_eq!(plan_sampling(0.0), SamplingPlan::Greedy);
+        assert_eq!(plan_sampling(-0.5), SamplingPlan::Greedy);
+        assert_eq!(
+            plan_sampling(0.2),
+            SamplingPlan::Nucleus {
+                top_k: 40,
+                top_p: 0.9,
+                min_p: 0.05,
+                temperature: 0.2,
+            }
+        );
+    }
+
+    #[test]
+    fn backend_error_detection_flags_metal_oom_and_decode_minus_three() {
+        assert!(backend_requires_recreation(
+            "Decode failed during generation: Decode Error -3: unknown (llama.cpp: error: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory) | ggml_metal_graph_compute: backend is in error state from a previous command buffer failure - recreate the backend to recover)"
+        ));
+        assert!(backend_requires_recreation(
+            "Prefill decode failed: Decode Error -3: unknown"
+        ));
+        assert!(backend_requires_recreation(
+            "ggml_metal_graph_compute: backend is in error state"
+        ));
+        // Benign or transient errors should keep the warm context alive.
+        assert!(!backend_requires_recreation("NoKvCacheSlot"));
+        assert!(!backend_requires_recreation("Grammar sampler failed"));
     }
 }

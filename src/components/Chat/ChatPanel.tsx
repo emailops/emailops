@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 import { Select } from '@/components/shared/Select';
 import { prewarmChat } from '@/lib/api';
 import {
@@ -77,7 +78,30 @@ export function ChatPanel({
     inputPrefill,
     prefillInput,
     researchMode,
-  } = useChatStore();
+  } = useChatStore(
+    useShallow((s) => ({
+      conversations: s.conversations,
+      activeConversationId: s.activeConversationId,
+      currentAccountId: s.currentAccountId,
+      messages: s.messages,
+      streamingMessageId: s.streamingMessageId,
+      streamingPhase: s.streamingPhase,
+      isSending: s.isSending,
+      isLoadingMessages: s.isLoadingMessages,
+      error: s.error,
+      selectAccount: s.selectAccount,
+      createConversation: s.createConversation,
+      selectConversation: s.selectConversation,
+      sendMessage: s.sendMessage,
+      retryWithCorrection: s.retryWithCorrection,
+      rejectedMessageIds: s.rejectedMessageIds,
+      loadCategoriesPref: s.loadCategoriesPref,
+      categoriesLoaded: s.categoriesLoaded,
+      inputPrefill: s.inputPrefill,
+      prefillInput: s.prefillInput,
+      researchMode: s.researchMode,
+    })),
+  );
   const addLog = useLogStore((s) => s.addLog);
   // What the user has on screen, sent with each turn so "esto" / "aquí"
   // resolve and an open form can be edited from here.

@@ -5,7 +5,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use tokio::time::timeout;
 
 use crate::ai::provider::AIProvider;
@@ -14,7 +13,7 @@ use crate::models::error::Result;
 use crate::models::{Email, RetrievalTrace};
 use crate::services::ai::AiService;
 use crate::services::retrieval::{
-    dedup_by_thread, fetch_fts, fetch_vector, fuse_rrf, FtsRequest, Ranking, VectorRequest,
+    dedup_by_thread, fetch_fts, fetch_vector_with_chunks, fuse_rrf, FtsRequest, Ranking, VectorRequest,
 };
 use crate::util::html::strip_html_for_fts;
 
@@ -159,11 +158,10 @@ pub fn normalize_categories(candidate: Vec<String>) -> Vec<String> {
 }
 
 /// Recency bonus parameters. The decayed bonus is added to the fused RRF
-/// score so that, among near-tied candidates, newer emails win. The weight
-/// is calibrated against the max RRF score (≈ 0.034 summed across vec+fts
-/// at rank 0) so a same-day email gets a meaningful but non-dominating
-/// nudge.
-const RECENCY_WEIGHT: f32 = 0.020;
+/// score so that, among near-tied candidates, newer emails win. Calibrated
+/// well below a rank-1 vector RRF score (`0.55 / 61 ≈ 0.0090`) so a same-day
+/// email breaks near-ties without overpowering an older exact match.
+const RECENCY_WEIGHT: f32 = 0.002;
 /// Half-life in seconds for the recency decay. 60 days: a 2-month-old email
 /// contributes half the bonus of today; a 6-month-old email contributes ~6%.
 const RECENCY_HALF_LIFE_SECS: f64 = 60.0 * 86_400.0;
@@ -210,6 +208,11 @@ pub struct ScoredEmail {
     /// Messages in this email's thread (1 when unknown), so the prompt can
     /// say a source is one message of a longer exchange.
     pub thread_size: usize,
+    /// Index of the `embedding_chunks` passage that won vector KNN for this
+    /// email (`None` for FTS-only hits and thread-expanded siblings). Used by
+    /// `smart_body_slice_for_source` to anchor long excerpts on the matched
+    /// passage even when query and email share no literal keywords.
+    pub winning_chunk_index: Option<usize>,
 }
 
 // ── Retrieval ───────────────────────────────────────────────────────────────
@@ -309,53 +312,51 @@ pub async fn retrieve_context_full(
         String::new()
     };
 
-    // ── 1. Vector scores (best-effort; tolerant to embedding/DB issues) ───
-    // Times embedding vs vec_search separately so the reasoning panel can
-    // show the user which one is actually slow. A single combined timeout
-    // still protects the whole path.
-    let t_vec = std::time::Instant::now();
-    let mut vector_fallback = false;
-    let mut embedding_ms: Option<i64> = None;
-    let mut vec_search_ms: Option<i64> = None;
-    let vec_fut = async {
-        let t_emb = std::time::Instant::now();
-        let emb = AiService::embed_metered(db, provider, effective_query).await?.embedding;
-        let emb_ms = t_emb.elapsed().as_millis() as i64;
-        let t_vs = std::time::Instant::now();
-        let scores = fetch_vector(
-            db,
-            VectorRequest {
-                account_id,
-                embedding: &emb,
-                categories: cat_filter,
-                limit: VEC_CANDIDATES,
-            },
-        )?;
-        let vs_ms = t_vs.elapsed().as_millis() as i64;
-        Ok::<(Vec<(String, f32)>, i64, i64, Vec<f32>), crate::models::error::AppError>((scores, emb_ms, vs_ms, emb))
-    };
-    let mut query_embedding: Option<Vec<f32>> = None;
-    let vector_scores: Vec<(String, f32)> = if !provider.embedding_configured() {
-        // No embedding model is set up (OpenRouter before one is chosen):
-        // nothing to ask, keyword search alone answers.
-        emit_log("debug", "no embedding model is set up; keyword search only");
-        vector_fallback = true;
-        Vec::new()
-    } else {
-        match timeout(VEC_SEARCH_TIMEOUT, vec_fut).await {
-            Ok(Ok((scores, emb_ms, vs_ms, emb))) => {
-                embedding_ms = Some(emb_ms);
-                vec_search_ms = Some(vs_ms);
-                query_embedding = Some(emb);
-                scores
-            }
+    // ── 1 & 2. Vector scores + FTS scores IN PARALLEL ───────────────────
+    // Run embedding + sqlite-vec KNN concurrently with FTS5 so SQLite keyword
+    // lookup never sits behind embedding latency on the critical path.
+    let vec_branch = async {
+        let t_vec = std::time::Instant::now();
+        if !provider.embedding_configured() {
+            // No embedding model is set up (OpenRouter before one is chosen):
+            // nothing to ask, keyword search alone answers.
+            emit_log("debug", "no embedding model is set up; keyword search only");
+            return (
+                Vec::new(),
+                true,
+                None,
+                None,
+                None,
+                t_vec.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
+        let vec_fut = async {
+            let t_emb = std::time::Instant::now();
+            let emb = AiService::embed_metered(db, provider, effective_query).await?.embedding;
+            let emb_ms = t_emb.elapsed().as_millis() as i64;
+            let t_vs = std::time::Instant::now();
+            let scores = fetch_vector_with_chunks(
+                db,
+                VectorRequest {
+                    account_id,
+                    embedding: &emb,
+                    categories: cat_filter,
+                    limit: VEC_CANDIDATES,
+                },
+            )?;
+            let vs_ms = t_vs.elapsed().as_millis() as i64;
+            Ok::<(Vec<(String, f32, usize)>, i64, i64, Vec<f32>), crate::models::error::AppError>((
+                scores, emb_ms, vs_ms, emb,
+            ))
+        };
+        let res = match timeout(VEC_SEARCH_TIMEOUT, vec_fut).await {
+            Ok(Ok((scores, emb_ms, vs_ms, emb))) => (scores, false, Some(emb_ms), Some(vs_ms), Some(emb)),
             Ok(Err(e)) => {
                 emit_log(
                     "warn",
                     &format!("vector search failed ({}); falling back to FTS-only", e),
                 );
-                vector_fallback = true;
-                Vec::new()
+                (Vec::new(), true, None, None, None)
             }
             Err(_) => {
                 emit_log(
@@ -365,26 +366,44 @@ pub async fn retrieve_context_full(
                         VEC_SEARCH_TIMEOUT.as_secs()
                     ),
                 );
-                vector_fallback = true;
-                Vec::new()
+                (Vec::new(), true, None, None, None)
             }
+        };
+        let vec_ms = t_vec.elapsed().as_secs_f64() * 1000.0;
+        (res.0, res.1, res.2, res.3, res.4, vec_ms)
+    };
+
+    let fts_branch = {
+        let db_fts = Arc::clone(db);
+        let account_fts = account_id.to_string();
+        let query_fts = query.to_string();
+        let cats_fts: Option<Vec<String>> = cat_filter.map(|c| c.to_vec());
+        async move {
+            let t_fts = std::time::Instant::now();
+            let scores = tokio::task::spawn_blocking(move || {
+                fetch_fts(
+                    &db_fts,
+                    FtsRequest {
+                        account_id: &account_fts,
+                        query: &query_fts,
+                        categories: cats_fts.as_deref(),
+                        sender_email_eq: None,
+                        limit: FTS_CANDIDATES,
+                    },
+                )
+            })
+            .await
+            .map_err(|e| crate::models::error::AppError::AiError(format!("FTS task panicked: {e}")))??;
+            Ok::<(Vec<(String, f64)>, f64), crate::models::error::AppError>((
+                scores,
+                t_fts.elapsed().as_secs_f64() * 1000.0,
+            ))
         }
     };
-    let vec_ms = t_vec.elapsed().as_secs_f64() * 1000.0;
 
-    // ── 2. FTS scores ─────────────────────────────────────────────────────
-    let t_fts = std::time::Instant::now();
-    let fts_scores = fetch_fts(
-        db,
-        FtsRequest {
-            account_id,
-            query,
-            categories: cat_filter,
-            sender_email_eq: None,
-            limit: FTS_CANDIDATES,
-        },
-    )?;
-    let fts_ms = t_fts.elapsed().as_secs_f64() * 1000.0;
+    let ((vector_scores, vector_fallback, embedding_ms, vec_search_ms, query_embedding, vec_ms), fts_result) =
+        tokio::join!(vec_branch, fts_branch);
+    let (fts_scores, fts_ms) = fts_result?;
     let fts_ms_i64 = fts_ms.round() as i64;
 
     if vector_scores.is_empty() && fts_scores.is_empty() {
@@ -423,12 +442,16 @@ pub async fn retrieve_context_full(
     //      vector noise.
     // `fts_sorted` is kept around as a `Vec<&(String, f64)>` because the FTS
     // injection step (§7) and the trace need the BM25-ranked list.
-    let mut vec_sorted: Vec<&(String, f32)> = vector_scores.iter().collect();
+    let winning_chunks: std::collections::HashMap<String, usize> = vector_scores
+        .iter()
+        .map(|(id, _, chunk_idx)| (id.clone(), *chunk_idx))
+        .collect();
+    let mut vec_sorted: Vec<&(String, f32, usize)> = vector_scores.iter().collect();
     vec_sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut fts_sorted: Vec<&(String, f64)> = fts_scores.iter().collect();
     fts_sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
 
-    let vec_ids: Vec<String> = vec_sorted.iter().map(|(id, _)| id.clone()).collect();
+    let vec_ids: Vec<String> = vec_sorted.iter().map(|(id, _, _)| id.clone()).collect();
     let fts_ids: Vec<String> = fts_sorted.iter().map(|(id, _)| id.clone()).collect();
     let fts_top_n: Vec<String> = fts_ids.iter().take(FTS_BOOST_TOP_N).cloned().collect();
 
@@ -463,10 +486,10 @@ pub async fn retrieve_context_full(
     let fetch_ms = t_fetch.elapsed().as_secs_f64() * 1000.0;
 
     // ── 5. Recency bonus ─────────────────────────────────────────────────
-    // Add an exponentially-decaying bonus keyed on email age. Calibrated
-    // against the RRF score scale so newer emails win near-ties without
-    // dominating the ranking. See RECENCY_WEIGHT / RECENCY_HALF_LIFE_SECS.
-    let now_secs = Utc::now().timestamp() as f64;
+    // Add an exponentially-decaying bonus keyed on email age. Uses the
+    // `services::clock` seam so eval cases pinning `as_of` compute ages
+    // against the fixture date rather than wall-clock time.
+    let now_secs = crate::services::clock::current().now_secs() as f64;
     for (email_id, score) in fused.iter_mut() {
         if let Some(email) = emails_by_id.get(email_id) {
             let age_secs = (now_secs - email.timestamp as f64).max(0.0);
@@ -560,6 +583,7 @@ pub async fn retrieve_context_full(
                 score,
                 citation_number: (citation_idx + 1) as i32,
                 thread_size: 1,
+                winning_chunk_index: winning_chunks.get(&email_id).copied(),
             });
         }
     }
@@ -641,6 +665,7 @@ pub async fn retrieve_context_full(
                     score: expansion_score,
                     citation_number: 0, // re-assigned below
                     thread_size: 1,
+                    winning_chunk_index: None,
                 });
                 expansion_count += 1;
             }
@@ -924,6 +949,307 @@ fn char_index_at_lowered_byte(text: &str, lowered_byte: usize) -> usize {
     text.chars().count()
 }
 
+/// High-frequency EN/ES/FR/DE question and mail boilerplate words (`≥4` chars)
+/// that must not beat shorter specific terms (`X99Z`, `aws`, `iva`) when
+/// picking a lexical snippet anchor.
+fn is_anchor_stopword(tok: &str) -> bool {
+    matches!(
+        tok,
+        // Spanish
+        "para"
+            | "como"
+            | "cómo"
+            | "sobre"
+            | "este"
+            | "esta"
+            | "estos"
+            | "estas"
+            | "tiene"
+            | "tengo"
+            | "tienes"
+            | "donde"
+            | "dónde"
+            | "cuando"
+            | "cuándo"
+            | "cuanto"
+            | "cuánto"
+            | "cuanta"
+            | "cuánta"
+            | "cual"
+            | "cuál"
+            | "quien"
+            | "quién"
+            | "algo"
+            | "todo"
+            | "todos"
+            | "toda"
+            | "todas"
+            | "otro"
+            | "otra"
+            | "otros"
+            | "otras"
+            | "pero"
+            | "porque"
+            | "desde"
+            | "hasta"
+            | "entre"
+            | "puede"
+            | "puedo"
+            | "necesito"
+            | "quiero"
+            | "informacion"
+            | "información"
+            | "correo"
+            | "correos"
+            | "mensaje"
+            | "mensajes"
+            // English
+            | "with"
+            | "from"
+            | "that"
+            | "this"
+            | "what"
+            | "when"
+            | "where"
+            | "which"
+            | "about"
+            | "have"
+            | "been"
+            | "were"
+            | "will"
+            | "would"
+            | "could"
+            | "should"
+            | "there"
+            | "their"
+            | "they"
+            | "them"
+            | "then"
+            | "than"
+            | "into"
+            | "over"
+            | "some"
+            | "more"
+            | "most"
+            | "also"
+            | "only"
+            | "just"
+            | "very"
+            | "need"
+            | "want"
+            | "information"
+            | "email"
+            | "emails"
+            | "message"
+            | "messages"
+            | "mail"
+            // French
+            | "dans"
+            | "avec"
+            | "pour"
+            | "plus"
+            | "sont"
+            | "cette"
+            | "tout"
+            | "mais"
+            // German
+            | "uber"
+            | "über"
+            | "oder"
+            | "aber"
+            | "auch"
+            | "noch"
+            | "nach"
+            | "eine"
+            | "einen"
+            | "einem"
+            | "einer"
+            | "nicht"
+            | "sind"
+            | "wird"
+            | "kann"
+            | "haben"
+            | "bitte"
+    )
+}
+
+/// Extract content-bearing query tokens (`≥4` chars, longest-first), dropping
+/// generic stopwords whenever at least one substantive token survives.
+fn query_anchor_tokens(query: &str) -> Vec<String> {
+    let all: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|t| t.chars().count() >= 4)
+        .map(str::to_lowercase)
+        .collect();
+    let mut substantive: Vec<String> = all.iter().filter(|t| !is_anchor_stopword(t)).cloned().collect();
+    let mut tokens = if substantive.is_empty() {
+        all
+    } else {
+        std::mem::take(&mut substantive)
+    };
+    tokens.sort_by_key(|b| std::cmp::Reverse(b.len()));
+    tokens.dedup();
+    tokens
+}
+
+/// Slice `body_trim` around `anchor_char_pos`, preserving up to `lead_chars`
+/// of leading context before the anchor.
+fn slice_around_char(
+    body_trim: &str,
+    total_chars: usize,
+    anchor_char_pos: usize,
+    lead_chars: usize,
+    max_chars: usize,
+) -> SlicedBody {
+    let clamped = anchor_char_pos.min(total_chars.saturating_sub(1));
+    let start_char = clamped.saturating_sub(lead_chars);
+    let window: String = body_trim.chars().skip(start_char).take(max_chars).collect();
+    let window_chars = window.chars().count();
+
+    let prefix = if start_char > 0 { "…" } else { "" };
+    let suffix = if start_char + window_chars < total_chars {
+        "…"
+    } else {
+        ""
+    };
+    let anchor_in_window = clamped - start_char;
+    let anchor_in_text = anchor_in_window + prefix.chars().count();
+
+    SlicedBody {
+        text: format!("{}{}{}", prefix, window, suffix),
+        anchor_char: Some(anchor_in_text),
+    }
+}
+
+/// Locate where `chunk` starts inside `body_trim` (in char indices), matching
+/// the chunk's leading words while ignoring whitespace/newline and case
+/// differences. Falls back to `approx_char` when formatting diverged too far.
+fn find_chunk_char_pos(body_trim: &str, total_chars: usize, chunk: &str, approx_char: usize) -> usize {
+    let needle: Vec<String> = chunk.split_whitespace().take(5).map(str::to_lowercase).collect();
+    if needle.is_empty() {
+        return approx_char.min(total_chars.saturating_sub(1));
+    }
+
+    // Walk `body_trim` once collecting (char_start, lowercased_word).
+    let mut words: Vec<(usize, String)> = Vec::new();
+    let mut in_word = false;
+    let mut word_start_char = 0usize;
+    let mut word_start_byte = 0usize;
+    for (char_idx, (byte_idx, ch)) in body_trim.char_indices().enumerate() {
+        if ch.is_whitespace() {
+            if in_word {
+                words.push((word_start_char, body_trim[word_start_byte..byte_idx].to_lowercase()));
+                in_word = false;
+            }
+        } else if !in_word {
+            in_word = true;
+            word_start_char = char_idx;
+            word_start_byte = byte_idx;
+        }
+    }
+    if in_word {
+        words.push((word_start_char, body_trim[word_start_byte..].to_lowercase()));
+    }
+
+    // Try matching the full leading phrase first, then a shorter 2-word prefix.
+    for len in [needle.len(), 2.min(needle.len())] {
+        if len == 0 || words.len() < len {
+            continue;
+        }
+        let target = &needle[..len];
+        let best = words
+            .windows(len)
+            .filter(|w| w.iter().zip(target.iter()).all(|((_, a), b)| a == b))
+            .map(|w| w[0].0)
+            .min_by_key(|pos| pos.abs_diff(approx_char));
+        if let Some(pos) = best {
+            return pos;
+        }
+    }
+
+    approx_char.min(total_chars.saturating_sub(1))
+}
+
+/// Find the char offset of the first substantive (non-stopword, longest-first)
+/// query token that appears literally in `body_trim`. Returns `None` when the
+/// query has no substantive tokens or shares no literal keywords with the body
+/// (synonyms, cross-lingual queries).
+fn find_lexical_anchor_char(body_trim: &str, query: &str) -> Option<usize> {
+    let tokens = query_anchor_tokens(query);
+    if tokens.is_empty() {
+        return None;
+    }
+    let lower = body_trim.to_lowercase();
+    let byte_pos = tokens.iter().find_map(|t| lower.find(t.as_str()))?;
+    Some(char_index_at_lowered_byte(body_trim, byte_pos))
+}
+
+/// Like [`smart_body_slice_indexed`], but falls back to the winning vector
+/// `embedding_chunks` passage (`winning_chunk`) when no substantive query
+/// keyword appears literally in `body` (synonyms, cross-lingual queries).
+///
+/// Priority:
+/// 1. Exact lexical match in `body` (non-stopword, longest token first) —
+///    guarantees specific identifiers like `max_wal_size` or `PgBouncer` in
+///    long multi-topic newsletters are never hidden behind a different vector
+///    chunk.
+/// 2. Winning vector chunk (`winning_chunk`) — keeps semantic / cross-lingual
+///    matches anchored on the passage that actually won KNN instead of
+///    head-truncating.
+/// 3. Start of body (head-truncate) when neither applies.
+pub(crate) fn smart_body_slice_for_source(
+    body: &str,
+    raw_body: &str,
+    query: &str,
+    winning_chunk: Option<usize>,
+    max_chars: usize,
+) -> SlicedBody {
+    let body_trim = body.trim();
+    let total_chars = body_trim.chars().count();
+    if total_chars <= max_chars {
+        return SlicedBody {
+            text: body_trim.to_string(),
+            anchor_char: None,
+        };
+    }
+
+    // 1. Exact lexical match wins when present anywhere in the body.
+    if let Some(char_pos) = find_lexical_anchor_char(body_trim, query) {
+        return slice_around_char(
+            body_trim,
+            total_chars,
+            char_pos,
+            SNIPPET_LEAD_CHARS.min(max_chars / 2),
+            max_chars,
+        );
+    }
+
+    // 2. Pure semantic / cross-lingual hit: anchor on the winning vector chunk.
+    let Some(chunk_idx) = winning_chunk else {
+        return SlicedBody {
+            text: truncate_chars(body_trim, max_chars),
+            anchor_char: None,
+        };
+    };
+
+    let chunks = crate::services::embeddings::chunk_text(raw_body);
+    let step = crate::services::embeddings::CHUNK_SIZE.saturating_sub(crate::services::embeddings::CHUNK_OVERLAP);
+    let approx_char = chunk_idx.saturating_mul(step);
+    let chunk_text = chunks.get(chunk_idx);
+    let chunk_start = match chunk_text {
+        Some(c) => find_chunk_char_pos(body_trim, total_chars, c, approx_char),
+        None => approx_char.min(total_chars.saturating_sub(1)),
+    };
+    let chunk_len = chunk_text
+        .map(|c| c.chars().count())
+        .unwrap_or(crate::services::embeddings::CHUNK_SIZE);
+    // Keep as much of the winning chunk inside `max_chars` as possible: only
+    // spend lead context before `chunk_start` from headroom left over after
+    // the chunk itself fits.
+    let chunk_lead = (max_chars.saturating_sub(chunk_len) / 2).min(SNIPPET_LEAD_CHARS);
+    slice_around_char(body_trim, total_chars, chunk_start, chunk_lead, max_chars)
+}
+
 /// Like [`smart_body_slice`] but also returns the anchor offset so callers
 /// can insert a visible "relevant region" marker at the right spot when the
 /// snippet was pulled around a query-term match. Used by `build_prompt` to
@@ -939,63 +1265,20 @@ pub(crate) fn smart_body_slice_indexed(body: &str, query: &str, max_chars: usize
         };
     }
 
-    // Content-bearing tokens: ≥4 chars, alphanumeric / underscore
-    // (matches identifier-style tokens like ACME_API_KEY).
-    // Sorted longest-first: a long token like `ACME_API_KEY` is more
-    // specific than a short one like `idhub` and should anchor the snippet
-    // window. Without this, a generic early mention (e.g. `Acme` in a
-    // quoted question) can pull the slice away from the actual answer
-    // paragraph that contains the specific identifier.
-    let mut tokens: Vec<String> = query
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|t| t.chars().count() >= 4)
-        .map(str::to_lowercase)
-        .collect();
-    tokens.sort_by_key(|b| std::cmp::Reverse(b.len()));
-    tokens.dedup();
-
-    if tokens.is_empty() {
-        return SlicedBody {
-            text: truncate_chars(body_trim, max_chars),
-            anchor_char: None,
-        };
-    }
-
-    let lower = body_trim.to_lowercase();
-    // Find the first token (longest-first) that appears in the body and use
-    // its position as the anchor. We do NOT take `min()` across all tokens —
-    // that would pick the earliest generic match, which often lands in
-    // boilerplate or the quoted previous message rather than the answer.
-    let anchor_byte_pos: Option<usize> = tokens.iter().find_map(|t| lower.find(t.as_str()));
-
-    let Some(byte_pos) = anchor_byte_pos else {
+    let Some(char_pos) = find_lexical_anchor_char(body_trim, query) else {
         return SlicedBody {
             text: truncate_chars(body_trim, max_chars),
             anchor_char: None,
         };
     };
 
-    let char_pos = char_index_at_lowered_byte(body_trim, byte_pos);
-    let start_char = char_pos.saturating_sub(SNIPPET_LEAD_CHARS);
-
-    let window: String = body_trim.chars().skip(start_char).take(max_chars).collect();
-    let window_chars = window.chars().count();
-
-    let prefix = if start_char > 0 { "…" } else { "" };
-    let suffix = if start_char + window_chars < total_chars {
-        "…"
-    } else {
-        ""
-    };
-    // Anchor offset inside the returned text, accounting for the optional
-    // leading "…" we prepend above.
-    let anchor_in_window = char_pos - start_char;
-    let anchor_in_text = anchor_in_window + prefix.chars().count();
-
-    SlicedBody {
-        text: format!("{}{}{}", prefix, window, suffix),
-        anchor_char: Some(anchor_in_text),
-    }
+    slice_around_char(
+        body_trim,
+        total_chars,
+        char_pos,
+        SNIPPET_LEAD_CHARS.min(max_chars / 2),
+        max_chars,
+    )
 }
 
 /// Insert a visible chunk-level marker at the anchor position so the LLM can
@@ -1132,6 +1415,7 @@ mod tests {
             score,
             citation_number: 0,
             thread_size: 1,
+            winning_chunk_index: None,
         }
     }
 
@@ -1348,5 +1632,102 @@ mod tests {
         };
         let out = mark_relevant_region(&sliced);
         assert_eq!(out, "plain head-truncated text");
+    }
+
+    #[test]
+    fn smart_body_slice_anchors_on_winning_chunk_for_cross_lingual_query() {
+        // Build a 4,500-char body where the answer lives deep in chunk 3 and
+        // shares zero lexical tokens with the Spanish query.
+        let p0 = format!(
+            "Opening boilerplate paragraph about general terms. {}\n",
+            "alpha ".repeat(160)
+        );
+        let p1 = format!(
+            "Second section about billing addresses and formatting. {}\n",
+            "beta ".repeat(160)
+        );
+        let p2 = format!(
+            "Third section about service uptime schedules. {}\n",
+            "gamma ".repeat(160)
+        );
+        let p3 = "Clause 7: Early termination fee is 15 percent of the remaining balance.\n";
+        let p4 = format!("Closing legal notices. {}\n", "delta ".repeat(160));
+        let body = format!("{p0}{p1}{p2}{p3}{p4}");
+
+        let chunks = crate::services::embeddings::chunk_text(&body);
+        let winning_idx = chunks
+            .iter()
+            .position(|c| c.contains("Early termination fee is 15 percent"))
+            .expect("answer must land in one of the indexed chunks");
+        assert!(winning_idx > 0, "answer must not be in chunk 0");
+
+        let sliced = smart_body_slice_for_source(&body, &body, "¿cuánto cuesta darse de baja?", Some(winning_idx), 900);
+        assert!(
+            sliced.text.contains("Early termination fee is 15 percent"),
+            "winning chunk must anchor the slice even with zero lexical overlap; got: {}",
+            sliced.text
+        );
+        assert!(sliced.anchor_char.is_some());
+        let marked = mark_relevant_region(&sliced);
+        assert!(marked.contains(">>> RELEVANT REGION"));
+    }
+
+    #[test]
+    fn smart_body_slice_prefers_exact_lexical_match_over_winning_chunk_in_long_digest() {
+        let mut sections = String::new();
+        for i in 1..=18 {
+            sections.push_str(&format!(
+                "{i}. Section topic {i}\n{}\n",
+                "General infrastructure operations advice and checklist notes. ".repeat(12)
+            ));
+        }
+        sections.push_str(
+            "19. Schema migrations\nBefore a bulk import on Postgres 18, raise max_wal_size to 8GB and put it back afterwards.\n",
+        );
+        for i in 20..=24 {
+            sections.push_str(&format!(
+                "{i}. Trailing topic {i}\n{}\n",
+                "Additional closing infrastructure notes. ".repeat(10)
+            ));
+        }
+
+        // Vector search picked an earlier chunk (e.g. chunk 2) on general infra
+        // similarity, while the query names `max_wal_size` verbatim in section 19.
+        let sliced = smart_body_slice_for_source(
+            &sections,
+            &sections,
+            "What does Indie Infra Weekly #87 say about max_wal_size?",
+            Some(2),
+            1000,
+        );
+        assert!(
+            sliced.text.contains("max_wal_size to 8GB"),
+            "exact lexical match in a long email must win over a different vector chunk; got: {}",
+            sliced.text
+        );
+    }
+
+    #[test]
+    fn smart_body_slice_ignores_generic_stopwords_when_choosing_anchor() {
+        let body = format!(
+            "Hola, aquí tienes toda la información general de bienvenida. {}\nEl código de acceso es X99Z.\n{}",
+            "relleno ".repeat(250),
+            "cola ".repeat(250)
+        );
+        let sliced = smart_body_slice_indexed(&body, "necesito información sobre el código X99Z", 600);
+        assert!(
+            sliced.text.contains("X99Z"),
+            "specific token must beat generic stopword 'información'; got: {}",
+            sliced.text
+        );
+    }
+
+    #[test]
+    fn recency_bonus_breaks_ties_without_overpowering_top_vector_match() {
+        let top_vec_rrf = VECTOR_WEIGHT / (RRF_K + 1.0);
+        assert!(
+            RECENCY_WEIGHT < top_vec_rrf * 0.5,
+            "RECENCY_WEIGHT ({RECENCY_WEIGHT}) must stay well below a #1 vector RRF score ({top_vec_rrf})"
+        );
     }
 }
