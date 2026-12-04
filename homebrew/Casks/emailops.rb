@@ -1,6 +1,6 @@
 cask "emailops" do
-  version "0.6.21"
-  sha256 "092fcae81fa5b3cd0df4e6c0191661a259082df2c5e58378ee771bb38fe1bdcd"
+  version "0.7.0"
+  sha256 "f388893551cc4f8d49da214535ffb503d1275b258dd2c243b99e3e95a90a5cea"
 
   url "https://github.com/emailops/emailops/releases/download/v#{version}/EmailOps-macos.dmg"
   name "EmailOps"
