@@ -538,6 +538,15 @@ checks = [
   { manual = "The Sender name field in account settings, and Outlook using Microsoft's own name, are not exercised." },
 ]
 
+[feat-accounts-smtp-security]
+checks = [
+  { tests = ['sync::imap::tests::smtp_tls_follows_the_accounts_choice_and_auto_keeps_the_port_rule'], covers = ["Automatic (by port) (port 465 uses SSL/TLS and any other port must upgrade with STARTTLS), SSL/TLS, STARTTLS or None (unencrypted)."] },
+  { tests = ['sync::imap::tests::smtp_test_reaches_a_relay_without_tls_or_auth_when_the_account_says_so', 'sync::imap::tests::smtp_send_delivers_through_a_relay_without_tls_or_auth'], covers = ["Turn off The SMTP server requires a username and password for a relay that accepts mail without a login."] },
+  { tests = ['sync::imap::tests::smtp_transport_refuses_a_login_over_an_unencrypted_connection', 'services::accounts::tests::persist_imap_account_refuses_a_login_over_unencrypted_smtp'], covers = ["EmailOps never sends a login over an unencrypted connection"] },
+  { manual = "The two controls in the add-account form and in account settings, and None (unencrypted) turning the login off, are covered by src/components/AddImapAccountModal.test.tsx and src/components/Sidebar/AccountSettingsDialog.smtpSecurity.test.tsx (vitest), which the docs check does not run. The certificate and host-name check is the TLS library's default; no test drives a server with a wrong certificate." },
+]
+fix = 'The SMTP modes are SmtpSecurity in sync/imap.rs and the labels are imap.smtpSecurity* in src/locales; if a mode was added or renamed, update the paragraph in all four languages.'
+
 [feat-accounts-default-sender]
 checks = [
   { tests = ['db::accounts::sent_count_tests::sent_counts_count_each_accounts_stored_sent_mail_and_skip_deleted_rows'], covers = ["counted on your computer"] },

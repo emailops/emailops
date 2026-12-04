@@ -33,6 +33,15 @@ vacío para enviar solo con la dirección. Las cuentas de Gmail empiezan con el 
 configuración «Enviar como» de Gmail, y las IMAP con el nombre visible que indicaste al
 conectarlas. El correo enviado por Outlook lleva el nombre que Microsoft tiene para el buzón.
 
+<!-- claim:feat-accounts-smtp-security -->
+Una cuenta IMAP también elige cómo envía el correo. **Seguridad SMTP**, en el formulario que
+añade la cuenta y en los ajustes de la cuenta, puede ser **Automática (según el puerto)** (el
+puerto 465 usa SSL/TLS y cualquier otro debe pasar a STARTTLS), **SSL/TLS**, **STARTTLS** o
+**Ninguna (sin cifrar)**. Todos los modos cifrados comprueban el certificado del servidor y
+que se emitió para ese servidor. Desactiva **El servidor SMTP pide usuario y contraseña** para
+un relay que acepta correo sin iniciar sesión. EmailOps nunca envía usuario y contraseña por
+una conexión sin cifrar: al elegir **Ninguna (sin cifrar)** el inicio de sesión se desactiva.
+
 <!-- claim:feat-accounts-default-sender -->
 **Ajustes → Apariencia → Enviar mensajes nuevos desde** elige la cuenta con la que empieza un
 mensaje nuevo, sea cual sea la cuenta que muestra la barra lateral; con **Cuenta de la vista

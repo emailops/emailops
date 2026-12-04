@@ -32,6 +32,15 @@ the address only. Gmail accounts start with the name from Gmail's send-as settin
 accounts with the display name you gave when connecting them. Mail sent through Outlook
 carries the name Microsoft has for the mailbox.
 
+<!-- claim:feat-accounts-smtp-security -->
+An IMAP account also chooses how it sends mail. **SMTP security**, in the form that adds the
+account and in the account's settings, is **Automatic (by port)** (port 465 uses SSL/TLS and
+any other port must upgrade with STARTTLS), **SSL/TLS**, **STARTTLS** or
+**None (unencrypted)**. Every encrypted mode checks the server's certificate and that it was
+issued for that server. Turn off **The SMTP server requires a username and password** for a
+relay that accepts mail without a login. EmailOps never sends a login over an unencrypted
+connection: choosing **None (unencrypted)** turns the login off.
+
 <!-- claim:feat-accounts-default-sender -->
 **Settings → Appearance → Send new messages from** picks the account a new message starts
 from, whichever account the sidebar shows; left at **Account of the selected view**, a new

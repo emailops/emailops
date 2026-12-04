@@ -34,6 +34,16 @@ aus der Gmail-Einstellung „Senden als“, IMAP-Konten den Anzeigenamen, den Si
 angegeben haben. Über Outlook gesendete E-Mails tragen den Namen, den Microsoft für das
 Postfach hinterlegt hat.
 
+<!-- claim:feat-accounts-smtp-security -->
+Ein IMAP-Konto legt auch fest, wie es E-Mails sendet. **SMTP-Sicherheit**, im Formular zum
+Hinzufügen des Kontos und in den Kontoeinstellungen, ist **Automatisch (nach Port)** (Port 465
+nutzt SSL/TLS, jeder andere Port muss auf STARTTLS wechseln), **SSL/TLS**, **STARTTLS** oder
+**Keine (unverschlüsselt)**. Jeder verschlüsselte Modus prüft das Zertifikat des Servers und
+dass es für diesen Server ausgestellt wurde. Schalten Sie
+**Der SMTP-Server verlangt Benutzername und Passwort** aus, wenn ein Relay E-Mails ohne
+Anmeldung annimmt. EmailOps sendet nie eine Anmeldung über eine unverschlüsselte Verbindung:
+Mit **Keine (unverschlüsselt)** wird die Anmeldung ausgeschaltet.
+
 <!-- claim:feat-accounts-default-sender -->
 **Einstellungen → Erscheinungsbild → Neue Nachrichten senden von** legt fest, mit welchem Konto eine
 neue Nachricht beginnt, gleich welches Konto die Seitenleiste zeigt; mit **Konto der

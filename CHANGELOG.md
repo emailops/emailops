@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 No unreleased changes yet.
 
+## [0.7.0] — 2026-12-04
+
+### Added
+
+- **Choose SMTP security and login per IMAP account.** Adding an IMAP account
+  and its account settings have **SMTP security** (Automatic (by port),
+  SSL/TLS, STARTTLS, None (unencrypted)) and **The SMTP server requires a
+  username and password**, for relays that accept mail without a login.
+  Without encryption no login is sent, and every encrypted mode still checks
+  the server's certificate.
+
+### Changed
+
+- **Chat answers are faster and stay closer to your mail.** Replies stream
+  more smoothly, and search results give the AI the passage that matches
+  your question.
+- **A first Gmail sync slows down when Gmail limits it**, instead of repeating
+  requests Gmail rejects. A message that failed to download is retried on a
+  growing schedule (the next sync, then 10 minutes, an hour, six hours and a
+  day), not on every sync.
+- **The update-check setting says the site's host records your IP address.**
+  The request still carries no identifier, app version or system details.
+
+### Fixed
+
+- Marking as junk, archiving or trashing on a large IMAP folder no longer
+  fails with "Resource temporarily unavailable", and moves no longer take up
+  to 15 seconds longer.
+- An IMAP server that takes too long now reads "timed out waiting for the
+  server" instead of an operating-system error.
+
+### Security
+
+- Updated the spreadsheet reader (calamine 0.39, RUSTSEC-2026-0628).
+
 ## [0.6.21] — 2026-11-26
 
 ### Added

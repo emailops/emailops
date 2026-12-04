@@ -34,6 +34,16 @@ nom du paramètre « Envoyer des e-mails en tant que » de Gmail, et les comptes
 affiché indiqué lors de leur connexion. Les e-mails envoyés via Outlook portent le nom que
 Microsoft associe à la boîte.
 
+<!-- claim:feat-accounts-smtp-security -->
+Un compte IMAP choisit aussi comment il envoie le courrier. **Sécurité SMTP**, dans le
+formulaire d'ajout du compte et dans les réglages du compte, vaut
+**Automatique (selon le port)** (le port 465 utilise SSL/TLS et tout autre port doit passer en
+STARTTLS), **SSL/TLS**, **STARTTLS** ou **Aucune (non chiffrée)**. Chaque mode chiffré vérifie
+le certificat du serveur et qu'il a été émis pour ce serveur. Désactivez
+**Le serveur SMTP demande un identifiant et un mot de passe** pour un relais qui accepte le
+courrier sans identification. EmailOps n'envoie jamais d'identifiants sur une connexion non
+chiffrée : choisir **Aucune (non chiffrée)** désactive l'identification.
+
 <!-- claim:feat-accounts-default-sender -->
 **Paramètres → Apparence → Envoyer les nouveaux messages depuis** choisit le compte avec lequel
 commence un nouveau message, quel que soit le compte affiché dans la barre latérale ; avec
