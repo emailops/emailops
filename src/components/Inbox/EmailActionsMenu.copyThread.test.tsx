@@ -34,23 +34,34 @@ const feedback = {
 
 const MARKDOWN = '# Feedback on search\n\n1 message\n';
 
+/** What WebKit's ClipboardItem holds: a promise per type, read by `clipboard.write`. */
+class FakeClipboardItem {
+  constructor(readonly data: Record<string, Promise<Blob>>) {}
+}
+
 let container: HTMLDivElement;
 let root: Root;
-let writeText: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
+let written: string[];
+let write: ReturnType<typeof vi.fn<(items: FakeClipboardItem[]) => Promise<void>>>;
 let onStatus: ReturnType<typeof vi.fn<(message: string | null) => void>>;
 
 beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  writeText = vi.fn(async () => {});
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  written = [];
+  write = vi.fn(async (items: FakeClipboardItem[]) => {
+    written.push(await (await items[0].data['text/plain']).text());
+  });
+  vi.stubGlobal('ClipboardItem', FakeClipboardItem);
+  Object.defineProperty(navigator, 'clipboard', { value: { write }, configurable: true });
   onStatus = vi.fn();
   vi.mocked(api.getThreadMarkdown).mockReset();
   useLogStore.setState({ entries: [] });
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   act(() => root.unmount());
   container.remove();
 });
@@ -71,13 +82,22 @@ describe('EmailActionsMenu copy thread as Markdown', () => {
     vi.mocked(api.getThreadMarkdown).mockResolvedValue(MARKDOWN);
     await copyThread();
     expect(api.getThreadMarkdown).toHaveBeenCalledWith('acc-2', 't1');
-    expect(writeText).toHaveBeenCalledWith(MARKDOWN);
+    expect(written).toEqual([MARKDOWN]);
     expect(onStatus).toHaveBeenLastCalledWith('inbox:emailRow.threadCopied');
+  });
+
+  // WKWebView refuses a clipboard write that starts after the click's task
+  // (NotAllowedError), so the write must begin before the thread arrives.
+  it('starts the clipboard write in the click, before the thread arrives', async () => {
+    vi.mocked(api.getThreadMarkdown).mockReturnValue(new Promise<string>(() => {}));
+    await copyThread();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(onStatus).not.toHaveBeenCalled();
   });
 
   it('reports a failed copy', async () => {
     vi.mocked(api.getThreadMarkdown).mockResolvedValue(MARKDOWN);
-    writeText.mockRejectedValue(new Error('NotAllowedError'));
+    write.mockRejectedValue(new Error('NotAllowedError'));
     await copyThread();
     expect(onStatus).toHaveBeenCalledWith('inbox:emailRow.threadCopyFailed');
     expect(onStatus).not.toHaveBeenCalledWith('inbox:emailRow.threadCopied');
@@ -86,7 +106,7 @@ describe('EmailActionsMenu copy thread as Markdown', () => {
   it('reports a backend failure and logs it', async () => {
     vi.mocked(api.getThreadMarkdown).mockRejectedValue(new Error('not found'));
     await copyThread();
-    expect(writeText).not.toHaveBeenCalled();
+    expect(written).toEqual([]);
     expect(onStatus).toHaveBeenCalledWith('inbox:emailRow.threadCopyFailed');
     const errors = useLogStore.getState().entries.filter((l) => l.level === 'error');
     expect(errors).toHaveLength(1);

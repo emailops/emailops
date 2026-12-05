@@ -462,8 +462,12 @@ export function EmailActionsMenu({
                     e.stopPropagation();
                     setMenuOpen(false);
                     try {
-                      const markdown = await api.getThreadMarkdown(email.accountId, email.threadId);
-                      await navigator.clipboard.writeText(markdown);
+                      // The write has to start inside the click: WKWebView refuses one
+                      // that begins after the thread has been awaited.
+                      const markdown = api
+                        .getThreadMarkdown(email.accountId, email.threadId)
+                        .then((text) => new Blob([text], { type: 'text/plain' }));
+                      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': markdown })]);
                       addLog('success', 'system', t('inbox:emailRow.threadCopied'));
                       onStatus(t('inbox:emailRow.threadCopied'));
                     } catch (err) {
