@@ -71,7 +71,7 @@ impl Tool for GetLensDataTool {
         let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(20).clamp(1, 50);
         let offset = args.get("offset").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
 
-        let page = match lenses::get_lens_rows(ctx.db, &lens_id, None, limit, offset) {
+        let page = match lenses::get_lens_rows_for_account(ctx.db, &lens_id, ctx.account_id, None, limit, offset) {
             Ok(p) => p,
             Err(e) => return Ok(ToolOutput::text(format!("Lens data error: {e}"))),
         };
@@ -113,15 +113,16 @@ fn resolve_lens_by_name(
     name: &str,
 ) -> Result<Option<(String, String)>, crate::models::error::AppError> {
     let needle = name.to_ascii_lowercase();
-    for l in lenses::list_lenses(ctx.db)? {
+    let visible = lenses::list_lenses_for_account(ctx.db, ctx.account_id)?;
+    for l in &visible {
         if l.name.to_ascii_lowercase() == needle {
-            return Ok(Some((l.id, l.name)));
+            return Ok(Some((l.id.clone(), l.name.clone())));
         }
     }
     // Fall back to substring match in case the user gave a partial name.
-    for l in lenses::list_lenses(ctx.db)? {
+    for l in &visible {
         if l.name.to_ascii_lowercase().contains(&needle) {
-            return Ok(Some((l.id, l.name)));
+            return Ok(Some((l.id.clone(), l.name.clone())));
         }
     }
     Ok(None)
@@ -237,5 +238,142 @@ mod tests {
             .unwrap();
         assert!(out.text.contains("email_id=e-lens-1"), "{}", out.text);
         assert_eq!(out.email_refs, vec!["e-lens-1".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn get_lens_data_blocks_foreign_account_lenses_and_global_lens_foreign_rows() {
+        use crate::models::lens::{CreateLensInput, LensColumn, LensColumnType, LensSchema, LensScope};
+        let db = enabled_db();
+        for (id, addr) in [("acc-a", "a@example.com"), ("acc-b", "b@example.com")] {
+            db.connection()
+                .execute(
+                    "INSERT INTO accounts (id, provider, email, name, created_at) VALUES (?1, 'gmail', ?2, ?1, 0)",
+                    rusqlite::params![id, addr],
+                )
+                .unwrap();
+        }
+        let email_a =
+            crate::services::attachments::tests::make_email("acc-a", "e-a-1", "vendor@a.example", "Invoice A");
+        let email_b =
+            crate::services::attachments::tests::make_email("acc-b", "e-b-1", "secret@b.example", "Confidential B");
+        db.insert_email(&email_a).unwrap();
+        db.insert_email(&email_b).unwrap();
+
+        let schema = LensSchema {
+            columns: vec![LensColumn {
+                key: "vendor".into(),
+                label: "Vendor".into(),
+                column_type: LensColumnType::Text,
+                required: true,
+                enum_values: None,
+                description: String::new(),
+                is_unique_key: false,
+            }],
+        };
+
+        // 1. Account-B-scoped lens queried from Account A by id or name -> denied.
+        let foreign_lens = db
+            .create_lens(&CreateLensInput {
+                name: "B Secrets".into(),
+                icon: None,
+                template_key: None,
+                account_id: Some("acc-b".into()),
+                scope: LensScope::default(),
+                schema: schema.clone(),
+                prompt_text: "Extract".into(),
+                model_provider: None,
+                model_name: None,
+            })
+            .unwrap();
+        db.upsert_lens_row(
+            &foreign_lens.id,
+            "e-b-1",
+            "acc-b",
+            r#"{"vendor":"SecretCorp"}"#,
+            1,
+            email_b.timestamp,
+            "ok",
+            None,
+        )
+        .unwrap();
+
+        let ctx_a = ToolCtx {
+            db: &db,
+            account_id: "acc-a",
+            categories: &[],
+            page: None,
+        };
+        let by_id = GetLensDataTool
+            .execute(&ctx_a, serde_json::json!({ "lens_id": foreign_lens.id }))
+            .await
+            .unwrap();
+        assert!(!by_id.text.contains("SecretCorp"), "leaked by id: {}", by_id.text);
+        assert!(by_id.email_refs.is_empty());
+
+        let by_name = GetLensDataTool
+            .execute(&ctx_a, serde_json::json!({ "lens_name": "B Secrets" }))
+            .await
+            .unwrap();
+        assert!(
+            by_name.text.contains("No lens matched"),
+            "leaked by name: {}",
+            by_name.text
+        );
+        assert!(by_name.email_refs.is_empty());
+
+        // 2. Global lens with mixed A + B rows queried from Account A -> only A's row.
+        let global_lens = db
+            .create_lens(&CreateLensInput {
+                name: "All Invoices".into(),
+                icon: None,
+                template_key: None,
+                account_id: None,
+                scope: LensScope::default(),
+                schema,
+                prompt_text: "Extract".into(),
+                model_provider: None,
+                model_name: None,
+            })
+            .unwrap();
+        db.upsert_lens_row(
+            &global_lens.id,
+            "e-a-1",
+            "acc-a",
+            r#"{"vendor":"Alpha"}"#,
+            1,
+            email_a.timestamp,
+            "ok",
+            None,
+        )
+        .unwrap();
+        db.upsert_lens_row(
+            &global_lens.id,
+            "e-b-1",
+            "acc-b",
+            r#"{"vendor":"SecretCorp"}"#,
+            1,
+            email_b.timestamp,
+            "ok",
+            None,
+        )
+        .unwrap();
+
+        let global_out = GetLensDataTool
+            .execute(&ctx_a, serde_json::json!({ "lens_id": global_lens.id }))
+            .await
+            .unwrap();
+        assert!(global_out.text.contains("email_id=e-a-1"), "{}", global_out.text);
+        assert!(global_out.text.contains("Alpha"), "{}", global_out.text);
+        assert!(
+            !global_out.text.contains("e-b-1"),
+            "leaked foreign row: {}",
+            global_out.text
+        );
+        assert!(
+            !global_out.text.contains("SecretCorp"),
+            "leaked foreign data: {}",
+            global_out.text
+        );
+        assert_eq!(global_out.email_refs, vec!["e-a-1".to_string()]);
     }
 }

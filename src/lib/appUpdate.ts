@@ -53,7 +53,18 @@ export function sanitizeAvailableUpdate(payload: unknown): UpdateAvailablePayloa
     return null;
   }
   const safeUrl = getSafeExternalUrl(p.url);
-  if (!safeUrl || new URL(safeUrl).hostname !== 'github.com') {
+  if (!safeUrl) {
+    return null;
+  }
+  const parsed = new URL(safeUrl);
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== 'github.com' ||
+    parsed.port !== '' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    !parsed.pathname.startsWith('/emailops/emailops/releases/')
+  ) {
     return null;
   }
   return { version: p.version, url: safeUrl };

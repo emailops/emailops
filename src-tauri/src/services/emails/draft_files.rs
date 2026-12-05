@@ -41,13 +41,38 @@ fn new_pulled_path(account_id: &str, filename: &str) -> String {
     )
 }
 
+fn is_safe_path_segment(segment: &str) -> bool {
+    !matches!(segment, "" | "." | "..")
+        && !segment.contains('/')
+        && !segment.contains('\\')
+        && !segment.contains(':')
+        && !segment.chars().any(|c| c.is_control())
+}
+
+/// Split a stored draft path (`attachments/<account>/drafts/<name>`) into its
+/// `(account, name)` segments, rejecting any separator, traversal, drive
+/// prefix, or control character so Windows backslashes cannot sneak through.
+fn parse_pulled_file(file_path: &str) -> Option<(&str, &str)> {
+    let parts: Vec<&str> = file_path.split('/').collect();
+    match parts.as_slice() {
+        ["attachments", account, "drafts", name] if is_safe_path_segment(account) && is_safe_path_segment(name) => {
+            Some((account, name))
+        }
+        _ => None,
+    }
+}
+
 /// Whether a draft attachment's path is one of the files this module stores.
 fn is_pulled_file(file_path: &str) -> bool {
-    matches!(
-        file_path.split('/').collect::<Vec<_>>()[..],
-        ["attachments", account, "drafts", name]
-            if !matches!(account, "" | "." | "..") && !matches!(name, "" | "." | "..")
-    )
+    parse_pulled_file(file_path).is_some()
+}
+
+/// Resolve a stored draft path strictly within `attachments/<account>/drafts/`.
+fn resolve_pulled_file_path(data_dir: &Path, file_path: &str) -> Result<PathBuf> {
+    let (account, name) = parse_pulled_file(file_path)
+        .ok_or_else(|| AppError::InvalidInput("Invalid draft attachment path".to_string()))?;
+    let drafts_dir = data_dir.join("attachments").join(account).join("drafts");
+    safe_attachment_path(&drafts_dir, name)
 }
 
 /// The bytes of a draft attachment: the user's own file, or a pulled one.
@@ -68,7 +93,7 @@ fn pulled_path(db: &Database, att: &DraftAttachment) -> Result<PathBuf> {
             att.filename
         ))
     };
-    match safe_attachment_path(data_dir(db).ok_or_else(waiting)?, &att.file_path) {
+    match resolve_pulled_file_path(data_dir(db).ok_or_else(waiting)?, &att.file_path) {
         Err(AppError::NotFound(_)) => Err(waiting()),
         resolved => resolved,
     }
@@ -94,7 +119,7 @@ async fn write_pulled_file(db: &Database, file_path: &str, bytes: &[u8]) -> Resu
 pub(super) fn remove_pulled_files(db: &Database, file_paths: &[String]) {
     let Some(dir) = data_dir(db) else { return };
     for file_path in file_paths.iter().filter(|path| is_pulled_file(path)) {
-        match safe_attachment_path(dir, file_path) {
+        match resolve_pulled_file_path(dir, file_path) {
             Ok(path) => remove_attachment_file(&path),
             Err(AppError::NotFound(_)) => {}
             Err(e) => logger::log("warn", "drafts", format!("A pulled attachment was not removed: {e}")),
@@ -343,10 +368,11 @@ pub fn store_composer_file(
     })
 }
 
-/// Whether a webview save may name this path: one of the draft files stored
-/// here. Anything else must already be on the draft.
-pub(crate) fn is_stored_draft_file(file_path: &str) -> bool {
-    is_pulled_file(file_path)
+/// Whether a webview save for `account_id` may name this path: one of the
+/// draft files stored under `account_id`'s own drafts folder. Anything else
+/// must already be on the draft.
+pub(crate) fn is_stored_draft_file_for_account(account_id: &str, file_path: &str) -> bool {
+    matches!(parse_pulled_file(file_path), Some((account, _)) if account == account_id)
 }
 
 /// Files under `attachments/*/drafts/` older than this and on no draft are
@@ -1122,10 +1148,22 @@ mod tests {
             "/attachments/a1/drafts/5f1e.pdf",
             "attachments/../drafts/5f1e.pdf",
             "attachments/a1/drafts/..",
+            "attachments/a1/drafts/..\\..\\..\\emailops.db",
+            "attachments/..\\b2/drafts/5f1e.pdf",
+            "attachments/a1/drafts/C:secret.pdf",
+            "attachments/a1/drafts/bad\0.pdf",
             "",
         ] {
             assert!(!is_pulled_file(own), "{own}");
         }
+        assert!(super::is_stored_draft_file_for_account(
+            "a1",
+            "attachments/a1/drafts/5f1e.pdf"
+        ));
+        assert!(!super::is_stored_draft_file_for_account(
+            "a1",
+            "attachments/b2/drafts/5f1e.pdf"
+        ));
     }
 
     fn composer_file(name: &str, bytes: &[u8]) -> crate::sync::provider::EmailAttachment {
@@ -1162,8 +1200,12 @@ mod tests {
             body_html: None,
             attachments: Some(vec![stored.clone()]),
         };
-        crate::services::emails::check_webview_draft_attachments(input.attachments.as_deref().unwrap_or_default(), &[])
-            .expect("a stored draft file may be named by a new draft");
+        crate::services::emails::check_webview_draft_attachments(
+            "a1",
+            input.attachments.as_deref().unwrap_or_default(),
+            &[],
+        )
+        .expect("a stored draft file may be named by a new draft");
         let draft = compose_draft(&db, &account, input, None).await.expect("save");
         assert_eq!(draft.attachments.len(), 1);
 

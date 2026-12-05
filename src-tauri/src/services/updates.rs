@@ -113,6 +113,28 @@ pub fn should_check(now_secs: i64, last_check_at: Option<i64>) -> bool {
     }
 }
 
+/// Maximum bytes accepted for the release manifest JSON (64 KiB).
+const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+/// Maximum HTTPS-to-HTTPS redirects followed when fetching the manifest.
+const MAX_MANIFEST_REDIRECTS: usize = 5;
+/// Only official EmailOps GitHub release pages may be persisted or surfaced
+/// as update download links.
+const ALLOWED_RELEASE_PATH_PREFIX: &str = "/emailops/emailops/releases/";
+
+/// Validate that a release URL points strictly to an official EmailOps GitHub
+/// release page (`https://github.com/emailops/emailops/releases/...`).
+pub(crate) fn is_valid_release_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.host_str() == Some("github.com")
+        && parsed.port().is_none()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.path().starts_with(ALLOWED_RELEASE_PATH_PREFIX)
+}
+
 /// Decide whether `release` warrants notifying the user.
 pub fn plan_notification(
     release: &ReleaseInfo,
@@ -120,6 +142,9 @@ pub fn plan_notification(
     notified_version: Option<&str>,
 ) -> Option<UpdateAvailableEvent> {
     if release.draft || release.prerelease {
+        return None;
+    }
+    if !is_valid_release_url(&release.html_url) {
         return None;
     }
     let latest = parse_version(&release.tag_name)?;
@@ -133,7 +158,7 @@ pub fn plan_notification(
     let (major, minor, patch) = latest;
     Some(UpdateAvailableEvent {
         version: format!("{major}.{minor}.{patch}"),
-        url: release.html_url.clone(),
+        url: release.html_url.trim().to_string(),
     })
 }
 
@@ -146,7 +171,10 @@ pub fn plan_available_update(
     latest_url: Option<&str>,
     current_version: &str,
 ) -> Option<UpdateAvailableEvent> {
-    let url = latest_url?;
+    let url = latest_url?.trim();
+    if !is_valid_release_url(url) {
+        return None;
+    }
     let latest = parse_version(latest_version?)?;
     let current = parse_version(current_version)?;
     if latest <= current {
@@ -242,7 +270,8 @@ pub(crate) async fn update_check_tick(
 
     // Persist the latest stable release (newer or not) so the persistent
     // sidebar link can be re-derived after a restart via `available_update`.
-    if !release.draft && !release.prerelease {
+    // Reject manifests whose release URL points outside the official repo.
+    if !release.draft && !release.prerelease && is_valid_release_url(&release.html_url) {
         if let Some((major, minor, patch)) = parse_version(&release.tag_name) {
             let normalized = format!("{major}.{minor}.{patch}");
             if let Err(e) = db.set_preference(PREF_UPDATE_LATEST_VERSION, &normalized) {
@@ -252,7 +281,7 @@ pub(crate) async fn update_check_tick(
                     format!("update check: failed to persist latest-version pref: {e}"),
                 );
             }
-            if let Err(e) = db.set_preference(PREF_UPDATE_LATEST_URL, &release.html_url) {
+            if let Err(e) = db.set_preference(PREF_UPDATE_LATEST_URL, release.html_url.trim()) {
                 crate::services::logger::log(
                     "error",
                     "system",
@@ -291,23 +320,39 @@ pub(crate) async fn update_check_tick(
 
 /// Build the reqwest-backed fetcher once at spawn time.
 pub fn make_manifest_fetch() -> Result<FetchLatestFn, AppError> {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_MANIFEST_REDIRECTS || attempt.url().scheme() != "https" {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    });
     let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
+        .redirect(redirect_policy)
         // A constant, with no app version: the request says nothing about this install.
         .user_agent("EmailOps")
         .build()?;
     Ok(Arc::new(move || {
         let client = client.clone();
         Box::pin(async move {
-            let response = client
+            let mut response = client
                 .get(UPDATE_MANIFEST_URL)
                 .send()
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.without_url().to_string())?;
             if !response.status().is_success() {
                 return Err(format!("update manifest returned {}", response.status()));
             }
-            response.json::<ReleaseInfo>().await.map_err(|e| e.to_string())
+            let mut buf = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url().to_string())? {
+                if buf.len().saturating_add(chunk.len()) > MAX_MANIFEST_BYTES {
+                    return Err("update manifest exceeded size limit".to_string());
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            serde_json::from_slice::<ReleaseInfo>(&buf).map_err(|e| e.to_string())
         })
     }))
 }
@@ -775,5 +820,33 @@ mod tests {
         );
 
         restore_seams();
+    }
+
+    #[test]
+    fn release_url_validation_rejects_non_official_repos_and_non_https() {
+        assert!(is_valid_release_url(
+            "https://github.com/emailops/emailops/releases/tag/v0.8.0"
+        ));
+        for bad in [
+            "http://github.com/emailops/emailops/releases/tag/v0.8.0",
+            "https://github.com/attacker/fake/releases/tag/v0.8.0",
+            "https://github.com/emailops/emailops/releases/../../attacker/fake/releases/tag/v0.8.0",
+            "https://github.com:8443/emailops/emailops/releases/tag/v0.8.0",
+            "https://user@github.com/emailops/emailops/releases/tag/v0.8.0",
+            "https://evil.example/emailops/emailops/releases/tag/v0.8.0",
+            "javascript:alert(1)",
+        ] {
+            assert!(!is_valid_release_url(bad), "must reject {bad}");
+            let mut r = release("v9.9.9");
+            r.html_url = bad.to_string();
+            assert!(
+                plan_notification(&r, "0.7.0", None).is_none(),
+                "notify must reject {bad}"
+            );
+            assert!(
+                plan_available_update(Some("9.9.9"), Some(bad), "0.7.0").is_none(),
+                "available must reject {bad}"
+            );
+        }
     }
 }

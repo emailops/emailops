@@ -35,6 +35,10 @@ pub async fn get_sent_counts(state: State<'_, AppState>) -> Result<Vec<AccountSe
 
 #[tauri::command]
 pub async fn remove_account(state: State<'_, AppState>, account_id: String) -> Result<(), AppError> {
+    let account = state
+        .db
+        .get_account(&account_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Account {account_id} not found")))?;
     // Signal any in-progress sync for this account to abort at the next batch boundary.
     services::emails::request_sync_abort(&state.sync_abort_flags, &account_id);
     // Stop the background loops before the data goes away, so no IDLE watcher
@@ -42,7 +46,7 @@ pub async fn remove_account(state: State<'_, AppState>, account_id: String) -> R
     state.scheduler.unwatch_account(&account_id);
     // Read the Google grant before the tokens are deleted, revoke it after.
     let revocable = services::accounts::revocable_token_for_account(&state.db, &account_id);
-    let provider = state.db.get_account(&account_id)?.map(|account| account.provider);
+    let provider = Some(account.provider);
     services::accounts::remove_account(&state.db, &account_id, &state.app_data_dir)?;
     // Drop the per-account queue/lock/abort-flag entries the sync paths created.
     state.forget_account(&account_id);
@@ -159,8 +163,18 @@ pub async fn update_imap_credentials(
     }
 
     // An empty password means the user left the box untouched — the dialog is
-    // never given the stored password to echo back, so reuse it here.
-    let password = services::accounts::resolve_update_password(&account_id, &password)?;
+    // never given the stored password to echo back, so reuse it here only when
+    // the connection target still matches the stored account endpoint.
+    let target = services::accounts::ImapUpdateTarget {
+        host: &host,
+        port,
+        username: &username,
+        smtp_host: &smtp_host,
+        smtp_port,
+        smtp_security,
+        smtp_auth,
+    };
+    let password = services::accounts::resolve_update_password(&account_id, &password, &target)?;
 
     let credentials = ImapCredentials {
         host,

@@ -268,11 +268,17 @@ pub(super) struct StreamOutcome {
     pub truncated: bool,
 }
 
+/// Hard cap on distinct tool-call slots accumulated in one streamed reply.
+/// Prevents a malicious/buggy SSE endpoint from forcing unbounded memory growth
+/// by sending a huge `index` (e.g. `1_000_000_000`) or thousands of slots.
+const MAX_STREAMED_TOOL_CALLS: usize = 64;
+
 /// Builds one assistant message out of a stream's chunks.
 #[derive(Debug, Default)]
 pub(super) struct StreamAccumulator {
     content: String,
-    calls: Vec<PartialToolCall>,
+    calls: std::collections::BTreeMap<usize, PartialToolCall>,
+    tool_call_limit_exceeded: bool,
     usage: Option<UsageInfo>,
     finish_reason: Option<String>,
 }
@@ -311,15 +317,16 @@ impl StreamAccumulator {
         let slot = fragment.index.unwrap_or_else(|| {
             let starts_a_call = name.is_some() || self.calls.is_empty();
             if starts_a_call {
-                self.calls.len()
+                self.calls.keys().next_back().map_or(0, |last| last.saturating_add(1))
             } else {
-                self.calls.len() - 1
+                self.calls.keys().next_back().copied().unwrap_or(0)
             }
         });
-        if self.calls.len() <= slot {
-            self.calls.resize_with(slot + 1, PartialToolCall::default);
+        if !self.calls.contains_key(&slot) && self.calls.len() >= MAX_STREAMED_TOOL_CALLS {
+            self.tool_call_limit_exceeded = true;
+            return;
         }
-        let call = &mut self.calls[slot];
+        let call = self.calls.entry(slot).or_default();
         if let Some(name) = name {
             call.name = name;
         }
@@ -346,10 +353,15 @@ impl StreamAccumulator {
     /// The complete reply. `Err` when a tool call's arguments are not valid
     /// JSON (typically a reply cut off at the output limit).
     pub fn finish(self) -> Result<StreamOutcome> {
+        if self.tool_call_limit_exceeded {
+            return Err(AppError::AiError(format!(
+                "OpenRouter returned more than {MAX_STREAMED_TOOL_CALLS} tool calls in one reply"
+            )));
+        }
         let truncated = self.finish_reason.as_deref() == Some("length");
         let tool_calls = self
             .calls
-            .into_iter()
+            .into_values()
             .map(|call| {
                 if call.name.is_empty() {
                     return Err(AppError::AiError(
@@ -794,5 +806,56 @@ mod tests {
             tool_calls: Some(Vec::new()),
         }]);
         assert_eq!(wire[0], WireMessage::text("assistant", "Hello"));
+    }
+
+    #[test]
+    fn huge_tool_call_index_does_not_allocate_sparse_vec() {
+        let mut acc = StreamAccumulator::default();
+        acc.apply(StreamChunk {
+            choices: vec![StreamChoice {
+                delta: Delta {
+                    content: None,
+                    tool_calls: Some(vec![ToolCallDelta {
+                        index: Some(1_000_000_000),
+                        function: Some(FunctionDelta {
+                            name: Some("search_emails".to_string()),
+                            arguments: Some(r#"{"query":"invoice"}"#.to_string()),
+                        }),
+                    }]),
+                },
+                finish_reason: Some("tool_calls".to_string()),
+            }],
+            usage: None,
+            error: None,
+        });
+        let outcome = acc.finish().expect("sparse high index handled without OOM");
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert_eq!(outcome.tool_calls[0].function.name, "search_emails");
+    }
+
+    #[test]
+    fn exceeding_max_streamed_tool_calls_fails_cleanly() {
+        let mut acc = StreamAccumulator::default();
+        for i in 0..=MAX_STREAMED_TOOL_CALLS {
+            acc.apply(StreamChunk {
+                choices: vec![StreamChoice {
+                    delta: Delta {
+                        content: None,
+                        tool_calls: Some(vec![ToolCallDelta {
+                            index: Some(i),
+                            function: Some(FunctionDelta {
+                                name: Some("search_emails".to_string()),
+                                arguments: Some("{}".to_string()),
+                            }),
+                        }]),
+                    },
+                    finish_reason: None,
+                }],
+                usage: None,
+                error: None,
+            });
+        }
+        let err = acc.finish().expect_err("too many tool calls must error");
+        assert!(matches!(err, AppError::AiError(_)), "got {err:?}");
     }
 }

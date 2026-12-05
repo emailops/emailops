@@ -100,12 +100,17 @@ describe('sanitizeAvailableUpdate', () => {
     }
   });
 
-  it('returns null when the url is unsafe or not a github.com release page', () => {
+  it('returns null when the url is unsafe or not an official emailops github release page', () => {
     const badUrls = [
       'javascript:alert(1)',
       'file:///etc/passwd',
+      'http://github.com/emailops/emailops/releases/tag/v0.7.0',
       'https://evil.com/emailops/releases',
       'https://github.com.evil.com/releases',
+      'https://github.com/attacker/fake/releases/tag/v0.7.0',
+      'https://github.com/emailops/emailops/releases/../../attacker/fake/releases/tag/v0.7.0',
+      'https://user@github.com/emailops/emailops/releases/tag/v0.7.0',
+      'https://github.com:8443/emailops/emailops/releases/tag/v0.7.0',
       'not a url',
     ];
     for (const url of badUrls) {

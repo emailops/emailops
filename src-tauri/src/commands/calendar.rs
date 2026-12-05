@@ -1,7 +1,47 @@
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
 use crate::models::{Calendar, CalendarEvent, CalendarFeed};
 use crate::services;
 use crate::{AppError, AppState};
-use tauri::State;
+use tauri::{AppHandle, State};
+
+/// Holds the `.ics` file the user last picked through the native file dialog.
+///
+/// The webview never passes a filesystem path to `preview_ics_import` or
+/// `import_ics`: `pick_ics_file` opens the OS picker in Rust, remembers the
+/// chosen `PathBuf` here, and returns only its display filename. A compromised
+/// webview therefore cannot read arbitrary `.ics` files from disk (such as
+/// `~/Library/Calendars/`) or upload them to a remote calendar.
+pub struct IcsImportState {
+    picked: Mutex<Option<PathBuf>>,
+}
+
+impl Default for IcsImportState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IcsImportState {
+    pub fn new() -> Self {
+        Self {
+            picked: Mutex::new(None),
+        }
+    }
+
+    pub fn set(&self, path: PathBuf) {
+        *self.picked.lock().unwrap_or_else(PoisonError::into_inner) = Some(path);
+    }
+
+    pub fn get(&self) -> Result<PathBuf, AppError> {
+        self.picked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| AppError::InvalidInput("no calendar file was picked".into()))
+    }
+}
 
 /// Every calendar the account can see (its own, shared-with-it, subscribed),
 /// in the provider's list order with the primary first. The frontend uses this
@@ -217,30 +257,61 @@ fn ics_import_target(
     }
 }
 
-/// Read an `.ics` file and report what importing it would do.
+/// Open the native file picker for an `.ics` file, remember the chosen path in
+/// backend state, and return only its display filename (`None` if cancelled).
+#[tauri::command]
+pub async fn pick_ics_file(app: AppHandle, ics_state: State<'_, IcsImportState>) -> Result<Option<String>, AppError> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("iCalendar", &["ics"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| AppError::IoError(format!("The file dialog failed: {e}")))?;
+    let Some(file) = picked else {
+        return Ok(None);
+    };
+    let path = file
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("Not a local file: {e}")))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("calendar.ics")
+        .to_string();
+    ics_state.set(path);
+    Ok(Some(name))
+}
+
+/// Read the last user-picked `.ics` file and report what importing it would do.
 #[tauri::command]
 pub async fn preview_ics_import(
     state: State<'_, AppState>,
+    ics_state: State<'_, IcsImportState>,
     account_id: String,
-    path: String,
     time_zone: String,
 ) -> Result<services::calendar::import::IcsImportPreview, AppError> {
+    let path = ics_state.get()?;
     let (account, kind) = ics_import_target(&state, &account_id)?;
     let provider = services::calendar::sync::build_calendar_provider(&state.db, &account)?;
-    services::calendar::import::preview_ics_file(provider.as_ref(), kind, std::path::Path::new(&path), &time_zone).await
+    services::calendar::import::preview_ics_file(provider.as_ref(), kind, &path, &time_zone).await
 }
 
-/// Import an `.ics` file into the account's primary calendar, then mirror the
-/// calendar like `sync_calendar_now`.
+/// Import the last user-picked `.ics` file into the account's primary calendar,
+/// then mirror the calendar like `sync_calendar_now`.
 #[tauri::command]
 pub async fn import_ics(
     state: State<'_, AppState>,
+    ics_state: State<'_, IcsImportState>,
     account_id: String,
-    path: String,
     time_zone: String,
 ) -> Result<services::calendar::import::IcsImportSummary, AppError> {
+    let path = ics_state.get()?;
     let (account, kind) = ics_import_target(&state, &account_id)?;
-    let ics = services::calendar::import::read_ics_file(std::path::Path::new(&path))?;
+    let ics = services::calendar::import::read_ics_file(&path)?;
     let provider = services::calendar::sync::build_calendar_provider(&state.db, &account)?;
     let summary = services::calendar::import::import_ics(provider.as_ref(), kind, &ics, &time_zone).await?;
     if summary.imported > 0 {
@@ -388,4 +459,21 @@ pub async fn remove_calendar_feed(
     feed_id: String,
 ) -> Result<(), AppError> {
     services::calendar::feeds::remove_feed(&state.db, &account_id, &feed_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ics_import_state_requires_a_picked_file_and_tracks_latest_selection() {
+        let state = IcsImportState::new();
+        assert!(matches!(state.get(), Err(AppError::InvalidInput(_))));
+
+        state.set(PathBuf::from("/tmp/first.ics"));
+        assert_eq!(state.get().unwrap(), PathBuf::from("/tmp/first.ics"));
+
+        state.set(PathBuf::from("/tmp/second.ics"));
+        assert_eq!(state.get().unwrap(), PathBuf::from("/tmp/second.ics"));
+    }
 }

@@ -32,6 +32,31 @@ pub fn list_lenses(db: &Arc<Database>) -> Result<Vec<LensSummary>> {
     db.list_lenses()
 }
 
+/// Lenses visible to `account_id` (global lenses + lenses scoped to that
+/// account), with `row_count` restricted to `account_id`'s rows.
+pub fn list_lenses_for_account(db: &Arc<Database>, account_id: &str) -> Result<Vec<LensSummary>> {
+    db.list_lenses_for_account(account_id)
+}
+
+/// Page of persisted lens rows for one lens, enforcing that the lens is
+/// visible to `account_id` and returning only rows belonging to `account_id`.
+pub fn get_lens_rows_for_account(
+    db: &Arc<Database>,
+    lens_id: &str,
+    account_id: &str,
+    sort: Option<&SortSpec>,
+    limit: i64,
+    offset: i64,
+) -> Result<LensRowsPage> {
+    let lens = db.get_lens(lens_id)?;
+    if lens.account_id.as_deref().is_some_and(|owner| owner != account_id) {
+        return Err(crate::models::error::AppError::NotFound(format!(
+            "Lens {lens_id} not found"
+        )));
+    }
+    db.get_lens_rows_for_account(lens_id, account_id, sort, limit, offset)
+}
+
 /// Page of persisted lens rows for one lens. Reads only — does not trigger
 /// extraction even when zero rows exist; that decision is the caller's.
 pub fn get_lens_rows(
