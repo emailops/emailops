@@ -442,7 +442,8 @@
         "commands::mcp",
         "db::mcp",
         "services::chat::approval",
-        "services::chat::turn::external_tool_tests"
+        "services::chat::turn::external_tool_tests",
+        "evals::external_tool_fixtures"
       ],
       "vitest": [
         "src/components/Settings/McpSettings",
@@ -451,7 +452,9 @@
         "src/lib/apiContract/mcp.api.test"
       ],
       "e2e": [],
-      "evals": [],
+      "evals": [
+        "external_tool_"
+      ],
       "integration_names": [
         "mcp"
       ]

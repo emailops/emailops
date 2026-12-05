@@ -347,6 +347,9 @@ pub async fn run_case(db: Arc<Database>, account_id: &str, model: &str, case: &E
     // The case's own skills, removed again when the case ends.
     let _skills_guard =
         crate::evals::skill_fixtures::SkillFixtureGuard::install(&db, &case.skills, &case.bundled_skills)?;
+    // The case's own external tools, removed again when the case ends.
+    let external_tools =
+        crate::evals::external_tool_fixtures::ExternalToolsGuard::install(&db, &case.external_tools).await?;
 
     // 1. Fresh conversation. Thread-bound cases seed it with the cleaned
     //    thread (role='system' message) so `run_chat_turn` takes the
@@ -411,7 +414,11 @@ pub async fn run_case(db: Arc<Database>, account_id: &str, model: &str, case: &E
         // run_chat_turn takes an injected ToolRegistry so production code can
         // hold a single Arc on AppState. Evals don't share state with the
         // running app, so build a fresh default registry per turn.
-        let registry = std::sync::Arc::new(crate::services::chat::tools::default_registry());
+        let base = std::sync::Arc::new(crate::services::chat::tools::default_registry());
+        let registry = match &external_tools {
+            Some(guard) => guard.registry(base),
+            None => base,
+        };
         chat::run_chat_turn(
             db.clone(),
             registry,

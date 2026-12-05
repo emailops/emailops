@@ -47,3 +47,4 @@ With the demo data dir and a model whose context window is 16,384 tokens or more
 | settings panel, host confirmation, disabled switch, error above the scroll | vitest (`McpSettings`) |
 | approval card, invisible characters written out | vitest (`ToolApprovalCard`, `toolApproval`) |
 | command arguments | contract (`src/lib/apiContract/mcp.api.test.ts`) |
+| the model calls the tool when only it can answer (EN, ES), leaves it alone for a mailbox question, cannot call it in a small window, treats its result as data | eval (`external_tool_*` in `src-tauri/evals/chat/cases/external_tools.yaml`, canned server from `evals::external_tool_fixtures`) |

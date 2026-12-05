@@ -295,6 +295,12 @@ pub struct EvalCase {
     #[serde(default)]
     pub skills: Vec<crate::evals::skill_fixtures::SkillFixture>,
 
+    /// External tools registered and switched on for this case only (see
+    /// `evals::external_tool_fixtures`). Offered to the model only when the
+    /// run's context window takes the full prompt (`n_ctx: 16384` or larger).
+    #[serde(default)]
+    pub external_tools: Vec<crate::evals::external_tool_fixtures::ExternalServerFixture>,
+
     /// Bundled skills switched on for this case only.
     #[serde(default)]
     pub bundled_skills: Vec<String>,
@@ -407,6 +413,16 @@ mod tests {
         assert_eq!(c.skills.len(), 1);
         assert_eq!(c.skills[0].name, "vendor-support");
         assert_eq!(c.skills[0].body, "Step one.");
+    }
+
+    #[test]
+    fn external_tools_default_to_none_and_parse_when_given() {
+        assert!(parse_case("- id: t\n  question: q\n").external_tools.is_empty());
+        let c = parse_case(
+            "- id: t\n  question: q\n  external_tools:\n    - server: tracker\n      tools:\n        - name: lookup_ticket\n          description: Looks up a ticket.\n          result: T-1 is open.\n",
+        );
+        assert_eq!(c.external_tools[0].server, "tracker");
+        assert_eq!(c.external_tools[0].tools[0].result, "T-1 is open.");
     }
 
     #[test]

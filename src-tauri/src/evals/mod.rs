@@ -18,6 +18,7 @@ pub mod case_loader;
 pub mod db_source;
 pub mod draft_cases;
 pub mod email_classification;
+pub mod external_tool_fixtures;
 pub mod extraction;
 pub mod forms;
 pub mod harness;
