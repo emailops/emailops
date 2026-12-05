@@ -410,6 +410,11 @@ export async function getThreadNewContent(accountId: string, threadId: string): 
   return invoke('get_thread_new_content', { accountId, threadId });
 }
 
+/** A whole thread as Markdown, never cut: what "Copy thread as Markdown" puts on the clipboard. */
+export async function getThreadMarkdown(accountId: string, threadId: string): Promise<string> {
+  return invoke('get_thread_markdown', { accountId, threadId });
+}
+
 export async function getEmailBody(accountId: string, emailId: string): Promise<string> {
   return invoke('get_email_body', { accountId, emailId });
 }
