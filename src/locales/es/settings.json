@@ -234,7 +234,7 @@
     "embeddingRecommendedEnglish": "recomendado, solo inglés",
     "embeddingNotice": "Con un modelo de Embeddings seleccionado, el texto de cada correo que se indexa, y de cada búsqueda y pregunta del chat, se envía a OpenRouter y cuenta para el presupuesto mensual. Sin ninguno, la búsqueda semántica está desactivada y solo se busca por palabras clave.",
     "embeddingNeedsKey": "Guarda tu clave de API para cargar la lista de modelos de Embeddings.",
-    "embeddingNeedsCheck": "Al guardar se comprueba que este modelo genera los vectores de 768 dimensiones que necesita el índice de correo.",
+    "embeddingNeedsCheck": "Al guardar se comprueba que los vectores de este modelo caben en el índice de correo; otro tamaño de vector reconstruye el índice con ese tamaño.",
     "embeddingCheckFailed": "No se ha guardado nada: el modelo de Embeddings no se puede usar: {{error}}",
     "embeddingZdrBlocked": "No se ha guardado nada: ningún proveedor del modelo de Embeddings {{model}} cumple el ajuste de retención cero. Desactiva «Solo retención cero» en Ajustes → IA → OpenRouter, o no uses ningún modelo de Embeddings (solo búsqueda por palabras clave).",
     "embeddingListFailed": "No se pudieron cargar los modelos de Embeddings de OpenRouter: {{error}}"

@@ -234,7 +234,7 @@
     "embeddingRecommendedEnglish": "empfohlen, nur Englisch",
     "embeddingNotice": "Ist ein Embeddings-Modell ausgewählt, wird der Text jeder indizierten E-Mail sowie jeder Suche und Chat-Frage an OpenRouter gesendet und zählt zum Monatsbudget. Ohne Modell ist die semantische Suche aus und es wird nur nach Stichwörtern gesucht.",
     "embeddingNeedsKey": "Speichere deinen API-Schlüssel, um die Liste der Embeddings-Modelle zu laden.",
-    "embeddingNeedsCheck": "Beim Speichern wird geprüft, ob dieses Modell die 768-dimensionalen Vektoren liefert, die der E-Mail-Index braucht.",
+    "embeddingNeedsCheck": "Beim Speichern wird geprüft, ob die Vektoren dieses Modells in den E-Mail-Index passen; eine andere Vektorgröße baut den Index in dieser Größe neu auf.",
     "embeddingCheckFailed": "Es wurde nichts gespeichert – das Embeddings-Modell kann nicht verwendet werden: {{error}}",
     "embeddingZdrBlocked": "Es wurde nichts gespeichert – kein Anbieter des Embeddings-Modells {{model}} erfüllt die Einstellung ohne Datenspeicherung. Schalte „Nur ohne Datenspeicherung“ unter Einstellungen → KI → OpenRouter aus oder verwende kein Embeddings-Modell (nur Stichwortsuche).",
     "embeddingListFailed": "Die Embeddings-Modelle von OpenRouter konnten nicht geladen werden: {{error}}"

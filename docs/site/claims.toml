@@ -1345,7 +1345,7 @@ checks = [
   { tests = ['ai::openrouter::embedding_tests::without_a_validated_model_nothing_is_sent', 'services::ai::budget_tests::the_loaded_openrouter_client_embeds_only_with_a_validated_model'], covers = ["With OpenRouter it happens only if you pick an Embedding Model in its panel"] },
   { tests = ['services::ai::budget_tests::an_openrouter_embedding_records_what_the_provider_charged', 'services::ai::budget_tests::an_openrouter_embedding_is_not_requested_once_the_budget_is_spent'], covers = ["counts against the monthly budget"] },
   { tests = ['services::chat::retrieval::tests::no_embedding_is_requested_when_no_embedding_model_is_set_up', 'services::embeddings::tests::a_skipped_run_names_what_is_actually_wrong_for_each_provider'], covers = ["With none picked, semantic search is off and search is keyword-only."] },
-  { tests = ['ai::openrouter::embedding_tests::a_model_of_another_size_is_refused_with_the_size_it_returned'], covers = ["one that does not produce the 768-dimension vectors the index needs is refused"] },
+  { tests = ['ai::openrouter::embedding_tests::a_model_of_another_size_is_reported_with_the_size_it_returned'], covers = ["one whose vectors have another size rebuilds the index at that size"] },
   { manual = 'OpenRouter is not configured on the demo instance and the checks never call its API: the selector and the check on save are covered by OpenRouterPanel.test.tsx and AiSettings.embedding.test.tsx, and what is sent by the request-shape tests, not by a live run.', covers = ["With the two local backends, embedding happens on your machine.", "the text of every email that gets indexed, and of every search and chat question, is then sent to OpenRouter", "The model is checked when you save"] },
 ]
 

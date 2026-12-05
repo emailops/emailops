@@ -146,8 +146,14 @@ pub struct PreparedAiSettings {
     input: AiSettingsInput,
     server: Option<ServerSettingsPlan>,
     /// The server embedding model that just passed the probe, as stored in the
-    /// validated preference, and how to ask it for vectors.
+    /// validated preference, how to ask it for vectors, and the dimension its
+    /// vectors have.
     server_embedding: Option<(String, EmbeddingDimensions)>,
+    /// The dimension the just-validated embedding model returns. `Some` when
+    /// it differs from the dimension the vector indexes are built at:
+    /// [`AiService::apply_ai_settings`] rebuilds them at this size, which
+    /// re-embeds the whole index (see [`Database::rebuild_vector_index`]).
+    index_rebuild_dim: Option<usize>,
 }
 
 /// The value of the validated-model preference for a server embedding model:
@@ -593,9 +599,11 @@ impl AiService {
     fn openrouter_client(db: &Database, config: AiConfig) -> Result<OpenRouterClient> {
         let key = Self::load_openrouter_api_key(db)?;
         let dimensions = Self::openrouter_embedding_dimensions(db, &config.embedding_model)?;
+        let index_dim = crate::db::embeddings::email_index_dim(db)?;
         Ok(OpenRouterClient::new(key, config.model, config.embedding_model)
             .with_zero_data_retention(config.zero_data_retention)
-            .with_embedding_dimensions(dimensions))
+            .with_embedding_dimensions(dimensions)
+            .with_embedding_dim(index_dim))
     }
 
     /// How `embedding_model` was validated for OpenRouter, or `None` when it
@@ -668,6 +676,10 @@ impl AiService {
     /// are allowed for it. The probe is a paid call: what it cost is recorded.
     /// It is not refused for budget — it is one short fixed string, and the
     /// user asked for it from Settings.
+    ///
+    /// A model whose vectors have another size than the index was built for
+    /// is not refused: the index is rebuilt at that size right here, which
+    /// re-embeds the whole corpus (see [`Database::rebuild_vector_index`]).
     pub async fn validate_openrouter_embedding_model(
         db: &Database,
         client: &OpenRouterClient,
@@ -686,6 +698,9 @@ impl AiService {
         }
         db.set_preference(OPENROUTER_EMBED_VALIDATED_PREF, client.embedding_model_name())?;
         db.set_preference(OPENROUTER_EMBED_DIMENSIONS_PREF, probe.dimensions.as_pref())?;
+        if probe.dim != client.embedding_index_dim() {
+            db.rebuild_vector_index(probe.dim)?;
+        }
         Ok(probe.dimensions)
     }
 
@@ -946,6 +961,7 @@ impl AiService {
                 input,
                 server: None,
                 server_embedding: None,
+                index_rebuild_dim: None,
             });
         }
 
@@ -962,6 +978,7 @@ impl AiService {
         let plan = ai_server::plan_server_settings(server_input, previous.as_deref(), in_app_embeddings_supported())?;
 
         let mut server_embedding = None;
+        let mut index_rebuild_dim = None;
         let embedding_model = input.embedding_model.as_deref().unwrap_or_default().trim();
         if plan.embedding_source == EmbeddingSource::Server
             && !embedding_model.is_empty()
@@ -972,20 +989,27 @@ impl AiService {
                 ai_server::KeyChange::Clear => String::new(),
                 ai_server::KeyChange::Keep => ai_server::load_api_key(db)?,
             };
+            let index_dim = crate::db::embeddings::email_index_dim(db)?;
             let client = OpenRouterClient::openai_compatible(
                 &plan.base_url,
                 key,
                 input.model.clone(),
                 embedding_model.to_string(),
-            );
+            )
+            .with_embedding_dim(index_dim);
             let probe = client.probe_embedding().await?;
             server_embedding = Some((server_embedding_key(&plan.base_url, embedding_model), probe.dimensions));
+            // The model's vectors have another size than the index was built
+            // for: usable, but the index has to be rebuilt at that size —
+            // which re-embeds everything — before it is stored.
+            index_rebuild_dim = (probe.dim != index_dim).then_some(probe.dim);
         }
 
         Ok(PreparedAiSettings {
             input,
             server: Some(plan),
             server_embedding,
+            index_rebuild_dim,
         })
     }
 
@@ -997,6 +1021,7 @@ impl AiService {
             input,
             server,
             server_embedding,
+            index_rebuild_dim,
         } = prepared;
         let openrouter_key = input.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
         if let (Some(key), "openrouter") = (openrouter_key, input.provider.as_str()) {
@@ -1018,7 +1043,15 @@ impl AiService {
             input.monthly_budget_usd,
             input.thinking_enabled,
             input.zero_data_retention,
-        )
+        )?;
+        // Last, and only once the config it belongs to is saved: rebuild the
+        // vector indexes at the dimension the new embedding model returns.
+        // Every stored vector was made for the old size; the embed loops
+        // re-embed the whole corpus with the new model.
+        if let Some(dim) = index_rebuild_dim {
+            db.rebuild_vector_index(dim)?;
+        }
+        Ok(())
     }
 
     /// How the server embedding model `model` at `base_url` was validated, or
@@ -1054,9 +1087,11 @@ impl AiService {
             String::new()
         };
         let dimensions = Self::server_embedding_dimensions(db, &base_url, &server_embedding_model)?;
+        let index_dim = crate::db::embeddings::email_index_dim(db)?;
         let chat = OpenRouterClient::openai_compatible(&base_url, key, config.model.clone(), server_embedding_model)
             .with_context_window(context_window)
             .with_embedding_dimensions(dimensions)
+            .with_embedding_dim(index_dim)
             .with_embedding_batch_size(server.embedding_batch_size as usize);
         let embeddings: Arc<dyn AIProvider> = match server.embedding_source {
             EmbeddingSource::Server => return Ok(Arc::new(chat)),
@@ -2201,20 +2236,49 @@ mod budget_tests {
 
     #[tokio::test]
     async fn a_model_that_fails_the_probe_is_not_remembered() {
-        let (_server, client) = openrouter_embedding(1536, 0.0).await;
+        // A model the provider refuses (HTTP 404) — not merely one of another
+        // vector size, which is usable and rebuilds the index.
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/embeddings"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(404).set_body_string(r#"{"error":{"message":"No such model"}}"#),
+            )
+            .mount(&server)
+            .await;
+        let client = OpenRouterClient::new("key".into(), "vendor/chat".into(), "vendor/embed".into())
+            .with_base_url(server.uri());
         let db = db_with_budget("0");
 
         let err = AiService::validate_openrouter_embedding_model(&db, &client)
             .await
             .unwrap_err();
 
-        assert!(
-            matches!(&err, AppError::InvalidInput(msg) if msg.contains("1536")),
-            "{err:?}"
-        );
+        assert!(matches!(&err, AppError::AiError(_)), "{err:?}");
         assert_eq!(
             AiService::openrouter_embedding_dimensions(&db, "vendor/embed").unwrap(),
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_model_of_another_size_rebuilds_the_index_when_validated() {
+        let (_server, client) = openrouter_embedding(1536, 0.0).await;
+        let db = db_with_budget("0");
+
+        let mode = AiService::validate_openrouter_embedding_model(&db, &client)
+            .await
+            .unwrap();
+
+        assert_eq!(mode, EmbeddingDimensions::Native);
+        assert_eq!(
+            AiService::openrouter_embedding_dimensions(&db, "vendor/embed").unwrap(),
+            Some(EmbeddingDimensions::Native)
+        );
+        assert_eq!(
+            crate::db::embeddings::email_index_dim(&db).unwrap(),
+            1536,
+            "the index follows the validated model"
         );
     }
 
@@ -3069,6 +3133,38 @@ mod server_provider_tests {
             2,
             "an unchanged model is not probed again"
         );
+    }
+
+    // mistral-embed and friends: the model ignores `dimensions` and returns
+    // its own size (1024, not the index's 768). The save is not refused — the
+    // index is rebuilt at 1024 and the model then embeds for it.
+    #[tokio::test]
+    async fn a_model_with_another_vector_size_rebuilds_the_index_on_save() {
+        let server = embedding_server(1024).await;
+        let db = db();
+        assert_eq!(
+            crate::db::embeddings::email_index_dim(&db).unwrap(),
+            EMAIL_EMBEDDING_DIM,
+            "the test starts at the default dimension"
+        );
+
+        save(&db, settings(&server, "mistral-embed", EmbeddingSource::Server))
+            .await
+            .expect("saved");
+
+        assert_eq!(
+            crate::db::embeddings::email_index_dim(&db).unwrap(),
+            1024,
+            "the index follows the validated model"
+        );
+        assert_eq!(
+            db.get_preference("ai_provider").unwrap().as_deref(),
+            Some("openai_compatible")
+        );
+        let provider = AiService::load_provider(&db).expect("provider");
+        assert!(provider.embedding_configured());
+        let embedded = provider.embed("mail").await.expect("the model embeds");
+        assert_eq!(embedded.embedding.len(), 1024);
     }
 
     #[tokio::test]
