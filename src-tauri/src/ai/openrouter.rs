@@ -376,7 +376,8 @@ enum EmbeddingInput {
 }
 
 /// How a validated embedding model is made to return vectors the email index
-/// can hold ([`EMAIL_EMBEDDING_DIM`] floats).
+/// can hold: `Requested` sends the index dimension in `dimensions` on every
+/// request, `Native` relies on the model producing it on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmbeddingDimensions {
     /// The model honours the `dimensions` parameter: send it on every request.
@@ -402,9 +403,11 @@ impl EmbeddingDimensions {
         }
     }
 
-    fn request_value(self) -> Option<usize> {
+    /// The `dimensions` value to send in this mode: the index dimension in
+    /// `Requested`, nothing in `Native`.
+    fn request_value(self, index_dim: usize) -> Option<usize> {
         match self {
-            Self::Requested => Some(EMAIL_EMBEDDING_DIM),
+            Self::Requested => Some(index_dim),
             Self::Native => None,
         }
     }
@@ -443,24 +446,32 @@ pub enum ProbeAttempt {
 pub enum ProbePlan {
     Compatible(EmbeddingDimensions),
     RetryWithoutDimensions,
-    /// The model's own vectors have this many floats, not the index's.
-    WrongDimension(usize),
+    /// The model's own vectors have this many floats, not the index's: it can
+    /// be used, but the vector indexes must be rebuilt at this dimension
+    /// (see [`Database::rebuild_vector_index`]) before anything is stored.
+    Rebuild {
+        dim: usize,
+    },
     /// OpenRouter refused the model with and without `dimensions`.
     Rejected,
 }
 
 /// Decide whether an embedding model fits the index from the attempt that
-/// asked for [`EMAIL_EMBEDDING_DIM`] via `dimensions` and, once made, the
-/// attempt without it. The catalogue publishes no vector size, so asking is
-/// the only way to know.
-pub fn plan_embedding_probe(with_dimensions: ProbeAttempt, without_dimensions: Option<ProbeAttempt>) -> ProbePlan {
-    if with_dimensions == ProbeAttempt::Vector(EMAIL_EMBEDDING_DIM) {
+/// asked for `index_dim` floats via `dimensions` and, once made, the attempt
+/// without it. The catalogue publishes no vector size, so asking is the only
+/// way to know.
+pub fn plan_embedding_probe(
+    with_dimensions: ProbeAttempt,
+    without_dimensions: Option<ProbeAttempt>,
+    index_dim: usize,
+) -> ProbePlan {
+    if with_dimensions == ProbeAttempt::Vector(index_dim) {
         return ProbePlan::Compatible(EmbeddingDimensions::Requested);
     }
     match without_dimensions {
         None => ProbePlan::RetryWithoutDimensions,
-        Some(ProbeAttempt::Vector(EMAIL_EMBEDDING_DIM)) => ProbePlan::Compatible(EmbeddingDimensions::Native),
-        Some(ProbeAttempt::Vector(len)) => ProbePlan::WrongDimension(len),
+        Some(ProbeAttempt::Vector(len)) if len == index_dim => ProbePlan::Compatible(EmbeddingDimensions::Native),
+        Some(ProbeAttempt::Vector(len)) => ProbePlan::Rebuild { dim: len },
         Some(ProbeAttempt::Rejected) => ProbePlan::Rejected,
     }
 }
@@ -469,6 +480,10 @@ pub fn plan_embedding_probe(with_dimensions: ProbeAttempt, without_dimensions: O
 #[derive(Debug)]
 pub struct EmbeddingProbe {
     pub dimensions: EmbeddingDimensions,
+    /// The number of floats the model returns in this mode: the index
+    /// dimension when it fits, or the model's own size when a rebuild is
+    /// needed first.
+    pub dim: usize,
     pub tokens: u32,
     pub cost_usd: f64,
 }
@@ -538,6 +553,11 @@ pub struct OpenRouterClient {
     /// `Some` only when `embedding_model` passed the probe; without it no
     /// embedding request is sent.
     embedding_dimensions: Option<EmbeddingDimensions>,
+    /// The dimension the email index accepts (see
+    /// [`crate::db::embeddings::email_index_dim`]). The probe asks for it via
+    /// `dimensions`, and in `Requested` mode every embedding request carries
+    /// it. Defaults to [`EMAIL_EMBEDDING_DIM`].
+    embedding_dim: usize,
     /// Texts sent per embeddings request by `embed_batch`; 1 sends each alone.
     embedding_batch_size: usize,
     zero_data_retention: bool,
@@ -577,6 +597,7 @@ impl OpenRouterClient {
             model,
             embedding_model,
             embedding_dimensions: None,
+            embedding_dim: EMAIL_EMBEDDING_DIM,
             embedding_batch_size: 1,
             zero_data_retention: false,
             base_url: OPENROUTER_BASE_URL.to_string(),
@@ -660,6 +681,20 @@ impl OpenRouterClient {
     pub fn with_embedding_dimensions(mut self, dimensions: Option<EmbeddingDimensions>) -> Self {
         self.embedding_dimensions = dimensions;
         self
+    }
+
+    /// Set the dimension the email index accepts, so the probe asks for it
+    /// and `Requested`-mode requests carry it (see `embedding_dim`).
+    pub fn with_embedding_dim(mut self, dim: usize) -> Self {
+        if dim > 0 {
+            self.embedding_dim = dim;
+        }
+        self
+    }
+
+    /// The dimension this client probes and sizes `dimensions` requests for.
+    pub fn embedding_index_dim(&self) -> usize {
+        self.embedding_dim
     }
 
     /// Send up to `size` texts per embeddings request from `embed_batch`
@@ -853,18 +888,19 @@ impl OpenRouterClient {
     }
 
     /// Find out whether the configured embedding model can fill the email
-    /// index, by embedding a fixed neutral string: first asking for
-    /// [`EMAIL_EMBEDDING_DIM`] floats via `dimensions`, then — if that is
-    /// refused or ignored — once more without it (see
-    /// [`plan_embedding_probe`]). An outage is returned as the error it is,
-    /// not as a verdict on the model.
+    /// index, by embedding a fixed neutral string: first asking for the index
+    /// dimension via `dimensions`, then — if that is refused or ignored — once
+    /// more without it (see [`plan_embedding_probe`]). A model returning
+    /// another size is not refused: it is usable once the index is rebuilt at
+    /// that size, which the probe reports as [`ProbePlan::Rebuild`]. An outage
+    /// is returned as the error it is, not as a verdict on the model.
     pub async fn probe_embedding(&self) -> Result<EmbeddingProbe> {
         let mut tokens = 0;
         let mut cost_usd = 0.0;
         let mut with_dimensions = None;
         let mut last_rejection = None;
         loop {
-            let dimensions = with_dimensions.is_none().then_some(EMAIL_EMBEDDING_DIM);
+            let dimensions = with_dimensions.is_none().then_some(self.embedding_dim);
             let attempt = match self.request_embedding(EMBEDDING_PROBE_TEXT, dimensions).await {
                 Ok(result) => {
                     tokens += result.tokens;
@@ -878,24 +914,26 @@ impl OpenRouterClient {
                 Err(failure) => return Err(failure.error),
             };
             let plan = match with_dimensions {
-                None => plan_embedding_probe(attempt, None),
-                Some(first) => plan_embedding_probe(first, Some(attempt)),
+                None => plan_embedding_probe(attempt, None, self.embedding_dim),
+                Some(first) => plan_embedding_probe(first, Some(attempt), self.embedding_dim),
             };
             match plan {
                 ProbePlan::Compatible(dimensions) => {
                     return Ok(EmbeddingProbe {
                         dimensions,
+                        dim: self.embedding_dim,
                         tokens,
                         cost_usd,
                     })
                 }
                 ProbePlan::RetryWithoutDimensions => with_dimensions = Some(attempt),
-                ProbePlan::WrongDimension(len) => {
-                    return Err(AppError::InvalidInput(format!(
-                        "The embedding model {} returns {len}-dimension vectors; the email index needs \
-                         {EMAIL_EMBEDDING_DIM}. Choose a {EMAIL_EMBEDDING_DIM}-dimension embedding model.",
-                        self.embedding_model
-                    )))
+                ProbePlan::Rebuild { dim } => {
+                    return Ok(EmbeddingProbe {
+                        dimensions: EmbeddingDimensions::Native,
+                        dim,
+                        tokens,
+                        cost_usd,
+                    })
                 }
                 ProbePlan::Rejected => {
                     return Err(last_rejection.unwrap_or_else(|| {
@@ -1325,7 +1363,7 @@ impl AIProvider for OpenRouterClient {
         let Some(dimensions) = self.embedding_dimensions else {
             return Err(AppError::AiError(EMBEDDING_NOT_SET_UP.to_string()));
         };
-        self.request_embedding(text, dimensions.request_value())
+        self.request_embedding(text, dimensions.request_value(self.embedding_dim))
             .await
             .map_err(|failure| failure.error)
     }
@@ -1340,7 +1378,10 @@ impl AIProvider for OpenRouterClient {
         let mut results = Vec::with_capacity(texts.len());
         for group in texts.chunks(self.embedding_batch_size) {
             if group.len() > 1 {
-                match self.request_embedding_batch(group, dimensions.request_value()).await? {
+                match self
+                    .request_embedding_batch(group, dimensions.request_value(self.embedding_dim))
+                    .await?
+                {
                     Ok(vectors) => {
                         results.extend(vectors);
                         continue;
@@ -2416,18 +2457,34 @@ mod embedding_tests {
             (Rejected, None, ProbePlan::RetryWithoutDimensions),
             (Rejected, Some(Vector(DIM)), ProbePlan::Compatible(Native)),
             (Vector(1536), Some(Vector(DIM)), ProbePlan::Compatible(Native)),
-            (Rejected, Some(Vector(1024)), ProbePlan::WrongDimension(1024)),
-            (Vector(256), Some(Vector(1536)), ProbePlan::WrongDimension(1536)),
+            // Another size than the index asks for a rebuild, not a refusal.
+            (Rejected, Some(Vector(1024)), ProbePlan::Rebuild { dim: 1024 }),
+            (Vector(256), Some(Vector(1536)), ProbePlan::Rebuild { dim: 1536 }),
             (Rejected, Some(Rejected), ProbePlan::Rejected),
             (Vector(1536), Some(Rejected), ProbePlan::Rejected),
         ];
         for (with_dimensions, without, expected) in cases {
             assert_eq!(
-                plan_embedding_probe(with_dimensions, without),
+                plan_embedding_probe(with_dimensions, without, DIM),
                 expected,
                 "{with_dimensions:?} then {without:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_probe_plan_targets_the_dimension_the_index_was_built_at() {
+        use ProbeAttempt::{Rejected, Vector};
+        // An index already rebuilt at 1024: a 1024-native model fits as is,
+        // a 768-native model asks for a rebuild back down.
+        assert_eq!(
+            plan_embedding_probe(Vector(1024), None, 1024),
+            ProbePlan::Compatible(EmbeddingDimensions::Requested)
+        );
+        assert_eq!(
+            plan_embedding_probe(Rejected, Some(Vector(768)), 1024),
+            ProbePlan::Rebuild { dim: 768 }
+        );
     }
 
     #[test]
@@ -2508,7 +2565,7 @@ mod embedding_tests {
     }
 
     #[tokio::test]
-    async fn a_model_of_another_size_is_refused_with_the_size_it_returned() {
+    async fn a_model_of_another_size_is_reported_with_the_size_it_returned() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/embeddings"))
@@ -2516,17 +2573,12 @@ mod embedding_tests {
             .mount(&server)
             .await;
 
-        let err = client(&server).probe_embedding().await.unwrap_err();
+        let probe = client(&server).probe_embedding().await.unwrap();
 
-        match err {
-            AppError::InvalidInput(msg) => {
-                assert!(
-                    msg.contains("1536") && msg.contains("768") && msg.contains("vendor/embed"),
-                    "{msg}"
-                );
-            }
-            other => panic!("expected InvalidInput, got {other:?}"),
-        }
+        // Not a refusal: the model is usable once the index is rebuilt at its
+        // size, so the probe reports the size for that rebuild.
+        assert_eq!(probe.dimensions, EmbeddingDimensions::Native);
+        assert_eq!(probe.dim, 1536);
         assert_eq!(embedding_bodies(&server).await.len(), 2, "one retry, no more");
     }
 

@@ -5196,3 +5196,25 @@ against another)* — it keeps both checks but moves the trust to a name the use
 left out for now, the relay works with `unencrypted` and no login. *Allowing a login over
 `unencrypted` with a warning, or only to localhost* — the password would travel in clear
 (or depend on the host check); no reported setup needs it.
+
+## 2026-12-05 — The vector index follows the validated embedding model's dimension
+
+**Decision:** The three sqlite-vec indexes (`vec_emails`, `vec_memory_facts`,
+`vec_help_docs`) are built at the dimension stored in the `email_index_dim`
+preference (default 768), and the embedding probe accepts any size: a model
+whose vectors fit the index is validated as before (with or without the
+`dimensions` parameter), and one with another size is validated too — the save
+rebuilds the indexes at that size (`Database::rebuild_vector_index`), which
+drops every vector, chunk row and embedding-model tag so the email, memory and
+help-docs embed loops re-embed the whole corpus with the new model.
+**Context:** Mistral's `mistral-embed` returns 1024-float vectors and ignores
+the OpenAI `dimensions` parameter, so the old probe refused it and a user
+configuring Mistral's API as the OpenAI-compatible server could not save with
+embeddings on the server at all. Keeping 768 hard meant only models that happen
+to produce (or can be asked for) 768 floats were usable.
+**Rejected:** *Migrating the schema to 1024* — breaks the bundled in-app
+embedding model (nomic-embed-text-v1.5, 768) and would pin the product to one
+vendor's size. *Refusing non-768 models with a clearer error* — the size is a
+property of the index, not of the model; the index can follow the model instead.
+*Per-dimension shadow tables* — the index is one corpus; multiple tables would
+multiply rebuilds and split search across sizes that cannot be compared.

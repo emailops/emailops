@@ -308,7 +308,8 @@ pub async fn validate_openrouter_embedding_model(
         _ => AiService::load_openrouter_api_key(&state.db)?,
     };
     let client = crate::ai::openrouter::OpenRouterClient::new(key, config.model, model.clone())
-        .with_zero_data_retention(zero_data_retention.unwrap_or(config.zero_data_retention));
+        .with_zero_data_retention(zero_data_retention.unwrap_or(config.zero_data_retention))
+        .with_embedding_dim(crate::db::embeddings::email_index_dim(&state.db)?);
 
     match AiService::validate_openrouter_embedding_model(&state.db, &client).await {
         Ok(_) => {

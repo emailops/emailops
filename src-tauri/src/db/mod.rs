@@ -348,19 +348,25 @@ impl Database {
     /// and also copies `refinery_schema_history`, which makes refinery skip
     /// V001 on subsequent opens. Without this step the demo DB starts up
     /// missing both vec0 tables and any embedding write fails.
+    ///
+    /// The tables are built at the dimension the current embedding model was
+    /// validated for (`email_index_dim`, default
+    /// [`EMAIL_EMBEDDING_DIM`]); a rebuild after a model change re-creates
+    /// them, so this only fills the gap left by the copied schema.
     fn ensure_virtual_tables(&self) -> Result<()> {
+        let dim = embeddings::email_index_dim(self)?;
         let conn = self.connection();
-        conn.execute_batch(
+        conn.execute_batch(&format!(
             "CREATE VIRTUAL TABLE IF NOT EXISTS vec_emails USING vec0(
-                 embedding float[768] distance_metric=cosine
+                 embedding float[{dim}] distance_metric=cosine
              );
              CREATE VIRTUAL TABLE IF NOT EXISTS vec_memory_facts USING vec0(
-                 embedding float[768] distance_metric=cosine
+                 embedding float[{dim}] distance_metric=cosine
              );
              CREATE VIRTUAL TABLE IF NOT EXISTS vec_help_docs USING vec0(
-                 embedding float[768] distance_metric=cosine
+                 embedding float[{dim}] distance_metric=cosine
              );",
-        )?;
+        ))?;
         Ok(())
     }
 

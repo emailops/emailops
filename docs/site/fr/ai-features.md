@@ -358,7 +358,7 @@ n'a lieu que si vous choisissez un **Modèle d'embeddings** dans son panneau : l
 e-mail indexé, ainsi que de chaque recherche et question du chat, est alors envoyé à OpenRouter
 et compte dans le budget mensuel. Sans modèle, la recherche sémantique est désactivée et la
 recherche se fait uniquement par mots-clés. Le modèle est vérifié à l'enregistrement, et celui
-qui ne produit pas les vecteurs de 768 dimensions dont l'index a besoin est refusé.
+dont les vecteurs ont une autre taille reconstruit l'index à cette taille.
 
 <!-- claim:ai-semantic-search-progress -->
 **Paramètres → IA : backend et modèles** affiche l’**Index des e-mails** : combien d’e-mails
