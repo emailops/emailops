@@ -362,7 +362,7 @@ pub enum CatalogDetail {
 
 /// The first sentence of `text`, its full stop included. An abbreviation's
 /// stop ("e.g.", "i.e.") does not end one.
-fn first_sentence(text: &str) -> &str {
+pub(crate) fn first_sentence(text: &str) -> &str {
     for (i, _) in text.match_indices('.') {
         let ends_here = text[i + 1..].chars().next().is_none_or(|c| c == ' ');
         let abbreviation = text[..i].ends_with("e.g") || text[..i].ends_with("i.e");
@@ -586,7 +586,7 @@ impl ToolRegistry {
 /// without a `?`; everything else gets one. Property ordering follows the
 /// JSON insertion order so tool authors control display order via their
 /// schema's `properties` definition.
-fn tool_arg_signature(schema: &serde_json::Value) -> String {
+pub(crate) fn tool_arg_signature(schema: &serde_json::Value) -> String {
     let properties = match schema.get("properties").and_then(|p| p.as_object()) {
         Some(p) => p,
         None => return String::new(),

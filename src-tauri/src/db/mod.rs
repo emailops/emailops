@@ -25,6 +25,7 @@ pub mod filters;
 pub mod folders;
 pub mod help_docs;
 pub mod lenses;
+pub mod mcp;
 pub mod memory;
 pub mod outbox;
 pub mod sender_controls;

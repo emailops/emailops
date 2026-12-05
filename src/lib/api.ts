@@ -2712,3 +2712,69 @@ export async function setJunkConfig(config: JunkConfig): Promise<void> {
 export async function getJunkStats(accountId: string): Promise<JunkStats> {
   return invoke('get_junk_stats', { accountId });
 }
+
+/** A stored tool of an external server (mirrors `services::mcp::McpToolInfo`). */
+export interface McpToolInfo {
+  name: string;
+  /** Sanitized: exactly what the chat model reads. */
+  description: string;
+  /** Sanitized JSON Schema, serialized. */
+  inputSchema: string;
+  enabled: boolean;
+  /** A refresh found new text or a new schema while the tool was on. */
+  changed: boolean;
+  /** Why the tool cannot be switched on, if it cannot. */
+  notOfferable: string | null;
+  /** Characters it adds to the chat's system prompt. */
+  cost: number;
+}
+
+/** An external tool server (mirrors `services::mcp::McpServerInfo`). Never carries the URL or token. */
+export interface McpServerInfo {
+  id: string;
+  name: string;
+  host: string;
+  hasUrl: boolean;
+  hasToken: boolean;
+  /** Whether its tools have been fetched at least once. */
+  refreshed: boolean;
+  tools: McpToolInfo[];
+}
+
+/** Mirrors `services::mcp::McpOverview`. */
+export interface McpOverview {
+  servers: McpServerInfo[];
+  catalogUsed: number;
+  catalogLimit: number;
+}
+
+/** Mirrors `services::mcp::NewServerInput`. */
+export interface NewMcpServerInput {
+  name: string;
+  url: string;
+  token?: string | null;
+  /** The host the user confirmed in the privacy notice. */
+  disclosureAcceptedHost?: string | null;
+}
+
+export async function mcpOverview(): Promise<McpOverview> {
+  return invoke('mcp_overview');
+}
+
+/** Rejects with `mcp_disclosure_required` until a remote host is confirmed. */
+export async function mcpAddServer(input: NewMcpServerInput): Promise<McpServerInfo> {
+  return invoke('mcp_add_server', { input });
+}
+
+export async function mcpRemoveServer(id: string): Promise<void> {
+  return invoke('mcp_remove_server', { id });
+}
+
+/** Fetch the server's tool list and store it as the new snapshot. */
+export async function mcpRefreshTools(id: string): Promise<McpServerInfo> {
+  return invoke('mcp_refresh_tools', { id });
+}
+
+export async function mcpSetToolEnabled(serverId: string, name: string, enabled: boolean): Promise<void> {
+  return invoke('mcp_set_tool_enabled', { serverId, name, enabled });
+}

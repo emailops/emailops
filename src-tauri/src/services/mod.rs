@@ -32,6 +32,7 @@ pub mod lenses;
 pub mod list;
 pub mod logger;
 pub mod mail_notifications;
+pub mod mcp;
 pub mod memory;
 pub mod notifier;
 pub mod outbox;

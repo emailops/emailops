@@ -1,0 +1,42 @@
+//! Tauri commands backing Settings → External tools. Thin wrappers around
+//! `services::mcp`.
+
+use tauri::State;
+
+use crate::services::mcp::client::HttpMcpClient;
+use crate::services::mcp::{self, McpOverview, McpServerInfo, NewServerInput};
+use crate::{AppError, AppState};
+
+#[tauri::command]
+pub async fn mcp_overview(state: State<'_, AppState>) -> Result<McpOverview, AppError> {
+    mcp::overview(&state.db)
+}
+
+/// Store a new server. Fails with `mcp_disclosure_required` until the user
+/// has confirmed a remote host; the frontend asks and repeats the call.
+#[tauri::command]
+pub async fn mcp_add_server(state: State<'_, AppState>, input: NewServerInput) -> Result<McpServerInfo, AppError> {
+    mcp::add_server(&state.db, crate::services::clock::now_secs(), &input)
+}
+
+#[tauri::command]
+pub async fn mcp_remove_server(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    mcp::remove_server(&state.db, &id)
+}
+
+/// Fetch the server's tool list and store it as the new snapshot.
+#[tauri::command]
+pub async fn mcp_refresh_tools(state: State<'_, AppState>, id: String) -> Result<McpServerInfo, AppError> {
+    mcp::refresh_tools(&state.db, &HttpMcpClient::default(), &id).await
+}
+
+/// Switch one stored tool on or off for the chat.
+#[tauri::command]
+pub async fn mcp_set_tool_enabled(
+    state: State<'_, AppState>,
+    server_id: String,
+    name: String,
+    enabled: bool,
+) -> Result<(), AppError> {
+    mcp::set_tool_enabled(&state.db, &server_id, &name, enabled)
+}

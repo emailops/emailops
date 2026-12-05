@@ -127,6 +127,11 @@ pub enum AppError {
     /// translation code (`data_move_*`) and params.
     #[error("{0}")]
     DataMove(#[from] crate::services::data_move::MoveProblem),
+
+    /// An external tool server could not be added, refreshed or called; the
+    /// problem carries its own translation code (`mcp_*`) and params.
+    #[error("{0}")]
+    Mcp(#[from] crate::services::mcp::McpProblem),
 }
 
 impl AppError {
@@ -163,6 +168,7 @@ impl AppError {
             AppError::FileNotDownloaded { .. } => "file_not_downloaded",
             AppError::Skill(problem) => problem.code(),
             AppError::DataMove(problem) => problem.code(),
+            AppError::Mcp(problem) => problem.code(),
         }
     }
 
@@ -218,6 +224,9 @@ impl AppError {
                 p = problem.params();
             }
             AppError::DataMove(problem) => {
+                p = problem.params();
+            }
+            AppError::Mcp(problem) => {
                 p = problem.params();
             }
         }

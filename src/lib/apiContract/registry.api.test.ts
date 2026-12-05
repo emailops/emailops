@@ -21,6 +21,7 @@ const CHECKED_FILES = [
   'filters.rs',
   'junk.rs',
   'lenses.rs',
+  'mcp.rs',
   'memory.rs',
   'outbox.rs',
   'preferences.rs',

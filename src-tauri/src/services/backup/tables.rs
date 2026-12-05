@@ -47,6 +47,9 @@ pub const BACKED_UP: &[BackedUp] = &[
     all("account_signatures"),
     all("ai_config"),
     all("calendar_feeds"),
+    // External tool servers; their URLs and tokens are in the keychain.
+    all("mcp_servers"),
+    all("mcp_tools"),
     // Every setting except the plain-text API keys of debug builds and the
     // main password's failed-attempt counters.
     BackedUp {
@@ -133,6 +136,7 @@ pub const NOT_BACKED_UP: &[(&str, Reason)] = &[
     ("vec_help_docs", Reason::Recomputed),
     ("dev_tokens", Reason::Secret),
     ("dev_imap_creds", Reason::Secret),
+    ("mcp_dev_secrets", Reason::Secret),
     ("refinery_schema_history", Reason::Internal),
 ];
 
