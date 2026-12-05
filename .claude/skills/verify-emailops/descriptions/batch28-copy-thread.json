@@ -1,0 +1,19 @@
+{
+  "rust": {
+    "src-tauri/src/services/thread_reader.rs::markdown_has_a_title_a_count_and_one_block_per_message": "El hilo copiado como Markdown lleva el asunto como título, el número de mensajes y un bloque numerado por mensaje con remitente, fecha y su contenido nuevo.",
+    "src-tauri/src/services/thread_reader.rs::a_single_message_thread_says_1_message": "Un hilo de un solo mensaje dice «1 message», en singular.",
+    "src-tauri/src/services/thread_reader.rs::a_reply_that_only_quotes_says_no_new_content": "Una respuesta que solo cita aparece igualmente, marcada como sin contenido nuevo.",
+    "src-tauri/src/services/thread_reader.rs::attachment_names_follow_the_message_that_carries_them": "Los nombres de los adjuntos van tras el mensaje que los lleva, y solo en ese.",
+    "src-tauri/src/services/thread_reader.rs::body_headings_do_not_pose_as_message_headings": "Un cuerpo con encabezados Markdown propios se copia tal cual y no se confunde con el encabezado numerado del mensaje.",
+    "src-tauri/src/services/thread_reader.rs::a_long_thread_is_never_cut": "Un hilo de 40 mensajes largos se copia entero: ni mensajes omitidos ni textos recortados.",
+    "src-tauri/src/services/thread_reader.rs::thread_markdown_lists_the_attachments_recorded_for_a_message": "El Markdown del hilo lista los adjuntos registrados en la base de datos para cada mensaje.",
+    "src-tauri/src/services/thread_reader.rs::thread_markdown_errors_for_an_unknown_thread": "Pedir el Markdown de un hilo que no existe devuelve un error de no encontrado.",
+    "src-tauri/src/services/thread_reader.rs::thread_markdown_is_scoped_to_its_account": "El Markdown de un hilo solo se obtiene desde su cuenta, nunca desde otra."
+  },
+  "vitest": {
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::copies the whole thread of the row account": "«Copy thread as Markdown» pide el hilo de la cuenta de la fila, lo pone en el portapapeles y avisa de que se copió.",
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::starts the clipboard write in the click, before the thread arrives": "La escritura en el portapapeles empieza en el propio clic, antes de que llegue el hilo: el WebView de macOS rechaza la que empieza después.",
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::reports a failed copy": "Si el portapapeles rechaza la escritura, el aviso dice que no se pudo copiar, nunca que se copió.",
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::reports a backend failure and logs it": "Si el hilo no se puede leer, no se copia nada, se avisa del fallo y queda una línea de error en Logs."
+  }
+}

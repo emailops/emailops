@@ -163,6 +163,19 @@ await step('Atajos', 'nada actúa con el menú ⋮ abierto', 'con el menú ⋮ d
     `filas que salieron: ${left.join(' // ').slice(0, 120) || 'ninguna'}, aviso «${t}», cursor ${cursor0} → ${cursor1}, menú cerrado=${closed}`);
 });
 
+await step('Inbox', 'copiar hilo como Markdown', 'el menú ⋮ de la fila de Marisol Vega copia el hilo entero al portapapeles como Markdown y la fila avisa «Thread copied»', async () => {
+  if ((await rowMenu('Marisol Vega')) === null) return 'FAIL: la fila de Marisol Vega no tiene menú ⋮';
+  await sleep(700);
+  if (!(await menuItem('Copy thread as Markdown'))) { await b.keys('Escape'); return 'FAIL: el menú no ofrece «Copy thread as Markdown»'; }
+  await sleep(1000);
+  const notice = /Thread copied/.test(await bodyText());
+  // The system clipboard, not the page's: the WebView refuses to read it back.
+  const copied = execFileSync('pbpaste', { encoding: 'utf8' });
+  const blocks = (copied.match(/^## \d+\. /gm) || []).length;
+  return ok(notice && copied.startsWith('# ') && blocks >= 2, `aviso «Thread copied»; portapapeles con título y ${blocks} mensajes`,
+    `aviso=${notice}, el portapapeles empieza por «${copied.slice(0, 40)}», mensajes=${blocks}`);
+});
+
 // ---------- Organizar: estrella, archivo, selección múltiple, deshacer, posponer ----------
 await step('Organizar', 'destacar desde la fila', 'la estrella de la fila de Nadia Brunner queda pulsada y la BD marca el hilo como destacado', async () => {
   const before = await inRow('Nadia Brunner', '[data-testid="star-toggle"]');

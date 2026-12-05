@@ -5197,6 +5197,22 @@ left out for now, the relay works with `unencrypted` and no login. *Allowing a l
 `unencrypted` with a warning, or only to localhost* — the password would travel in clear
 (or depend on the host check); no reported setup needs it.
 
+## 2026-12-05 — Sharing a thread with another app is a Markdown copy
+
+**Decision:** The email menu's "Copy thread as Markdown" puts the whole conversation on
+the clipboard: a title, then one numbered block per message with its sender, date, new
+content (read by `services/thread_reader.rs`, never cut to a budget) and attachment names.
+There is no other way to hand mail to another app.
+**Context:** The developer wanted to pass a user's feedback email to an external AI agent
+for analysis. The target is a terminal or a desktop tool on any of the three platforms, and
+the reader already produces the text a model reads best. The copy carries real names and
+addresses; it leaves the app only when the user pastes it.
+**Rejected:** *A Markdown file in Downloads* — leaves copies of mail on disk that nothing
+cleans up, and takes two steps. *The native share sheet* — a terminal is not a share
+target, Linux has none, and it needs native code per platform. *Sending straight to one
+tool* — ties the app to that tool. *An `.eml` export* — an agent reads it worse than
+Markdown. *Anonymising the copy* — a separate roadmap item.
+
 ## 2026-12-08 — Main password lock enforced in the Tauri IPC handler via an atomic cache
 
 **Decision:** All Tauri application IPC commands outside the minimal unlock/bootstrap
