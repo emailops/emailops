@@ -170,6 +170,21 @@ pub enum SuggestionAction {
     },
 }
 
+/// `mcp` actions. Servers are named as in `mcp add`.
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum McpAction {
+    /// Show the servers, their stored tools and how full the catalogue is.
+    List,
+    /// Register a server by its loopback URL (http://127.0.0.1:PORT/…).
+    Add { name: String, url: String },
+    /// Fetch the server's tool list and store it.
+    Refresh { name: String },
+    /// Offer one stored tool to the chat.
+    Enable { name: String, tool: String },
+    /// Forget a server, its tools and its URL.
+    Remove { name: String },
+}
+
 #[derive(Subcommand, Debug, Clone)]
 pub enum Command {
     /// List or add accounts. Bare `accounts` lists; `accounts add <provider>`
@@ -283,6 +298,18 @@ pub enum Command {
         /// the confirmation card the app shows. Nothing is read or sent.
         #[arg(long, requires = "research")]
         estimate: bool,
+        /// Offer the turn the external (MCP) tools enabled with `mcp enable`.
+        /// Debug builds only, servers on this machine only, and their calls
+        /// run without asking: there is no card to approve them on here.
+        #[arg(long)]
+        external_tools: bool,
+    },
+
+    /// Register an external tool (MCP) server on this machine and choose its
+    /// tools, to try them with `chat --external-tools`. Debug builds only.
+    Mcp {
+        #[command(subcommand)]
+        action: McpAction,
     },
 
     /// Download new mail for an account.
@@ -917,7 +944,9 @@ mod tests {
                 prewarm,
                 research,
                 estimate,
+                external_tools,
             }) => {
+                assert!(!external_tools, "external tools are opt-in");
                 assert_eq!(questions, vec!["what's new?".to_string()]);
                 assert!(trace);
                 assert!(conversation.is_none());
@@ -995,6 +1024,58 @@ mod tests {
         assert!(matches!(cli.command, Some(Command::Skills)));
         let cli = Cli::try_parse_from(["emailops-cli", "docs", "--flush"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Docs { flush: true })));
+    }
+
+    #[test]
+    fn chat_external_tools_flag_parses() {
+        let cli = Cli::parse_from(["emailops-cli", "chat", "q?", "--external-tools"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Chat {
+                external_tools: true,
+                ..
+            })
+        ));
+        let cli = Cli::parse_from(["emailops-cli", "chat", "q?"]);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Chat {
+                external_tools: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn mcp_actions_parse() {
+        let action = |args: &[&str]| match Cli::parse_from(args).command {
+            Some(Command::Mcp { action }) => action,
+            other => panic!("expected mcp, got {other:?}"),
+        };
+        assert_eq!(action(&["emailops-cli", "mcp", "list"]), McpAction::List);
+        assert_eq!(
+            action(&["emailops-cli", "mcp", "add", "demo", "http://127.0.0.1:8123/mcp"]),
+            McpAction::Add {
+                name: "demo".into(),
+                url: "http://127.0.0.1:8123/mcp".into()
+            }
+        );
+        assert_eq!(
+            action(&["emailops-cli", "mcp", "refresh", "demo"]),
+            McpAction::Refresh { name: "demo".into() }
+        );
+        assert_eq!(
+            action(&["emailops-cli", "mcp", "enable", "demo", "lookup_ticket"]),
+            McpAction::Enable {
+                name: "demo".into(),
+                tool: "lookup_ticket".into()
+            }
+        );
+        assert_eq!(
+            action(&["emailops-cli", "mcp", "remove", "demo"]),
+            McpAction::Remove { name: "demo".into() }
+        );
+        assert!(Cli::try_parse_from(["emailops-cli", "mcp"]).is_err());
     }
 
     #[test]

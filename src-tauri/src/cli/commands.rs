@@ -153,6 +153,7 @@ pub async fn dispatch(session: &mut CliSession, command: Command) -> Result<()> 
             prewarm,
             research,
             estimate,
+            external_tools,
         } => {
             run_chat(
                 session,
@@ -167,10 +168,13 @@ pub async fn dispatch(session: &mut CliSession, command: Command) -> Result<()> 
                     prewarm,
                     research,
                     estimate,
+                    external_tools,
                 },
             )
             .await
         }
+
+        Command::Mcp { action } => run_mcp(session, action).await,
 
         Command::Sync { account } => {
             // The positional `account` arg overrides the session/global account.
@@ -722,6 +726,56 @@ struct ChatOptions {
     research: bool,
     /// With `research`: print the estimate and stop, reading nothing.
     estimate: bool,
+    /// Offer the enabled external tools of loopback servers, unasked.
+    external_tools: bool,
+}
+
+/// External tools reach the CLI for development only: its chat cannot show
+/// an approval card, so a release build offers neither the flag nor `mcp`.
+fn require_debug_build(what: &str) -> Result<()> {
+    if cfg!(debug_assertions) {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput(format!(
+            "{what} is only available in debug builds"
+        )))
+    }
+}
+
+async fn run_mcp(session: &mut CliSession, action: super::McpAction) -> Result<()> {
+    use super::McpAction;
+    use crate::services::mcp::{self, McpProblem};
+
+    require_debug_build("mcp")?;
+    let server_id =
+        |name: &str| -> Result<String> { Ok(session.db.get_mcp_server_by_name(name)?.ok_or(McpProblem::NotFound)?.id) };
+    match action {
+        McpAction::List => {}
+        McpAction::Add { name, url } => {
+            if !matches!(mcp::validate_server_url(url.trim()), Ok((_, true))) {
+                return Err(McpProblem::InvalidUrl {
+                    detail: "the CLI only registers servers on this machine (http://127.0.0.1:PORT/…)".to_string(),
+                }
+                .into());
+            }
+            let input = mcp::NewServerInput {
+                name,
+                url,
+                token: None,
+                disclosure_accepted_host: None,
+            };
+            mcp::add_server(&session.db, crate::services::clock::now_secs(), &input)?;
+        }
+        McpAction::Refresh { name } => {
+            let client = mcp::client::HttpMcpClient::default();
+            mcp::refresh_tools(&session.db, &client, &server_id(&name)?).await?;
+        }
+        McpAction::Enable { name, tool } => mcp::set_tool_enabled(&session.db, &server_id(&name)?, &tool, true)?,
+        McpAction::Remove { name } => mcp::remove_server(&session.db, &server_id(&name)?)?,
+    }
+    // Every action answers with the state it left, so a script needs no
+    // second call to see what happened.
+    output::render_mcp(&mcp::overview(&session.db)?, session.style)
 }
 
 /// The `--draft` file: a `ChatDraftContext` as JSON, checked like the one the
@@ -745,7 +799,11 @@ async fn run_chat(session: &mut CliSession, questions: Vec<String>, options: Cha
         prewarm,
         research,
         estimate,
+        external_tools,
     } = options;
+    if external_tools {
+        require_debug_build("--external-tools")?;
+    }
     let draft = draft.as_deref().map(load_draft_file).transpose()?;
     let account_id = session.require_account()?;
     let model = session.model.clone();
@@ -770,7 +828,14 @@ async fn run_chat(session: &mut CliSession, questions: Vec<String>, options: Cha
     // `--conversation` pins one conversation, so it wins over `--fresh`.
     let fresh = fresh && !pinned;
 
-    let registry = Arc::new(crate::services::chat::tools::default_registry());
+    let mut registry = Arc::new(crate::services::chat::tools::default_registry());
+    if external_tools {
+        registry = crate::services::mcp::chat_registry(
+            registry,
+            &session.db,
+            crate::services::mcp::ExternalToolsMode::LoopbackOnly,
+        );
+    }
     let categories: Vec<String> = crate::services::chat::default_categories(&session.db);
 
     // `--research --estimate`: the confirmation card the app shows before a
@@ -1436,6 +1501,54 @@ mod tests {
         let db = Arc::new(Database::new_for_testing().expect("test db"));
         let mut session = test_session(db, None);
         dispatch(&mut session, Command::Skills).await.expect("skills ok");
+    }
+
+    #[tokio::test]
+    async fn mcp_registers_only_servers_on_this_machine() {
+        use crate::cli::McpAction;
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        let mut session = test_session(Arc::clone(&db), None);
+
+        let remote = McpAction::Add {
+            name: "demo".into(),
+            url: "https://tools.example.com/mcp".into(),
+        };
+        let refused = dispatch(&mut session, Command::Mcp { action: remote }).await;
+        let local = McpAction::Add {
+            name: "demo".into(),
+            url: "http://127.0.0.1:8123/mcp".into(),
+        };
+        dispatch(&mut session, Command::Mcp { action: local })
+            .await
+            .expect("local server");
+
+        assert!(matches!(
+            refused,
+            Err(AppError::Mcp(crate::services::mcp::McpProblem::InvalidUrl { .. }))
+        ));
+        let servers = db.list_mcp_servers().expect("servers");
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].host, "127.0.0.1");
+    }
+
+    #[tokio::test]
+    async fn mcp_actions_on_an_unknown_server_are_not_found() {
+        use crate::cli::McpAction;
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        let mut session = test_session(db, None);
+
+        let result = dispatch(
+            &mut session,
+            Command::Mcp {
+                action: McpAction::Remove { name: "nope".into() },
+            },
+        )
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(AppError::Mcp(crate::services::mcp::McpProblem::NotFound))
+        ));
     }
 
     #[tokio::test]

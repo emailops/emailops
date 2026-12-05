@@ -394,6 +394,7 @@ macro_rules! app_commands {
             commands::chat::send_chat_message,
             commands::chat::estimate_research,
             commands::chat::cancel_chat_turn,
+            commands::chat::answer_tool_approval,
             commands::chat::confirm_exit,
             commands::chat::prewarm_chat,
             commands::chat::get_chat_starters,

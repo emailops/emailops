@@ -9,6 +9,7 @@
 pub mod client;
 pub mod problem;
 pub mod protocol;
+pub mod tool;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,6 +22,7 @@ use crate::services::{logger, secrets_vault};
 use client::{McpClient, ServerTarget};
 pub use problem::McpProblem;
 use protocol::{CallResult, ListedTool};
+pub use tool::{chat_registry, compose, ExternalToolsMode};
 
 /// Tools kept from one server's list.
 pub const MAX_TOOLS_PER_SERVER: usize = 100;

@@ -1987,6 +1987,29 @@ export async function cancelChatTurn(messageId: string): Promise<boolean> {
   return invoke('cancel_chat_turn', { messageId });
 }
 
+/** Payload of `chat-tool-approval`: an external tool call waiting for the
+ *  user's answer, with exactly the arguments that would be sent. */
+export interface ChatToolApprovalEvent {
+  conversationId: string;
+  messageId: string;
+  requestId: string;
+  tool: string;
+  arguments: unknown;
+}
+
+/** Payload of `chat-tool-approval-closed`: the request was answered, timed
+ *  out, or its turn was cancelled. */
+export interface ChatToolApprovalClosedEvent {
+  messageId: string;
+  requestId: string;
+}
+
+/** Answer the approval card of an external tool call. Resolves false when
+ *  the request is already gone. */
+export async function answerToolApproval(requestId: string, approved: boolean): Promise<boolean> {
+  return invoke('answer_tool_approval', { requestId, approved });
+}
+
 /** Quit even though a research run is reading (it is lost). Called from the
  *  confirmation the backend asks for when a close or Cmd+Q arrives mid-run. */
 export async function confirmExit(): Promise<void> {

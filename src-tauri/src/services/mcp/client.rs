@@ -347,6 +347,13 @@ impl FakeMcpClient {
         }
     }
 
+    pub fn calls(&self) -> Vec<(ServerTarget, McpProtocol, String, Value)> {
+        self.called
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn listing(tools: Vec<ListedTool>, protocol: McpProtocol) -> Self {
         Self {
             list: Ok((tools, protocol)),

@@ -27,7 +27,13 @@ fn emit_log(_app: &AppHandle, level: &str, message: &str) {
 #[tauri::command]
 pub async fn prewarm_chat(state: State<'_, AppState>, account_id: String) -> Result<(), AppError> {
     let db = state.db.clone();
-    let registry = state.tool_registry.clone();
+    // The app's tools plus the external ones the user enabled; the turn
+    // below composes the same way, so both build the same prompt prefix.
+    let registry = crate::services::mcp::chat_registry(
+        state.tool_registry.clone(),
+        &state.db,
+        crate::services::mcp::ExternalToolsMode::Ask,
+    );
     state
         .ai_queue
         .submit_named("chat:prewarm", async move {
@@ -167,6 +173,13 @@ pub async fn estimate_research(
 #[tauri::command]
 pub async fn cancel_chat_turn(message_id: String) -> Result<bool, AppError> {
     Ok(chat::cancel::request_cancel(&message_id))
+}
+
+/// The user's answer to the approval card of an external tool call. `false`
+/// when the request is gone (answered, timed out, or its turn was cancelled).
+#[tauri::command]
+pub async fn answer_tool_approval(request_id: String, approved: bool) -> Result<bool, AppError> {
+    Ok(chat::approval::answer(&request_id, approved))
 }
 
 /// The user chose to quit while research runs: let the next exit through and
@@ -320,7 +333,13 @@ pub async fn send_chat_message(
 
     // 4. Dispatch the heavy work to the AI queue and return immediately.
     let db = state.db.clone();
-    let registry = state.tool_registry.clone();
+    // The app's tools plus the external ones the user enabled; the turn
+    // below composes the same way, so both build the same prompt prefix.
+    let registry = crate::services::mcp::chat_registry(
+        state.tool_registry.clone(),
+        &state.db,
+        crate::services::mcp::ExternalToolsMode::Ask,
+    );
     let app_for_task = app.clone();
     let conv_id = conversation_id.clone();
     let user_id = user_message.id.clone();

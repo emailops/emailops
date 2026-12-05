@@ -303,11 +303,11 @@ pub enum ToolError {
 #[async_trait]
 pub trait Tool: Send + Sync {
     /// Unique tool name. Matches the `function.name` the LLM sends back.
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
 
     /// One-line tool description shown to the LLM. Be precise — small models
     /// route entirely on this text.
-    fn description(&self) -> &'static str;
+    fn description(&self) -> &str;
 
     /// JSON Schema for the `arguments` object. Returned to the LLM as
     /// `function.parameters`. Build with `serde_json::json!({...})`.
@@ -334,8 +334,21 @@ pub trait Tool: Send + Sync {
         false
     }
 
-    fn prompt_summary(&self) -> &'static str {
+    fn prompt_summary(&self) -> &str {
         self.description()
+    }
+
+    /// True for a tool that belongs to another app (an MCP server's). Its
+    /// text is third-party, so it is left out of the compact catalogue, which
+    /// has no room for it, and a nameless call is never attributed to it.
+    fn external(&self) -> bool {
+        false
+    }
+
+    /// True when the chat turn must ask the user before running this tool
+    /// (see `chat::approval`).
+    fn needs_approval(&self) -> bool {
+        false
     }
 
     /// Whether this tool should be advertised to the LLM right now. Default:
@@ -358,6 +371,12 @@ pub enum CatalogDetail {
     /// For a small context window: each tool's one-line summary, and only the
     /// first sentence of every parameter note.
     Compact,
+}
+
+/// Whether a tool appears in a catalogue of this detail: an external tool is
+/// advertised only in the full one.
+fn advertised(tool: &dyn Tool, detail: CatalogDetail) -> bool {
+    detail == CatalogDetail::Full || !tool.external()
 }
 
 /// The first sentence of `text`, its full stop included. An abbreviation's
@@ -395,7 +414,7 @@ fn compact_schema(schema: &serde_json::Value) -> serde_json::Value {
 /// Collection of all tools the chat can call. Built once at startup
 /// (`AppState::tool_registry`) and shared across every chat turn.
 pub struct ToolRegistry {
-    tools: HashMap<&'static str, Arc<dyn Tool>>,
+    tools: HashMap<String, Arc<dyn Tool>>,
 }
 
 impl ToolRegistry {
@@ -406,13 +425,23 @@ impl ToolRegistry {
     pub fn with_tools(tools: Vec<Arc<dyn Tool>>) -> Self {
         let mut map = HashMap::new();
         for tool in tools {
-            map.insert(tool.name(), tool);
+            map.insert(tool.name().to_string(), tool);
         }
         Self { tools: map }
     }
 
+    /// This registry plus `extra`. A tool whose name is already taken is
+    /// dropped: an added tool never replaces one of the app's own.
+    pub fn extended(&self, extra: Vec<Arc<dyn Tool>>) -> Self {
+        let mut tools = self.tools.clone();
+        for tool in extra {
+            tools.entry(tool.name().to_string()).or_insert(tool);
+        }
+        Self { tools }
+    }
+
     pub fn register(&mut self, tool: Arc<dyn Tool>) {
-        self.tools.insert(tool.name(), tool);
+        self.tools.insert(tool.name().to_string(), tool);
     }
 
     /// JSON array of `{type:"function", function:{name, description, parameters}}`
@@ -428,7 +457,7 @@ impl ToolRegistry {
         let mut defs: Vec<_> = self
             .tools
             .values()
-            .filter(|t| t.is_available(db))
+            .filter(|t| t.is_available(db) && advertised(t.as_ref(), detail))
             .map(|t| {
                 let schema = t.parameters_schema_for(db);
                 let (description, parameters) = match detail {
@@ -477,8 +506,8 @@ impl ToolRegistry {
     /// can be recognised as a tool call only when `name` is one we know
     /// about — keeps prose mentions of other identifiers from triggering
     /// phantom dispatches.
-    pub fn names(&self) -> Vec<&'static str> {
-        self.tools.keys().copied().collect()
+    pub fn names(&self) -> Vec<&str> {
+        self.tools.keys().map(String::as_str).collect()
     }
 
     /// Render the chat system prompt's `Tools:` section from the available
@@ -501,10 +530,10 @@ impl ToolRegistry {
         schemas_via_api: bool,
     ) -> String {
         let compact = detail == CatalogDetail::Compact;
-        let mut entries: Vec<(&'static str, String)> = self
+        let mut entries: Vec<(&str, String)> = self
             .tools
             .values()
-            .filter(|t| t.is_available(db))
+            .filter(|t| t.is_available(db) && advertised(t.as_ref(), detail))
             .map(|t| {
                 (
                     t.name(),
@@ -559,10 +588,10 @@ impl ToolRegistry {
     /// `(name, property keys, required keys)` per AVAILABLE tool — used to infer
     /// the target of a NAMELESS tool-call block from its argument keys (Qwen 3.6
     /// under no-think batches body reads but drops the function name).
-    pub fn arg_key_schemas(&self, db: &Database) -> Vec<(&'static str, Vec<String>, Vec<String>)> {
+    pub fn arg_key_schemas(&self, db: &Database) -> Vec<(&str, Vec<String>, Vec<String>)> {
         self.tools
             .values()
-            .filter(|t| t.is_available(db))
+            .filter(|t| t.is_available(db) && !t.external())
             .map(|t| {
                 let schema = t.parameters_schema_for(db);
                 let props = schema

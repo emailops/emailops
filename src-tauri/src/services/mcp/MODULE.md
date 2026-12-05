@@ -28,6 +28,9 @@ fetches its tool list, and switches on the tools the assistant may use.
   in the other generation.
 - **No call without approval** in the app: the chat turn asks before
   dispatching a tool whose `needs_approval()` is true (`chat::approval`).
+- **The development CLI cannot ask**, so `chat --external-tools` composes
+  with `ExternalToolsMode::LoopbackOnly`: debug builds only, servers on this
+  machine only (checked again against the stored URL before each call).
 - **URL and token are secrets**: vault service `emailops-mcp`; debug builds
   use the `mcp_dev_secrets` table so they never touch the installed app's
   keychain item. Neither is ever returned to the frontend or logged.
