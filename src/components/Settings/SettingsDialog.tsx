@@ -23,6 +23,7 @@ import { DocumentsSettings } from './DocumentsSettings';
 import { JunkSettings } from './JunkSettings';
 import { KeyboardShortcutsSetting } from './KeyboardShortcutsSetting';
 import { LensesSettings } from './LensesSettings';
+import { McpSettings } from './McpSettings';
 import { MemorySettings } from './MemorySettings';
 import { NotificationsSettings } from './NotificationsSettings';
 import { PrivacySettings } from './PrivacySettings';
@@ -49,6 +50,7 @@ export type SettingsTab =
   | 'aitranslation'
   | 'aisearch'
   | 'skills'
+  | 'externalTools'
   | 'documents'
   | 'privacy'
   | 'data'
@@ -96,6 +98,7 @@ const ALL_TABS: TabSpec[] = [
   { id: 'aitranslation', needsAi: true },
   { id: 'aisearch', needsAi: true },
   { id: 'skills', needsAi: true },
+  { id: 'externalTools', needsAi: true },
   { id: 'documents', experimental: true },
   { id: 'privacy' },
   { id: 'data' },
@@ -280,6 +283,7 @@ export function SettingsDialog({
           {tab === 'aitranslation' && <AiTranslationSettings />}
           {tab === 'aisearch' && <AiSearchSettings activeAccountId={effectiveAccountId} />}
           {tab === 'skills' && <SkillsSettings />}
+          {tab === 'externalTools' && <McpSettings />}
           {tab === 'documents' && <DocumentsSettings />}
           {tab === 'privacy' && <PrivacySettings />}
           {tab === 'data' && <DataSettings />}

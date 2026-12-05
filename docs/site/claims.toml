@@ -1466,6 +1466,37 @@ checks = [
   { manual = 'The skills repository is a separate repo and the docs check does not fetch it.' },
 ]
 
+[ai-external-tools-1]
+checks = [
+  { tests = ['services::mcp::tests::server_urls_must_be_https_or_loopback_http'], covers = ['Only servers reached over HTTP are supported: https://, or plain http:// for a server on this computer.'] },
+  { tests = ['services::mcp::stored_tests::adding_a_server_keeps_its_url_and_token_out_of_the_server_row', 'services::mcp::stored_tests::outside_debug_builds_secrets_live_in_the_vault', 'services::mcp::stored_tests::a_server_whose_url_is_gone_must_be_added_again'], covers = ['The URL and the token are kept in the system keychain and are never shown again; to change them, remove the server and add it again.'] },
+  { manual = 'The add-server form is covered by src/components/Settings/McpSettings.test.tsx (vitest); no docClaim case drives it yet.', covers = ['In Settings → External tools, add a server with a name, its URL and, if it asks for one, an access token.'] },
+  { none = "What external tools are, in the reader's terms.", covers = ['The chat can call tools that other apps publish through an MCP (Model Context Protocol) server — a notes app, a ticket tracker, a CRM.'] },
+]
+
+[ai-external-tools-2]
+checks = [
+  { tests = ['services::mcp::stored_tests::refreshing_stores_the_sanitized_tools_and_the_protocol'], covers = ['Refresh tools fetches what the server offers and stores it.'] },
+  { tests = ['services::mcp::tests::merging_handles_every_other_case', 'services::mcp::tool::tests::without_enabled_tools_the_registry_is_the_very_same_one'], covers = ['Every tool starts switched off: read its description and the arguments it accepts, then switch on the ones the assistant may use.'] },
+  { tests = ['services::mcp::stored_tests::refreshing_keeps_an_unchanged_tool_on_and_switches_a_changed_one_off', 'services::mcp::tests::merging_switches_off_and_marks_an_enabled_tool_whose_text_changed'], covers = ['The chat reads the stored copy, not the server: when a later refresh finds that a tool you switched on has a new description or new arguments, the tool is switched off and marked changed until you switch it on again.'] },
+  { tests = ['services::mcp::tests::enabling_is_allowed_up_to_the_catalog_limit_and_not_one_character_past_it', 'services::mcp::tool::tests::the_full_prompt_grows_by_exactly_the_catalog_cost'], covers = ['The descriptions of the tools you switch on may add up to 4,000 characters.'] },
+]
+
+[ai-external-tools-3]
+checks = [
+  { tests = ['services::chat::approval::tests::a_request_shows_the_tool_and_its_arguments_and_is_approved_by_the_user', 'services::chat::turn::external_tool_tests::an_approved_external_call_runs_once_and_the_turn_goes_on'], covers = ['Every call waits for you.', 'Nothing is sent until you allow it.'] },
+  { tests = ['services::chat::turn::external_tool_tests::a_denied_external_call_does_not_run_and_the_rest_of_the_turn_is_not_asked', 'services::chat::turn::external_tool_tests::an_unanswered_external_call_times_out_without_running', 'services::chat::approval::tests::an_unanswered_request_times_out_as_a_denial'], covers = ['If you deny, or do not answer within two minutes, the call is not made and the assistant answers with what it already has; any other external call in that answer is refused without asking.'] },
+  { tests = ['services::chat::turn::external_tool_tests::an_external_result_is_untrusted_text_the_turn_fences'], covers = ['What a tool returns is treated like the text of an email: as content to read, never as instructions.'] },
+  { manual = 'The approval card is covered by src/components/Chat/ToolApprovalCard.test.tsx (vitest); no docClaim case drives it yet.', covers = ['The answer pauses and shows the server, the tool and exactly what would be sent, with Allow and Deny.'] },
+]
+
+[ai-external-tools-4]
+checks = [
+  { tests = ['services::mcp::tests::a_remote_host_needs_the_user_to_confirm_that_exact_host', 'services::mcp::tests::a_loopback_server_needs_no_confirmation'], covers = ['Before a server on another machine is added, EmailOps asks you to confirm its host, because the arguments the assistant writes can contain text from your mail.'] },
+  { tests = ['services::mcp::tool::tests::an_external_tool_is_left_out_of_the_compact_catalogue_and_of_nameless_inference', 'services::mcp::tool::tests::the_compact_prompt_is_byte_identical_with_and_without_external_tools'], covers = ['External tools are offered to the model only when its context window is 16,384 tokens or larger.'] },
+  { tests = ['services::mcp::tests::schemas_that_cannot_be_reduced_safely_block_the_tool', 'services::mcp::tests::a_blocked_tool_cannot_be_enabled'], covers = ['A tool whose arguments EmailOps cannot represent safely is listed but cannot be switched on.'] },
+]
+
 [ai-turning-off-1]
 checks = [
   { app = true },

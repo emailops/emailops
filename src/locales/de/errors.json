@@ -85,6 +85,19 @@
     "data_move_not_writable": "EmailOps kann nicht nach {{path}} schreiben.",
     "data_move_not_enough_space": "Nicht genug freier Speicher: {{needed}} benötigt, {{available}} verfügbar.",
     "data_move_copy_mismatch": "Die Kopie in {{path}} stimmt nicht mit dem Original überein ({{detail}}). Es wurde nichts geändert.",
-    "data_move_background_work_running": "Die Hintergrundarbeit wurde nicht rechtzeitig beendet, daher wurde nichts verschoben. Versuche es gleich noch einmal. Starte EmailOps neu, um die Synchronisierung fortzusetzen."
+    "data_move_background_work_running": "Die Hintergrundarbeit wurde nicht rechtzeitig beendet, daher wurde nichts verschoben. Versuche es gleich noch einmal. Starte EmailOps neu, um die Synchronisierung fortzusetzen.",
+    "mcp_invalid_name": "Der Servername muss aus 1 bis 24 Kleinbuchstaben, Ziffern oder Bindestrichen bestehen.",
+    "mcp_name_taken": "Es gibt bereits einen Server namens {{name}}.",
+    "mcp_invalid_url": "Diese Server-URL kann nicht verwendet werden: {{detail}}",
+    "mcp_disclosure_required": "Bestätige, dass Daten an {{host}} gesendet werden dürfen, bevor du diesen Server hinzufügst.",
+    "mcp_not_found": "Diesen Server oder dieses Tool gibt es nicht mehr.",
+    "mcp_needs_readding": "Die Adresse dieses Servers ist nicht mehr gespeichert. Entferne ihn und füge ihn erneut hinzu.",
+    "mcp_needs_refresh": "Aktualisiere zuerst die Tools dieses Servers.",
+    "mcp_tool_not_offerable": "Dieses Tool kann nicht verwendet werden ({{reason}}).",
+    "mcp_catalog_full": "Kein Platz für dieses Tool: Seine Beschreibung braucht {{needed}} Zeichen, und {{used}} von {{limit}} sind belegt. Schalte zuerst ein anderes Tool aus.",
+    "mcp_unreachable": "Der Server war nicht erreichbar: {{detail}}",
+    "mcp_unauthorized": "Der Server hat das Zugriffstoken abgelehnt.",
+    "mcp_timeout": "Der Server hat zu lange für die Antwort gebraucht.",
+    "mcp_bad_response": "Der Server hat etwas geantwortet, das EmailOps nicht versteht: {{detail}}"
   }
 }

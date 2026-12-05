@@ -85,6 +85,19 @@
     "data_move_not_writable": "EmailOps ne peut pas écrire dans {{path}}.",
     "data_move_not_enough_space": "Espace libre insuffisant : {{needed}} nécessaires, {{available}} disponibles.",
     "data_move_copy_mismatch": "La copie dans {{path}} ne correspond pas à l’original ({{detail}}). Rien n’a été modifié.",
-    "data_move_background_work_running": "Les tâches en arrière-plan ne se sont pas arrêtées à temps : rien n’a été déplacé. Réessayez dans un instant. Redémarrez EmailOps pour reprendre la synchronisation."
+    "data_move_background_work_running": "Les tâches en arrière-plan ne se sont pas arrêtées à temps : rien n’a été déplacé. Réessayez dans un instant. Redémarrez EmailOps pour reprendre la synchronisation.",
+    "mcp_invalid_name": "Le nom du serveur doit compter de 1 à 24 minuscules, chiffres ou tirets.",
+    "mcp_name_taken": "Un serveur nommé {{name}} existe déjà.",
+    "mcp_invalid_url": "Cette URL de serveur est inutilisable : {{detail}}",
+    "mcp_disclosure_required": "Confirmez que des données peuvent être envoyées à {{host}} avant d’ajouter ce serveur.",
+    "mcp_not_found": "Ce serveur ou cet outil n’existe plus.",
+    "mcp_needs_readding": "L’adresse de ce serveur n’est plus enregistrée. Retirez-le et ajoutez-le de nouveau.",
+    "mcp_needs_refresh": "Actualisez d’abord les outils de ce serveur.",
+    "mcp_tool_not_offerable": "Cet outil est inutilisable ({{reason}}).",
+    "mcp_catalog_full": "Pas assez de place pour cet outil : sa description demande {{needed}} caractères et {{used}} sur {{limit}} sont utilisés. Désactivez d’abord un autre outil.",
+    "mcp_unreachable": "Impossible de joindre le serveur : {{detail}}",
+    "mcp_unauthorized": "Le serveur a refusé le jeton d’accès.",
+    "mcp_timeout": "Le serveur a mis trop de temps à répondre.",
+    "mcp_bad_response": "Le serveur a répondu quelque chose qu’EmailOps ne comprend pas : {{detail}}"
   }
 }

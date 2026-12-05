@@ -364,5 +364,13 @@
     "statusBar": "Chat: Recherche läuft… ({{step}})",
     "matchesSoFar": "{{n}} Treffer bisher – die neuesten:",
     "threadEmails": "{{n}} E-Mails"
+  },
+  "toolApproval": {
+    "title": "Der Assistent möchte ein externes Tool verwenden",
+    "server": "Server",
+    "tool": "Tool",
+    "arguments": "Was gesendet würde",
+    "allow": "Erlauben",
+    "deny": "Ablehnen"
   }
 }

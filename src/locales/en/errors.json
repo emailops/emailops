@@ -85,6 +85,19 @@
     "data_move_not_writable": "EmailOps cannot write to {{path}}.",
     "data_move_not_enough_space": "Not enough free space there: {{needed}} needed, {{available}} available.",
     "data_move_copy_mismatch": "The copy in {{path}} does not match the original ({{detail}}). Nothing was changed.",
-    "data_move_background_work_running": "Background work did not stop in time, so nothing was moved. Try again in a moment. Restart EmailOps to resume syncing."
+    "data_move_background_work_running": "Background work did not stop in time, so nothing was moved. Try again in a moment. Restart EmailOps to resume syncing.",
+    "mcp_invalid_name": "The server name must be 1 to 24 lowercase letters, digits or hyphens.",
+    "mcp_name_taken": "There is already a server named {{name}}.",
+    "mcp_invalid_url": "That server URL cannot be used: {{detail}}",
+    "mcp_disclosure_required": "Confirm that data may be sent to {{host}} before adding this server.",
+    "mcp_not_found": "That server or tool no longer exists.",
+    "mcp_needs_readding": "The address of this server is no longer stored. Remove it and add it again.",
+    "mcp_needs_refresh": "Refresh the tools of this server first.",
+    "mcp_tool_not_offerable": "This tool cannot be used ({{reason}}).",
+    "mcp_catalog_full": "Not enough room for this tool: its description needs {{needed}} characters and {{used}} of {{limit}} are in use. Switch another tool off first.",
+    "mcp_unreachable": "Could not reach the server: {{detail}}",
+    "mcp_unauthorized": "The server refused the access token.",
+    "mcp_timeout": "The server took too long to answer.",
+    "mcp_bad_response": "The server answered with something EmailOps does not understand: {{detail}}"
   }
 }

@@ -56,7 +56,7 @@ import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { usePersistedPref } from '@/hooks/usePersistedPref';
 import { useSmartFilters } from '@/hooks/useSmartFilters';
 import { i18n } from '@/i18n';
-import type { OutboxUpdated } from '@/lib/api';
+import type { ChatToolApprovalClosedEvent, OutboxUpdated } from '@/lib/api';
 import * as api from '@/lib/api';
 import { sanitizeAvailableUpdate, type UpdateAvailablePayload } from '@/lib/appUpdate';
 import { DEFAULT_CATEGORIES, VALID_CATEGORIES } from '@/lib/categories';
@@ -1131,6 +1131,16 @@ function AppInner() {
     unlisteners.push(
       listen<ChatResearchProgressEvent>('chat-research-progress', (event) => {
         useChatStore.getState().handleResearchProgress(event.payload);
+      }),
+    );
+    unlisteners.push(
+      listen<unknown>('chat-tool-approval', (event) => {
+        useChatStore.getState().handleToolApproval(event.payload);
+      }),
+    );
+    unlisteners.push(
+      listen<ChatToolApprovalClosedEvent>('chat-tool-approval-closed', (event) => {
+        useChatStore.getState().handleToolApprovalClosed(event.payload);
       }),
     );
     // The backend held a close / Cmd+Q because research is reading.

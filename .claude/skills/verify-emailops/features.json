@@ -435,6 +435,28 @@
       ]
     },
     {
+      "id": "herramientas-externas",
+      "name": "Herramientas externas (MCP)",
+      "rust": [
+        "services::mcp",
+        "commands::mcp",
+        "db::mcp",
+        "services::chat::approval",
+        "services::chat::turn::external_tool_tests"
+      ],
+      "vitest": [
+        "src/components/Settings/McpSettings",
+        "src/components/Chat/ToolApprovalCard",
+        "src/lib/toolApproval",
+        "src/lib/apiContract/mcp.api.test"
+      ],
+      "e2e": [],
+      "evals": [],
+      "integration_names": [
+        "mcp"
+      ]
+    },
+    {
       "id": "chat",
       "name": "Chat con el buzón",
       "rust": [

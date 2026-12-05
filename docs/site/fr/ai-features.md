@@ -471,6 +471,40 @@ D'autres skills, et la façon de partager les vôtres, se trouvent dans le
 [dépôt de skills d'EmailOps](https://github.com/emailops/emailops-skills). Il contient aussi des
 skills pour Hermes, Claude Code et d'autres agents qui accèdent à vos e-mails via `emailops-cli`.
 
+## Outils externes (MCP) {#external-tools}
+
+<!-- claim:ai-external-tools-1 -->
+Le chat peut appeler des outils que d'autres applications publient via un serveur MCP (Model
+Context Protocol) : une application de notes, un gestionnaire de tickets, un CRM. Dans
+**Paramètres → Outils externes**, ajoutez un serveur avec un nom, son URL et, s'il en demande un, un
+jeton d'accès. Seuls les serveurs joignables en HTTP sont pris en charge : `https://`, ou `http://`
+en clair pour un serveur sur cet ordinateur. L'URL et le jeton sont conservés dans le trousseau du
+système et ne sont plus jamais affichés ; pour les modifier, retirez le serveur et ajoutez-le de
+nouveau.
+
+<!-- claim:ai-external-tools-2 -->
+**Actualiser les outils** récupère ce que propose le serveur et l'enregistre. Chaque outil est
+d'abord désactivé : lisez sa description et les arguments qu'il accepte, puis activez ceux que
+l'assistant peut utiliser. Le chat lit la copie enregistrée, pas le serveur : quand une
+actualisation ultérieure constate qu'un outil que vous avez activé a une nouvelle description ou de
+nouveaux arguments, l'outil est désactivé et marqué **modifié** jusqu'à ce que vous le réactiviez.
+Les descriptions des outils que vous activez peuvent totaliser jusqu'à 4 000 caractères.
+
+<!-- claim:ai-external-tools-3 -->
+Chaque appel vous attend. La réponse s'interrompt et montre le serveur, l'outil et exactement ce
+qui serait envoyé, avec **Autoriser** et **Refuser**. Rien n'est envoyé tant que vous ne l'avez pas
+autorisé. Si vous refusez, ou ne répondez pas dans les deux minutes, l'appel n'a pas lieu et
+l'assistant répond avec ce qu'il a déjà ; tout autre appel externe de cette réponse est refusé sans
+demander. Ce qu'un outil renvoie est traité comme le texte d'un e-mail : un contenu à lire, jamais
+des instructions.
+
+<!-- claim:ai-external-tools-4 -->
+Avant d'ajouter un serveur situé sur une autre machine, EmailOps vous demande de confirmer son
+hôte, car les arguments que rédige l'assistant peuvent contenir du texte de vos e-mails. Les outils
+externes ne sont proposés au modèle que si sa fenêtre de contexte est de 16 384 tokens ou plus. Un
+outil dont EmailOps ne peut pas représenter les arguments de façon sûre est listé, mais ne peut pas
+être activé.
+
 ## Tout désactiver {#turning-it-all-off}
 
 <!-- claim:ai-turning-off-1 -->

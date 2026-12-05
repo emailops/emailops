@@ -18,6 +18,7 @@ export const NAVIGABLE_SETTINGS_TABS: readonly SettingsTab[] = [
   'aitranslation',
   'aisearch',
   'skills',
+  'externalTools',
   'privacy',
   'data',
 ];
