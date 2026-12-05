@@ -199,6 +199,16 @@ pub async fn get_thread_new_content(
     services::thread_reader::thread_new_content(&state.db, &account_id, &thread_id)
 }
 
+/// A whole thread as Markdown, for the email menu's "Copy thread as Markdown".
+#[tauri::command]
+pub async fn get_thread_markdown(
+    state: State<'_, AppState>,
+    account_id: String,
+    thread_id: String,
+) -> Result<String, AppError> {
+    services::thread_reader::thread_markdown(&state.db, &account_id, &thread_id)
+}
+
 #[tauri::command]
 pub async fn get_email_body(
     state: State<'_, AppState>,
