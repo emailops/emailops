@@ -100,8 +100,8 @@ impl Database {
     /// The documents of one account (or of every account), newest change
     /// first, with their participants.
     pub fn list_shared_docs(&self, account_id: Option<&str>) -> Result<Vec<SharedDoc>> {
+        let conn = self.reader();
         let mut docs = {
-            let conn = self.reader();
             let mut stmt = conn.prepare(&format!(
                 "SELECT {DOC_COLUMNS} FROM shared_docs
                  WHERE ?1 IS NULL OR account_id = ?1
@@ -110,12 +110,31 @@ impl Database {
             let rows = stmt.query_map(params![account_id], doc_from_row)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
+        if docs.is_empty() {
+            return Ok(docs);
+        }
+        let doc_ids: Vec<String> = docs.iter().map(|d| d.id.clone()).collect();
+        let mut participants_by_doc: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for chunk in doc_ids.chunks(500) {
+            let placeholders = (1..=chunk.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT doc_id, address FROM shared_doc_participants
+                 WHERE doc_id IN ({placeholders})
+                 ORDER BY doc_id, position"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (doc_id, address) = row?;
+                participants_by_doc.entry(doc_id).or_default().push(address);
+            }
+        }
         for doc in &mut docs {
-            doc.participants = self
-                .shared_doc_participants(&doc.id)?
-                .into_iter()
-                .map(|p| p.address)
-                .collect();
+            if let Some(participants) = participants_by_doc.remove(&doc.id) {
+                doc.participants = participants;
+            }
         }
         Ok(docs)
     }

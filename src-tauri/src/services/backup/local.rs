@@ -55,8 +55,8 @@ fn copy_tables(live: &Path, dest: &Path) -> Result<()> {
     let mut conn = Connection::open(dest)?;
     // The copy keeps each table's foreign keys, and most point at tables it
     // leaves out (`emails`, `accounts` rows of another kind): enforcing them
-    // here would refuse every row.
-    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
+    // here would refuse every row. Wait briefly on live DB lock contention.
+    conn.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000;")?;
     conn.execute("ATTACH DATABASE ?1 AS live", params![live.to_string_lossy()])?;
     let tx = conn.transaction()?;
     for table in BACKED_UP {
@@ -181,10 +181,12 @@ fn write_rows(conn: &Connection) -> Result<(usize, Vec<String>)> {
             [],
         )?;
     }
-    // Memory search is a plain FTS table the code fills on insert.
+    // Memory search is a plain FTS table the code fills on insert; keep rowid
+    // aligned with memory_facts.rowid so the delete trigger runs in O(log N).
     tx.execute_batch(
         "DELETE FROM memory_facts_fts;
-         INSERT INTO memory_facts_fts (fact_id, fact, subject_key) SELECT id, fact, subject_key FROM memory_facts;",
+         INSERT INTO memory_facts_fts (rowid, fact_id, fact, subject_key)
+         SELECT rowid, id, fact, subject_key FROM memory_facts;",
     )?;
     let doc_ids = if table_exists(&tx, "bk", "shared_docs")? {
         let mut stmt = tx.prepare("SELECT id FROM bk.shared_docs")?;

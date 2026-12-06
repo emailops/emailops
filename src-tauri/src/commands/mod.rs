@@ -30,6 +30,19 @@ pub mod system;
 pub mod translation;
 pub mod trusted_senders;
 
+/// Run a synchronous SQLite or filesystem operation on Tokio's blocking pool
+/// so async Tauri commands never starve async worker threads (networking,
+/// streaming AI, IPC dispatch) while keeping the main UI thread unblocked.
+pub(crate) async fn run_blocking<T, F>(f: F) -> crate::models::error::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> crate::models::error::Result<T> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| crate::models::error::AppError::IoError(format!("Blocking task failed: {e}")))?
+}
+
 /// Architectural guard: every Tauri command is `async`.
 ///
 /// Tauri runs a command declared without `async` on the main thread, the one
