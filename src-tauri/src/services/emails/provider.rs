@@ -5,7 +5,7 @@ use crate::models::Account;
 use crate::services::accounts;
 use crate::sync::gmail::GmailClient;
 use crate::sync::imap::ImapClient;
-use crate::sync::oauth::{self, OAuthConfig};
+use crate::sync::oauth::OAuthConfig;
 use crate::sync::outlook::OutlookClient;
 use crate::sync::provider::EmailProvider;
 
@@ -58,48 +58,32 @@ pub(super) async fn build_provider_for_account(
 /// Returns the full `OAuthTokens` (with the refresh token) so the caller can pass it
 /// to the provider for mid-sync transparent refresh.
 async fn refresh_oauth_tokens_if_needed(account: &Account) -> Result<crate::models::OAuthTokens> {
-    let mut tokens = accounts::get_tokens(&account.id)?;
+    let tokens = accounts::get_tokens(&account.id)?;
 
-    // Refresh if: expiry is unknown (treat as potentially expired), or expires within 5 minutes.
+    // Fast path: still valid for at least 5 minutes — skip the refresh lock.
     let needs_refresh = tokens
         .expires_at
         .map(|exp| exp < chrono::Utc::now().timestamp() + 300)
         .unwrap_or(true);
-
-    if needs_refresh {
-        let provider_label = match account.provider.as_str() {
-            "outlook" => "Outlook",
-            _ => "Gmail",
-        };
-        match tokens.refresh_token.clone() {
-            Some(refresh_token) => {
-                let config = OAuthConfig::for_provider(&account.provider);
-                match oauth::refresh_oauth_token(&config, &refresh_token).await {
-                    Ok(new_tokens) => {
-                        accounts::store_tokens(&account.id, &new_tokens)?;
-                        tokens = new_tokens;
-                    }
-                    Err(e) => {
-                        return Err(refresh_failure_error(
-                            provider_label,
-                            &account.email,
-                            !config.client_id.is_empty(),
-                            e,
-                        ));
-                    }
-                }
-            }
-            None => {
-                return Err(AppError::AuthError(format!(
-                    "{} session expired for {}. \
-                     Please remove and re-add the account.",
-                    provider_label, account.email
-                )));
-            }
-        }
+    if !needs_refresh {
+        return Ok(tokens);
     }
 
-    Ok(tokens)
+    let provider_label = match account.provider.as_str() {
+        "outlook" => "Outlook",
+        _ => "Gmail",
+    };
+    if tokens.refresh_token.is_none() {
+        return Err(AppError::AuthError(format!(
+            "{} session expired for {}. \
+             Please remove and re-add the account.",
+            provider_label, account.email
+        )));
+    }
+    let config = OAuthConfig::for_provider(&account.provider);
+    accounts::refresh_oauth_tokens_singleflight(&account.id, &account.provider, None, tokens.refresh_token.as_deref())
+        .await
+        .map_err(|e| refresh_failure_error(provider_label, &account.email, !config.client_id.is_empty(), e))
 }
 
 /// The error for a token refresh that failed. Pure.

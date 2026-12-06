@@ -523,3 +523,51 @@ describe('addAccount', () => {
     expect(useAccountStore.getState().failedAdd).toBeNull();
   });
 });
+
+describe('syncAccount / syncAllAccounts concurrent enqueue failures', () => {
+  it('releases a failed account from syncingAccountIds even after another account bumped currentSyncId', async () => {
+    let rejectA!: (err: Error) => void;
+    vi.mocked(api.syncAccount)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_res, rej) => {
+            rejectA = rej;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    const pA = useAccountStore.getState().syncAccount('acc-a');
+    await useAccountStore.getState().syncAccount('acc-b');
+    rejectA(new Error('enqueue failed'));
+    await expect(pA).rejects.toThrow('enqueue failed');
+
+    const { syncingAccountIds, isSyncing } = useAccountStore.getState();
+    expect(syncingAccountIds.has('acc-a')).toBe(false);
+    expect(syncingAccountIds.has('acc-b')).toBe(true);
+    expect(isSyncing).toBe(true);
+  });
+
+  it('releases failed and un-enqueued accounts when syncAllAccounts is superseded mid-batch', async () => {
+    let rejectFirst!: (err: Error) => void;
+    vi.mocked(api.syncAccount)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_res, rej) => {
+            rejectFirst = rej;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    const batch = useAccountStore.getState().syncAllAccounts(['acc-1', 'acc-2', 'acc-3']);
+    // Another sync bumps currentSyncId while acc-1 is still awaiting enqueue.
+    await useAccountStore.getState().syncAccount('acc-other');
+    rejectFirst(new Error('offline'));
+    await batch;
+
+    const { syncingAccountIds } = useAccountStore.getState();
+    expect(syncingAccountIds.has('acc-1')).toBe(false);
+    expect(syncingAccountIds.has('acc-2')).toBe(false);
+    expect(syncingAccountIds.has('acc-3')).toBe(false);
+    expect(syncingAccountIds.has('acc-other')).toBe(true);
+  });
+});

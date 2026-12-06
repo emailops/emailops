@@ -24,7 +24,7 @@ const INITIAL_BACKOFF_MS: u64 = 1_000;
 pub struct GoogleCalendarClient {
     client: Client,
     access_token: std::sync::Mutex<String>,
-    refresh_token: Option<String>,
+    refresh_token: std::sync::Mutex<Option<String>>,
     account_id: Option<String>,
     base_url: String,
 }
@@ -34,7 +34,7 @@ impl GoogleCalendarClient {
         Self {
             client: crate::sync::http_client::provider_http_client(crate::sync::http_client::API_REQUEST_TIMEOUT),
             access_token: std::sync::Mutex::new(access_token),
-            refresh_token,
+            refresh_token: std::sync::Mutex::new(refresh_token),
             account_id,
             base_url: CALENDAR_API_BASE.to_string(),
         }
@@ -47,25 +47,46 @@ impl GoogleCalendarClient {
         self
     }
 
-    /// Refresh the access token in place (mirrors `GmailClient::refresh_access_token`).
+    /// Refresh the access token in place via per-account singleflight,
+    /// preserving any rotated refresh token.
     async fn refresh_access_token(&self) -> Result<()> {
-        let Some(refresh_token) = &self.refresh_token else {
-            return Err(AppError::AuthError(
-                "Google Calendar session expired and no refresh token is stored. Please re-authenticate.".to_string(),
-            ));
-        };
         let Some(account_id) = &self.account_id else {
             return Err(AppError::AuthError(
                 "Google Calendar token refresh failed: account ID unknown.".to_string(),
             ));
         };
-        let config = crate::sync::oauth::OAuthConfig::for_provider("gmail");
-        let mut new_tokens = crate::sync::oauth::refresh_oauth_token(&config, refresh_token).await?;
-        crate::services::accounts::store_tokens(account_id, &new_tokens)?;
+        let failed_access = self
+            .access_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let fallback_refresh = self
+            .refresh_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if fallback_refresh.is_none() {
+            return Err(AppError::AuthError(
+                "Google Calendar session expired and no refresh token is stored. Please re-authenticate.".to_string(),
+            ));
+        }
+        let mut new_tokens = crate::services::accounts::refresh_oauth_tokens_singleflight(
+            account_id,
+            "gmail",
+            Some(&failed_access),
+            fallback_refresh.as_deref(),
+        )
+        .await?;
         *self
             .access_token
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = std::mem::take(&mut new_tokens.access_token);
+        if let Some(rotated) = new_tokens.refresh_token.take() {
+            *self
+                .refresh_token
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(rotated);
+        }
         Ok(())
     }
 

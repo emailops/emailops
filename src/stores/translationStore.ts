@@ -103,6 +103,27 @@ export function reduceTranslationFailed(
   };
 }
 
+// ── Early-event buffer ──────────────────────────────────────────────────────
+// A fast backend response (cache hit or immediate failure) can emit
+// `email-translated` / `translation-failed` BEFORE the `invoke('translate_email')`
+// promise settles with its `requestId`. Buffer those outcomes keyed by
+// `requestId` so `translate()` replays them immediately instead of dropping the
+// event and stranding the email in `pendingTranslate`.
+type EarlyTranslateOutcome =
+  | { kind: 'translated'; event: EmailTranslatedEvent }
+  | { kind: 'failed'; event: TranslationFailedEvent };
+
+const MAX_EARLY_TRANSLATE_BUFFER = 64;
+const earlyTranslateOutcomes = new Map<string, EarlyTranslateOutcome>();
+
+function bufferEarlyTranslateOutcome(requestId: string, outcome: EarlyTranslateOutcome): void {
+  if (earlyTranslateOutcomes.size >= MAX_EARLY_TRANSLATE_BUFFER) {
+    const oldest = earlyTranslateOutcomes.keys().next().value;
+    if (oldest !== undefined) earlyTranslateOutcomes.delete(oldest);
+  }
+  earlyTranslateOutcomes.set(requestId, outcome);
+}
+
 // ── Store ────────────────────────────────────────────────────────────────────
 
 export const useTranslationStore = create<TranslationStore>((set, get) => ({
@@ -120,7 +141,12 @@ export const useTranslationStore = create<TranslationStore>((set, get) => ({
     set((st) => ({ pendingDetect: { ...st.pendingDetect, [emailId]: '' } }));
     try {
       const requestId = await api.detectEmailLanguage(accountId, emailId);
-      set((st) => ({ pendingDetect: { ...st.pendingDetect, [emailId]: requestId } }));
+      set((st) => {
+        // If `language-detected` already landed while the invoke was in flight,
+        // do not re-insert a stale pending marker.
+        if (emailId in st.detectedByEmail || !(emailId in st.pendingDetect)) return {};
+        return { pendingDetect: { ...st.pendingDetect, [emailId]: requestId } };
+      });
     } catch (err) {
       // AI or translation disabled, or the command failed — no button appears.
       set((st) => {
@@ -145,7 +171,22 @@ export const useTranslationStore = create<TranslationStore>((set, get) => ({
     }));
     try {
       const requestId = await api.translateEmail(accountId, emailId);
-      set((st) => ({ pendingTranslate: { ...st.pendingTranslate, [emailId]: requestId } }));
+      const early = earlyTranslateOutcomes.get(requestId);
+      if (early) earlyTranslateOutcomes.delete(requestId);
+      set((st) => {
+        const withId: TranslationStoreState = {
+          ...st,
+          pendingTranslate: { ...st.pendingTranslate, [emailId]: requestId },
+        };
+        if (early) {
+          const applied =
+            early.kind === 'translated'
+              ? reduceEmailTranslated(withId, early.event)
+              : reduceTranslationFailed(withId, early.event);
+          if (applied) return applied;
+        }
+        return { pendingTranslate: withId.pendingTranslate };
+      });
     } catch (err) {
       const message = errorText(err);
       set((st) => {
@@ -180,10 +221,24 @@ export function initTranslationListeners(): void {
   }).catch((err) => addLog('error', 'system', `Failed to subscribe to language-detected: ${errorText(err)}`));
 
   listen<EmailTranslatedEvent>('email-translated', (event) => {
-    useTranslationStore.setState((s) => reduceEmailTranslated(s, event.payload) ?? {});
+    useTranslationStore.setState((s) => {
+      const patch = reduceEmailTranslated(s, event.payload);
+      if (patch) return patch;
+      if (s.pendingTranslate[event.payload.emailId] === '') {
+        bufferEarlyTranslateOutcome(event.payload.requestId, { kind: 'translated', event: event.payload });
+      }
+      return {};
+    });
   }).catch((err) => addLog('error', 'system', `Failed to subscribe to email-translated: ${errorText(err)}`));
 
   listen<TranslationFailedEvent>('translation-failed', (event) => {
-    useTranslationStore.setState((s) => reduceTranslationFailed(s, event.payload) ?? {});
+    useTranslationStore.setState((s) => {
+      const patch = reduceTranslationFailed(s, event.payload);
+      if (patch) return patch;
+      if (event.payload.emailId && s.pendingTranslate[event.payload.emailId] === '') {
+        bufferEarlyTranslateOutcome(event.payload.requestId, { kind: 'failed', event: event.payload });
+      }
+      return {};
+    });
   }).catch((err) => addLog('error', 'system', `Failed to subscribe to translation-failed: ${errorText(err)}`));
 }
