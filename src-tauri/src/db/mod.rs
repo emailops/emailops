@@ -412,8 +412,22 @@ impl Database {
     ///
     /// Assumes emails_fts has already been cleared (or is empty) by the caller.
     pub(crate) fn populate_fts_from_emails(&self) -> Result<u32> {
+        self.populate_fts_from_emails_inner(false)
+    }
+
+    /// Clear `emails_fts` and repopulate it from `emails` in a single atomic
+    /// write transaction so concurrent readers never observe an empty index and
+    /// an interrupted rebuild cannot leave `emails_fts` permanently empty.
+    pub(crate) fn rebuild_fts_from_emails_atomic(&self) -> Result<u32> {
+        self.populate_fts_from_emails_inner(true)
+    }
+
+    fn populate_fts_from_emails_inner(&self, clear_first: bool) -> Result<u32> {
         let mut conn = self.connection();
         let tx = conn.transaction()?;
+        if clear_first {
+            tx.execute("DELETE FROM emails_fts", [])?;
+        }
         let mut count: u32 = 0;
         {
             let mut read_stmt = tx.prepare(

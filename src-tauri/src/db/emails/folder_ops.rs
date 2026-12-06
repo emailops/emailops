@@ -218,6 +218,29 @@ impl Database {
                 params![REKEY_TMP_PREFIX],
             )?;
         }
+        // Outbox rows reference their parent email loosely in both
+        // `reply_to_email_id` and `payload.replyToEmailId`; rewrite both
+        // through the same two-phase prefix so UID swaps never collide.
+        tx.execute(
+            "UPDATE outbox SET reply_to_email_id = ?1 || reply_to_email_id
+             WHERE reply_to_email_id IN (SELECT old_id FROM temp.uid_rekey)",
+            params![REKEY_TMP_PREFIX],
+        )?;
+        tx.execute(
+            "UPDATE outbox SET
+                 payload = CASE WHEN payload <> '' THEN json_set(
+                     payload,
+                     '$.replyToEmailId',
+                     (SELECT new_id FROM temp.uid_rekey
+                      WHERE old_id = substr(outbox.reply_to_email_id, length(?1) + 1))
+                 ) ELSE payload END,
+                 reply_to_email_id = (
+                     SELECT new_id FROM temp.uid_rekey
+                     WHERE old_id = substr(outbox.reply_to_email_id, length(?1) + 1)
+                 )
+             WHERE substr(reply_to_email_id, 1, length(?1)) = ?1",
+            params![REKEY_TMP_PREFIX],
+        )?;
         tx.execute("DELETE FROM temp.uid_rekey", [])?;
         tx.commit()?;
         Ok(())
@@ -292,6 +315,18 @@ impl Database {
                 params![old_id_prefix, new_id_prefix],
             )?;
         }
+        // Keep queued/scheduled replies pointing at their renamed parent id.
+        tx.execute(
+            "UPDATE outbox SET
+                 payload = CASE WHEN payload <> '' THEN json_set(
+                     payload,
+                     '$.replyToEmailId',
+                     ?2 || substr(reply_to_email_id, length(?1) + 1)
+                 ) ELSE payload END,
+                 reply_to_email_id = ?2 || substr(reply_to_email_id, length(?1) + 1)
+             WHERE substr(reply_to_email_id, 1, length(?1)) = ?1",
+            params![old_id_prefix, new_id_prefix],
+        )?;
         tx.commit()?;
         Ok(migrated as u32)
     }
@@ -913,5 +948,67 @@ mod tests {
         assert!(db.get_email("acc-1::FOLDER::x::1").unwrap().is_none());
         assert_eq!(tag_count_for(&db, "acc-1::FOLDER::x::1"), 0, "children cascaded");
         assert!(db.get_email("acc-1::7").unwrap().is_some(), "other mailbox untouched");
+    }
+
+    #[test]
+    fn apply_uid_rekey_and_folder_rename_update_outbox_reply_parent_ids() {
+        let db = Database::new_for_testing().unwrap();
+        db.seed_test_account("acc-1");
+        db.insert_emails_batch(&[
+            email("acc-1::5", "acc-1", "inbox"),
+            email("acc-1::7", "acc-1", "inbox"),
+            email("acc-1::FOLDER::Work::10", "acc-1", "folder:Work"),
+        ])
+        .unwrap();
+
+        // Seed queued outbox replies referencing swapped inbox UIDs and a folder email.
+        let seed_outbox = |id: &str, reply_to: &str| {
+            let payload = serde_json::json!({ "replyToEmailId": reply_to }).to_string();
+            queue_reply(&db, id, reply_to, "scheduled", &payload);
+        };
+        seed_outbox("ob-5", "acc-1::5");
+        seed_outbox("ob-7", "acc-1::7");
+        seed_outbox("ob-folder", "acc-1::FOLDER::Work::10");
+
+        // Swap UIDs 5 <-> 7 in inbox.
+        db.apply_uid_rekey(
+            "acc-1",
+            "acc-1::",
+            &[
+                ("acc-1::5".to_string(), "acc-1::7".to_string()),
+                ("acc-1::7".to_string(), "acc-1::5".to_string()),
+            ],
+            &[],
+        )
+        .unwrap();
+
+        let read_outbox = |id: &str| -> (Option<String>, String) {
+            db.reader()
+                .query_row(
+                    "SELECT reply_to_email_id, payload FROM outbox WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap()
+        };
+        let (r5, p5) = read_outbox("ob-5");
+        let (r7, p7) = read_outbox("ob-7");
+        assert_eq!(r5.as_deref(), Some("acc-1::7"));
+        assert!(p5.contains("\"replyToEmailId\":\"acc-1::7\""), "{p5}");
+        assert_eq!(r7.as_deref(), Some("acc-1::5"));
+        assert!(p7.contains("\"replyToEmailId\":\"acc-1::5\""), "{p7}");
+
+        // Rename folder Work -> Archive.
+        db.migrate_folder_emails(
+            "acc-1",
+            "folder:Work",
+            "folder:Archive",
+            "acc-1::FOLDER::Work::",
+            "acc-1::FOLDER::Archive::",
+        )
+        .unwrap();
+        let (rf, pf) = read_outbox("ob-folder");
+        assert_eq!(rf.as_deref(), Some("acc-1::FOLDER::Archive::10"));
+        assert!(pf.contains("\"replyToEmailId\":\"acc-1::FOLDER::Archive::10\""), "{pf}");
     }
 }

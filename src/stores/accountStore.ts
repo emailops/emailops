@@ -218,6 +218,17 @@ function dropAccount(
   return { syncingAccountIds: syncing, isSyncing: syncing.size > 0, error, errorAccountId: accountId };
 }
 
+/** Remove accounts whose enqueue never reached the backend without clobbering
+ *  a newer sync's error banner. */
+function dropUnqueuedAccounts(
+  state: Pick<AccountStore, 'syncingAccountIds'>,
+  accountIds: Iterable<string>,
+): Pick<AccountStore, 'syncingAccountIds' | 'isSyncing'> {
+  const syncing = new Set(state.syncingAccountIds);
+  for (const id of accountIds) syncing.delete(id);
+  return { syncingAccountIds: syncing, isSyncing: syncing.size > 0 };
+}
+
 interface AccountStore {
   accounts: Account[];
   activeAccountId: string | null;
@@ -414,11 +425,14 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
     try {
       await api.syncAccount(accountId);
     } catch (error) {
-      // Only update state if this is still the current sync operation
+      // Always release this account from `syncingAccountIds`: the enqueue
+      // rejected, so no backend `sync-progress` terminal event will ever arrive
+      // to clear it. Only update the error banner when this is still the latest
+      // sync operation.
       if (get().currentSyncId === syncId) {
-        // Scope this manual-sync error to the account that initiated it so
-        // the banner is account-aware (consistent with sync-progress events).
         set((state) => dropAccount(state, accountId, errorText(error)));
+      } else {
+        set((state) => dropUnqueuedAccounts(state, [accountId]));
       }
       throw error;
     }
@@ -441,13 +455,19 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
       syncingAccountIds: toSync.reduce(withAccount, state.syncingAccountIds),
     }));
 
-    for (const accountId of toSync) {
+    for (let i = 0; i < toSync.length; i += 1) {
+      const accountId = toSync[i];
       try {
         // Enqueue-only: the backend command submits to the account's own sync
         // queue and returns; completion arrives via sync-progress events.
         await api.syncAccount(accountId);
       } catch (error) {
-        if (get().currentSyncId !== syncId) return;
+        if (get().currentSyncId !== syncId) {
+          // Another sync superseded this batch: release this failed account
+          // and every remaining account in `toSync` that was never enqueued.
+          set((state) => dropUnqueuedAccounts(state, toSync.slice(i)));
+          return;
+        }
         // Enqueue failed for this account — stop tracking it so the batch can
         // still finish, and surface the error scoped to the account.
         set((state) => dropAccount(state, accountId, errorText(error)));

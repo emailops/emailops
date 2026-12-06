@@ -303,23 +303,36 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
   // Subscribe once to draft-generated / draft-failed; the tracker matches them
   // to this composer's request so a reply-side AI Draft can't overwrite this body.
   useEffect(() => {
+    let disposed = false;
     let unlistenGen: UnlistenFn | undefined;
     let unlistenFail: UnlistenFn | undefined;
     void (async () => {
-      unlistenGen = await listen<DraftGeneratedEvent>('draft-generated', (event) => {
+      const fnGen = await listen<DraftGeneratedEvent>('draft-generated', (event) => {
         const outcome = draftTrackerRef.current.accept({ kind: 'generated', event: event.payload });
         if (outcome) applyDraftOutcomeRef.current(outcome);
       });
-      unlistenFail = await listen<DraftFailedEvent>('draft-failed', (event) => {
+      if (disposed) {
+        fnGen();
+        return;
+      }
+      unlistenGen = fnGen;
+
+      const fnFail = await listen<DraftFailedEvent>('draft-failed', (event) => {
         const outcome = draftTrackerRef.current.accept({ kind: 'failed', event: event.payload });
         if (outcome) applyDraftOutcomeRef.current(outcome);
       });
+      if (disposed) {
+        fnFail();
+        return;
+      }
+      unlistenFail = fnFail;
     })();
     return () => {
+      disposed = true;
       unlistenGen?.();
       unlistenFail?.();
     };
-  }, [addLog]);
+  }, []);
 
   const canDraftWithAi = mergePendingRecipient(toRecipients, toInput).length > 0 && !!subject.trim();
   const outgoing = useMemo(() => prepareOutgoingHtml(bodyHtml), [bodyHtml]);

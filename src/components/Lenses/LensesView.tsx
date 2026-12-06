@@ -95,11 +95,17 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
 
   // Subscribe to backend run events for live progress badges.
   useEffect(() => {
+    let disposed = false;
     let unlisten: undefined | (() => void);
     void startStatusListener().then((fn) => {
-      unlisten = fn;
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, [startStatusListener]);

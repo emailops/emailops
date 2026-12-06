@@ -325,8 +325,8 @@ pub struct GmailClient {
     client: Client,
     /// Interior-mutable so it can be updated on a transparent 401-refresh without `&mut self`.
     access_token: std::sync::Mutex<String>,
-    /// Stored so we can transparently refresh on 401 mid-sync.
-    refresh_token: Option<String>,
+    /// Interior-mutable so rotated refresh tokens replace the initial one in place.
+    refresh_token: std::sync::Mutex<Option<String>>,
     app: Option<AppHandle>,
     account_id: Option<String>,
     /// Base URL for the Gmail API. Defaults to [`GMAIL_API_BASE`]; override
@@ -400,7 +400,7 @@ impl GmailClient {
         Self {
             client: crate::sync::http_client::provider_http_client(crate::sync::http_client::MAIL_REQUEST_TIMEOUT),
             access_token: std::sync::Mutex::new(access_token),
-            refresh_token,
+            refresh_token: std::sync::Mutex::new(refresh_token),
             app,
             account_id,
             base_url: GMAIL_API_BASE.to_string(),
@@ -417,28 +417,46 @@ impl GmailClient {
         self
     }
 
-    /// Refresh the access token using the stored refresh token and update it in place.
-    /// Called transparently on 401 — no user-visible log is emitted.
+    /// Refresh the access token using the per-account singleflight helper and
+    /// update both access and rotated refresh tokens in place.
     async fn refresh_access_token(&self) -> Result<()> {
-        let Some(refresh_token) = &self.refresh_token else {
-            return Err(AppError::AuthError(
-                "Gmail session expired and no refresh token is stored. Please re-authenticate.".to_string(),
-            ));
-        };
         let Some(account_id) = &self.account_id else {
             return Err(AppError::AuthError(
                 "Gmail token refresh failed: account ID unknown.".to_string(),
             ));
         };
-        let config = crate::sync::oauth::OAuthConfig::for_provider("gmail");
-        let mut new_tokens = crate::sync::oauth::refresh_oauth_token(&config, refresh_token).await?;
-        crate::services::accounts::store_tokens(account_id, &new_tokens)?;
-        // Recover from a poisoned mutex — the protected value is a single
-        // String, so a previous panic can't have left it in an invalid state.
+        let failed_access = self
+            .access_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let fallback_refresh = self
+            .refresh_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if fallback_refresh.is_none() {
+            return Err(AppError::AuthError(
+                "Gmail session expired and no refresh token is stored. Please re-authenticate.".to_string(),
+            ));
+        }
+        let mut new_tokens = crate::services::accounts::refresh_oauth_tokens_singleflight(
+            account_id,
+            "gmail",
+            Some(&failed_access),
+            fallback_refresh.as_deref(),
+        )
+        .await?;
         *self
             .access_token
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = std::mem::take(&mut new_tokens.access_token);
+        if let Some(rotated) = new_tokens.refresh_token.take() {
+            *self
+                .refresh_token
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(rotated);
+        }
         Ok(())
     }
 
