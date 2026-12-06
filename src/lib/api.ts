@@ -2256,15 +2256,21 @@ export async function respondToCalendarEvent(
   return invoke('respond_to_calendar_event', { accountId, calendarId, providerEventId, response, scope });
 }
 
-/** What importing the .ics file at `path` into the account's primary
- *  calendar would do, item by item. Nothing is written. */
-export async function previewIcsImport(accountId: string, path: string, timeZone: string): Promise<IcsImportPreview> {
-  return invoke('preview_ics_import', { accountId, path, timeZone });
+/** Open the native `.ics` file picker in Rust and remember the chosen path in
+ *  backend state; returns only the display filename (`null` if cancelled). */
+export async function pickIcsFile(): Promise<string | null> {
+  return invoke('pick_ics_file');
 }
 
-/** Import the .ics file at `path` into the account's primary calendar. */
-export async function importIcs(accountId: string, path: string, timeZone: string): Promise<IcsImportSummary> {
-  return invoke('import_ics', { accountId, path, timeZone });
+/** What importing the last picked `.ics` file into the account's primary
+ *  calendar would do, item by item. Nothing is written. */
+export async function previewIcsImport(accountId: string, timeZone: string): Promise<IcsImportPreview> {
+  return invoke('preview_ics_import', { accountId, timeZone });
+}
+
+/** Import the last picked `.ics` file into the account's primary calendar. */
+export async function importIcs(accountId: string, timeZone: string): Promise<IcsImportSummary> {
+  return invoke('import_ics', { accountId, timeZone });
 }
 
 /** Run one calendar sync cycle for the account right now (view open / manual

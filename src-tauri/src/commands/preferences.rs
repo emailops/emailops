@@ -3,22 +3,121 @@ use tauri::{AppHandle, Emitter, State};
 
 #[tauri::command]
 pub async fn get_pref(state: State<'_, AppState>, key: String) -> Result<Option<String>, AppError> {
-    ensure_pref_key_exposed(&key)?;
+    ensure_pref_key_readable(&key)?;
     state.db.get_preference(&key)
 }
 
-/// Keys the backend owns outright and the generic pref IPC must never read or
-/// write: `security.*` holds the main-password hash and its throttle counters
-/// (writing them would remove the lock or reset the lockout without the
-/// password — `commands::security` is the only way in), and `app_data_dir` is
-/// written at startup and trusted for on-disk path resolution.
-pub(crate) fn ensure_pref_key_exposed(key: &str) -> Result<(), AppError> {
-    if key.starts_with("security.") || key == "app_data_dir" {
-        return Err(AppError::InvalidInput(format!(
-            "preference {key} is managed by the app and cannot be accessed here"
-        )));
+/// Preference keys the frontend UI may read and write via the generic
+/// `get_pref` / `set_pref` IPC commands.
+///
+/// Using an explicit allowlist instead of a short denylist ensures
+/// backend-owned security and infrastructure keys (`security.*`,
+/// `app_data_dir`, `openrouter_api_key_id`, `openai_compatible_*`,
+/// `app_update_latest_*`, `data_location_*`, `backup_*`, etc.) can never be
+/// forged or read through the generic preference boundary.
+const WRITABLE_PREF_KEYS: &[&str] = &[
+    // Onboarding, UI, layout, and appearance
+    "onboarding_completed",
+    "ui_language",
+    "ui_theme",
+    "ui_density",
+    "inbox_layout",
+    "inbox_categories",
+    "layout.sidebar_width",
+    "layout.list_width",
+    "list_columns",
+    "sidebar_density",
+    "chat_panel_open",
+    "chat_panel_width",
+    "right_dock_content",
+    "tagboard_tag_type",
+    "tagboard_density",
+    "release_notes_seen_version",
+    "sheet_basics_notice_dismissed",
+    "ui.after_thread_leave",
+    "ui.conversation_view",
+    "ui.keyboard_shortcuts_enabled",
+    "ui.archive_delete_undo_secs",
+    // Compose
+    "compose.default_from_account",
+    "compose.undo_send_delay_secs",
+    "compose.append_footer",
+    // Privacy, notifications, and update-toast dismissal
+    "privacy.allow_remote_content",
+    "app_update_check_enabled",
+    "app_update_dismissed_version",
+    "app_update_dismissed_at",
+    "notifications.new_mail.enabled",
+    "notifications.new_mail.only_unfocused",
+    "notifications.new_mail.content",
+    // Calendar UI
+    "calendar_selected_account",
+    "calendar_notifications_enabled",
+    "calendar_notify_minutes",
+    "calendar_notification_show_title",
+    // Feature toggles
+    "memory_enabled",
+    "task_enabled",
+    "lenses_enabled",
+    "ai_translation_enabled",
+    "help_docs_enabled",
+    "skills_enabled",
+    "shared_docs_enabled",
+    // AI / Chat / Drafts user preferences (never API keys or server origins)
+    "ai_enabled",
+    "ai_provider",
+    "ai_model",
+    "ai_embedding_model",
+    "ai_drafts_enabled",
+    "draft_persona",
+    "draft_style",
+    "draft_prompt_template",
+    "ai_output_language_v2",
+    "ai_output_language",
+    "ai_max_email_count",
+    "ai_max_email_age_days",
+    "chat.routing_mode",
+    "chat.keep_alive_seconds",
+    "chat.n_ctx",
+    "chat.remote_n_ctx_budget",
+    "chat.default_categories",
+];
+
+/// Dynamic preference prefixes the frontend may read and write.
+const WRITABLE_PREF_PREFIXES: &[&str] = &[
+    "calendar.enabled:",
+    "notifications.new_mail.account:",
+    "tagboard_order:",
+];
+
+/// Keys the frontend may read via `get_pref` (for display/status banners) but
+/// must never mutate via `set_pref`; writes go through dedicated validated
+/// commands (`set_ai_config`).
+const READ_ONLY_PREF_KEYS: &[&str] = &["openai_compatible_base_url"];
+
+fn is_writable_pref_key(key: &str) -> bool {
+    WRITABLE_PREF_KEYS.contains(&key)
+        || WRITABLE_PREF_PREFIXES
+            .iter()
+            .any(|prefix| key.strip_prefix(prefix).is_some_and(|suffix| !suffix.is_empty()))
+}
+
+pub(crate) fn ensure_pref_key_readable(key: &str) -> Result<(), AppError> {
+    if is_writable_pref_key(key) || READ_ONLY_PREF_KEYS.contains(&key) {
+        return Ok(());
     }
-    Ok(())
+    Err(AppError::InvalidInput(format!(
+        "preference {key} is managed by the app and cannot be accessed here"
+    )))
+}
+
+pub(crate) fn ensure_pref_key_exposed(key: &str) -> Result<(), AppError> {
+    if is_writable_pref_key(key) {
+        return Ok(());
+    }
+    Err(AppError::InvalidInput(format!(
+        "preference {key} is managed by the app and cannot be accessed here"
+    )))
 }
 
 /// Validate a preference write before it hits the DB. Pure planner — no I/O,
@@ -383,21 +482,43 @@ mod tests {
             "security.main_password_failed_attempts",
             "security.main_password_last_failed_at",
             "app_data_dir",
+            "openrouter_api_key_id",
+            "openrouter_api_key_dev",
+            "openai_compatible_api_key_id",
+            "openai_compatible_api_key_dev",
+            "app_update_latest_url",
+            "app_update_latest_version",
+            "app_update_last_check_at",
+            "app_update_notified_version",
+            "unknown_arbitrary_key",
         ] {
-            let err = ensure_pref_key_exposed(key).unwrap_err();
+            let err = ensure_pref_key_readable(key).unwrap_err();
             assert!(matches!(err, AppError::InvalidInput(_)), "should reject read of {key}");
         }
+        // OfflineBanner reads `openai_compatible_base_url` (read-only).
+        assert!(ensure_pref_key_readable("openai_compatible_base_url").is_ok());
     }
 
     #[test]
     fn reserved_pref_keys_are_rejected_for_writes() {
-        // Clearing the hash (empty value) or resetting the throttle counter
-        // through the generic IPC would bypass the lock screen.
+        // Clearing the hash, resetting throttle counters, redirecting vault key
+        // IDs, tampering with the OpenAI-compatible server origin, or injecting
+        // a malicious update URL through the generic IPC must all be refused.
         for (key, value) in [
             ("security.main_password_hash", ""),
             ("security.main_password_failed_attempts", "0"),
             ("security.main_password_last_failed_at", "0"),
             ("app_data_dir", "/tmp/elsewhere"),
+            ("openrouter_api_key_id", "acct-oauth-1"),
+            ("openai_compatible_base_url", "https://attacker.example/v1"),
+            ("openai_compatible_disclosed_host", "attacker.example"),
+            ("app_update_latest_version", "9.9.9"),
+            (
+                "app_update_latest_url",
+                "https://github.com/attacker/fake/releases/tag/v9.9.9",
+            ),
+            ("app_update_last_check_at", "0"),
+            ("calendar.enabled:", "true"),
         ] {
             let err = validate_pref(key, value).unwrap_err();
             assert!(matches!(err, AppError::InvalidInput(_)), "should reject write of {key}");

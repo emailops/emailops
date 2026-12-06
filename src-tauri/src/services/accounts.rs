@@ -134,14 +134,35 @@ pub fn sent_counts(db: &Arc<Database>) -> Result<Vec<AccountSentCount>> {
     db.sent_counts_by_account()
 }
 
+/// Whether `account_id` is safe to join as a single directory segment under
+/// `attachments/`. Rejects empty strings, path separators (`/` and `\`),
+/// relative traversals (`.` / `..`), drive prefixes, and control characters so
+/// `app_data_dir.join("attachments").join(account_id)` can never escape.
+fn is_safe_account_dir_segment(account_id: &str) -> bool {
+    if account_id.is_empty()
+        || account_id.contains('/')
+        || account_id.contains('\\')
+        || account_id.contains(':')
+        || account_id.chars().any(|c| c.is_control())
+    {
+        return false;
+    }
+    let mut comps = std::path::Path::new(account_id).components();
+    matches!(
+        (comps.next(), comps.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
+}
+
 pub fn remove_account(db: &Arc<Database>, account_id: &str, app_data_dir: &std::path::Path) -> Result<()> {
-    // Determine provider before deletion
-    let is_imap = db
-        .get_account(account_id)
-        .ok()
-        .flatten()
-        .map(|a| a.provider == "imap")
-        .unwrap_or(false);
+    // Require the account to exist in the DB before performing any DB, vault,
+    // or filesystem cleanup. Without this, an arbitrary `account_id` passed
+    // over IPC (such as `../backups` or an absolute path, or a non-account
+    // vault key like `openrouter_api_key`) would still reach the cleanup steps.
+    let account = db
+        .get_account(account_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Account {account_id} not found")))?;
+    let is_imap = account.provider == "imap";
     // Feed rows cascade with the account, their URLs in the vault do not.
     let feed_ids: Vec<String> = match db.list_calendar_feeds(account_id) {
         Ok(feeds) => feeds.into_iter().map(|f| f.id).collect(),
@@ -213,18 +234,59 @@ pub fn remove_account(db: &Arc<Database>, account_id: &str, app_data_dir: &std::
         }
     }
 
-    // Delete attachment files from disk
-    let att_dir = app_data_dir.join("attachments").join(account_id);
-    if att_dir.exists() {
-        if let Err(e) = std::fs::remove_dir_all(&att_dir) {
-            logger::log(
-                "error",
-                "account",
-                format!(
-                    "Account removed, but deleting its attachment files at {} failed: {e}",
-                    att_dir.display()
-                ),
-            );
+    // Delete attachment files from disk — strictly confined to a single
+    // non-symlink subdirectory under `app_data_dir/attachments/`.
+    if is_safe_account_dir_segment(account_id) {
+        let attachments_root = app_data_dir.join("attachments");
+        let att_dir = attachments_root.join(account_id);
+        match std::fs::symlink_metadata(&att_dir) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                logger::log(
+                    "error",
+                    "account",
+                    format!("Refused to delete symlinked attachment directory for account {account_id}"),
+                );
+            }
+            Ok(_) => {
+                let confined = std::fs::canonicalize(&attachments_root)
+                    .ok()
+                    .zip(std::fs::canonicalize(&att_dir).ok())
+                    .filter(|(root, target)| target.starts_with(root) && target != root);
+                match confined {
+                    Some((_, target)) => {
+                        if let Err(e) = std::fs::remove_dir_all(&target) {
+                            logger::log(
+                                "error",
+                                "account",
+                                format!(
+                                    "Account removed, but deleting its attachment files at {} failed: {e}",
+                                    target.display()
+                                ),
+                            );
+                        }
+                    }
+                    None => {
+                        logger::log(
+                            "error",
+                            "account",
+                            format!(
+                                "Refused to delete attachment directory outside attachments root for account {account_id}"
+                            ),
+                        );
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                logger::log(
+                    "error",
+                    "account",
+                    format!(
+                        "Account removed, but inspecting its attachment directory at {} failed: {e}",
+                        att_dir.display()
+                    ),
+                );
+            }
         }
     }
 
@@ -841,18 +903,81 @@ pub fn load_imap_settings_for_edit(db: &Arc<Database>, account_id: &str) -> Resu
     }
 }
 
+/// Target connection settings for an IMAP credential update.
+///
+/// Reusing the stored password when the caller leaves the password box blank
+/// is only permitted while the server hosts, login identity, and TLS posture
+/// still match the stored credential — otherwise a caller could redirect
+/// `host`/`smtp_host` at an attacker-controlled server with a blank password
+/// and capture the stored secret during `test_imap_connection`.
+pub struct ImapUpdateTarget<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    pub username: &'a str,
+    pub smtp_host: &'a str,
+    pub smtp_port: u16,
+    pub smtp_security: SmtpSecurity,
+    pub smtp_auth: bool,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
+    if trimmed.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    trimmed.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn can_reuse_imap_password(stored: &ImapCredentials, target: &ImapUpdateTarget<'_>) -> bool {
+    let hosts_match = target.host.trim().eq_ignore_ascii_case(stored.host.trim())
+        && target.smtp_host.trim().eq_ignore_ascii_case(stored.smtp_host.trim());
+    let user_matches = target.username.trim() == stored.username.trim();
+    if !hosts_match || !user_matches {
+        return false;
+    }
+    // Never reuse the stored password when downgrading authenticated SMTP to
+    // unencrypted `Unencrypted`.
+    if target.smtp_auth
+        && target.smtp_security == SmtpSecurity::Unencrypted
+        && stored.smtp_security != SmtpSecurity::Unencrypted
+    {
+        return false;
+    }
+    // Changing ports on a loopback host (where another local process may bind
+    // another port) or to a non-standard port requires re-entering the secret.
+    if target.port != stored.port && (is_loopback_host(target.host) || target.port != 993) {
+        return false;
+    }
+    if target.smtp_port != stored.smtp_port
+        && (is_loopback_host(target.smtp_host) || !matches!(target.smtp_port, 465 | 587))
+    {
+        return false;
+    }
+    true
+}
+
 /// Resolve the password to store for an IMAP settings update.
 ///
 /// An empty `provided` means "the user left the password box alone" — reuse the
-/// stored secret. This is what lets [`ImapEditSettings`] omit the password
-/// entirely instead of round-tripping it through the webview. A blank box with
-/// nothing stored is a user error, not a licence to save an empty credential.
-pub fn resolve_update_password(account_id: &str, provided: &str) -> Result<String> {
+/// stored secret only if `target` still points at the same IMAP/SMTP hosts and
+/// username without downgrading TLS. This is what lets [`ImapEditSettings`]
+/// omit the password entirely without allowing a redirected host to harvest
+/// the stored secret. A blank box with nothing stored is a user error, not a
+/// licence to save an empty credential.
+pub fn resolve_update_password(account_id: &str, provided: &str, target: &ImapUpdateTarget<'_>) -> Result<String> {
     if !provided.is_empty() {
         return Ok(provided.to_string());
     }
     match get_imap_credentials(account_id) {
-        Ok(mut creds) if !creds.password.is_empty() => Ok(std::mem::take(&mut creds.password)),
+        Ok(mut creds) if !creds.password.is_empty() => {
+            if !can_reuse_imap_password(&creds, target) {
+                return Err(AppError::InvalidInput(
+                    "Re-enter your password when changing the server host, port, username, or disabling TLS."
+                        .to_string(),
+                ));
+            }
+            Ok(std::mem::take(&mut creds.password))
+        }
         Ok(_) | Err(AppError::NeedsReauth { .. }) => Err(AppError::InvalidInput(
             "No password is stored for this account — enter one to continue.".to_string(),
         )),
@@ -1700,11 +1825,112 @@ mod tests {
         let account = imap_account("acct-3", "hello@example.com");
         persist_imap_account(&db, &account, &imap_creds()).expect("persist should succeed");
 
-        let resolved = resolve_update_password("acct-3", "").expect("blank password must resolve to the stored one");
+        let creds = imap_creds();
+        let target = ImapUpdateTarget {
+            host: &creds.host,
+            port: creds.port,
+            username: &creds.username,
+            smtp_host: &creds.smtp_host,
+            smtp_port: creds.smtp_port,
+            smtp_security: creds.smtp_security,
+            smtp_auth: creds.smtp_auth,
+        };
+        let resolved =
+            resolve_update_password("acct-3", "", &target).expect("blank password must resolve to the stored one");
         assert_eq!(resolved, "app-password");
 
-        let typed = resolve_update_password("acct-3", "freshly-typed").expect("a typed password wins");
+        let typed = resolve_update_password("acct-3", "freshly-typed", &target).expect("a typed password wins");
         assert_eq!(typed, "freshly-typed");
+    }
+
+    #[test]
+    fn blank_password_is_rejected_when_host_username_or_tls_changes() {
+        let _seam = seam_test_lock();
+        let _guard = CRED_STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        bind_credential_db(&db);
+
+        let account = imap_account("acct-sec04", "hello@example.com");
+        let creds = imap_creds();
+        persist_imap_account(&db, &account, &creds).expect("persist should succeed");
+
+        let base = |host, port, username, smtp_host, smtp_port, smtp_security| ImapUpdateTarget {
+            host,
+            port,
+            username,
+            smtp_host,
+            smtp_port,
+            smtp_security,
+            smtp_auth: true,
+        };
+
+        // Redirecting IMAP or SMTP host, changing username, downgrading SMTP
+        // to Plain, or pointing at a non-standard port must refuse password reuse.
+        for bad in [
+            base(
+                "evil.example",
+                creds.port,
+                &creds.username,
+                &creds.smtp_host,
+                creds.smtp_port,
+                creds.smtp_security,
+            ),
+            base(
+                &creds.host,
+                creds.port,
+                &creds.username,
+                "evil.example",
+                creds.smtp_port,
+                creds.smtp_security,
+            ),
+            base(
+                &creds.host,
+                creds.port,
+                "other@example.com",
+                &creds.smtp_host,
+                creds.smtp_port,
+                creds.smtp_security,
+            ),
+            base(
+                &creds.host,
+                creds.port,
+                &creds.username,
+                &creds.smtp_host,
+                creds.smtp_port,
+                SmtpSecurity::Unencrypted,
+            ),
+            base(
+                &creds.host,
+                1993,
+                &creds.username,
+                &creds.smtp_host,
+                creds.smtp_port,
+                creds.smtp_security,
+            ),
+        ] {
+            let err = resolve_update_password("acct-sec04", "", &bad)
+                .expect_err("must not reuse stored password for changed endpoint");
+            assert!(matches!(err, AppError::InvalidInput(_)), "got {err:?}");
+            // Explicitly typing a password still succeeds.
+            assert_eq!(
+                resolve_update_password("acct-sec04", "typed-secret", &bad).expect("typed password"),
+                "typed-secret"
+            );
+        }
+
+        // Switching SMTP 587 <-> 465 or Auto -> ImplicitTls on the same host still works.
+        let same_host_tls = base(
+            &creds.host,
+            creds.port,
+            &creds.username,
+            &creds.smtp_host,
+            587,
+            SmtpSecurity::StartTls,
+        );
+        assert_eq!(
+            resolve_update_password("acct-sec04", "", &same_host_tls).expect("same-host TLS change allowed"),
+            "app-password"
+        );
     }
 
     // ...but a blank password with nothing stored is a user error, not an
@@ -1716,7 +1942,17 @@ mod tests {
         let db = Arc::new(Database::new_for_testing().expect("test db"));
         bind_credential_db(&db);
 
-        let err = resolve_update_password("no-such-account", "")
+        let creds = imap_creds();
+        let target = ImapUpdateTarget {
+            host: &creds.host,
+            port: creds.port,
+            username: &creds.username,
+            smtp_host: &creds.smtp_host,
+            smtp_port: creds.smtp_port,
+            smtp_security: creds.smtp_security,
+            smtp_auth: creds.smtp_auth,
+        };
+        let err = resolve_update_password("no-such-account", "", &target)
             .expect_err("a blank password with no stored credential must fail");
         assert!(
             matches!(err, AppError::InvalidInput(_)),
@@ -1895,6 +2131,46 @@ mod tests {
 
         assert_eq!(secrets_vault::get(service, "feed-1").expect("vault"), None);
         assert!(db.get_account("acc-feeds").expect("get").is_none());
+    }
+
+    #[test]
+    fn remove_account_rejects_unknown_id_and_never_deletes_arbitrary_paths_or_vault_keys() {
+        let _seam = seam_test_lock();
+        let _guard = CRED_STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        keychain::install(Arc::new(keychain::InMemoryKeychain::new()));
+        secrets_vault::reset_for_testing();
+        force_keychain_creds_for_testing(true);
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_data_dir = tmp.path().join("data");
+        let victim_dir = tmp.path().join("victim");
+        let backup_dir = app_data_dir.join("backups");
+        std::fs::create_dir_all(app_data_dir.join("attachments")).expect("attachments");
+        std::fs::create_dir_all(&victim_dir).expect("victim");
+        std::fs::create_dir_all(&backup_dir).expect("backups");
+        std::fs::write(victim_dir.join("keep.txt"), b"important").expect("write victim");
+        std::fs::write(backup_dir.join("keep.db"), b"backup").expect("write backup");
+        secrets_vault::set(KEYRING_SERVICE, "openrouter_api_key", "sk-test-secret").expect("set key");
+
+        for malicious_id in [
+            victim_dir.to_string_lossy().into_owned(),
+            "../backups".to_string(),
+            "openrouter_api_key".to_string(),
+        ] {
+            let err = remove_account(&db, &malicious_id, &app_data_dir)
+                .expect_err("unknown/malicious account_id must be rejected");
+            assert!(matches!(err, AppError::NotFound(_)), "got {err:?}");
+        }
+
+        assert!(victim_dir.join("keep.txt").exists(), "victim dir must survive");
+        assert!(backup_dir.join("keep.db").exists(), "backup dir must survive");
+        assert_eq!(
+            secrets_vault::get(KEYRING_SERVICE, "openrouter_api_key").expect("vault"),
+            Some("sk-test-secret".to_string()),
+            "non-account vault entry must survive"
+        );
+        force_keychain_creds_for_testing(false);
     }
 
     #[test]

@@ -987,8 +987,11 @@ impl OutlookClient {
                     }
                     problem
                 }
-                Err(error) if is_retryable_transport_error(&error) => error.to_string(),
-                Err(error) => return Err(error.into()),
+                // Strip the pre-authenticated upload URL (which carries an
+                // auth token in its query string) before logging or returning
+                // the transport error.
+                Err(error) if is_retryable_transport_error(&error) => error.without_url().to_string(),
+                Err(error) => return Err(error.without_url().into()),
             };
 
             failures += 1;
@@ -1012,7 +1015,8 @@ impl OutlookClient {
         let failure = match cancelled {
             Ok(response) if response.status().is_success() => return,
             Ok(response) => format!("HTTP {}", response.status().as_u16()),
-            Err(e) => e.to_string(),
+            // Strip the pre-authenticated upload URL before logging.
+            Err(e) => e.without_url().to_string(),
         };
         crate::services::logger::log(
             "debug",

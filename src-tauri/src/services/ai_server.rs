@@ -197,6 +197,19 @@ pub fn plan_server_settings(
     previously_disclosed: Option<&str>,
     in_app_supported: bool,
 ) -> Result<ServerSettingsPlan> {
+    plan_server_settings_with_previous(input, previously_disclosed, None, in_app_supported)
+}
+
+/// Variant of [`plan_server_settings`] that also checks `previous_base_url`:
+/// when the origin (scheme, host, port) changes and the caller left `api_key`
+/// blank, the previous server's stored API key is cleared rather than silently
+/// forwarded to the new server.
+pub fn plan_server_settings_with_previous(
+    input: &ServerSettingsInput,
+    previously_disclosed: Option<&str>,
+    previous_base_url: Option<&str>,
+    in_app_supported: bool,
+) -> Result<ServerSettingsPlan> {
     let base_url = crate::services::ai::normalize_ai_base_url(&input.base_url)?;
     let (host, loopback) = crate::services::ai::ai_base_url_host(&base_url)
         .ok_or_else(|| AppError::InvalidInput("The server URL has no host.".to_string()))?;
@@ -212,6 +225,11 @@ pub fn plan_server_settings(
         Some(host)
     };
 
+    let origin = |url: &str| url::Url::parse(url).ok().map(|u| u.origin());
+    let origin_changed = previous_base_url
+        .and_then(origin)
+        .is_some_and(|prev_origin| Some(prev_origin) != origin(&base_url));
+
     let new_key = input.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
     let key = match (new_key, input.clear_api_key) {
         (Some(_), true) => {
@@ -221,6 +239,7 @@ pub fn plan_server_settings(
         }
         (Some(k), false) => KeyChange::Set(k.to_string()),
         (None, true) => KeyChange::Clear,
+        (None, false) if origin_changed => KeyChange::Clear,
         (None, false) => KeyChange::Keep,
     };
 
@@ -475,6 +494,37 @@ mod plan_tests {
             KeyChange::Set("sk-local".to_string())
         );
         assert_eq!(plan_server_settings(&blank, None, true).unwrap().key, KeyChange::Keep);
+    }
+
+    #[test]
+    fn changing_server_origin_clears_stored_key_instead_of_forwarding_it() {
+        let blank_new_host = ServerSettingsInput {
+            api_key: None,
+            disclosure_accepted_host: Some("other.example.net".to_string()),
+            ..input("https://other.example.net/v1")
+        };
+        let plan = plan_server_settings_with_previous(
+            &blank_new_host,
+            Some("llm.example.com"),
+            Some("https://llm.example.com/v1"),
+            true,
+        )
+        .expect("plan");
+        assert_eq!(plan.key, KeyChange::Clear);
+
+        // Changing only the path on the same origin keeps the stored key.
+        let same_origin_new_path = ServerSettingsInput {
+            api_key: None,
+            ..input("https://llm.example.com/v2")
+        };
+        let same_plan = plan_server_settings_with_previous(
+            &same_origin_new_path,
+            Some("llm.example.com"),
+            Some("https://llm.example.com/v1"),
+            true,
+        )
+        .expect("same origin plan");
+        assert_eq!(same_plan.key, KeyChange::Keep);
     }
 
     #[test]

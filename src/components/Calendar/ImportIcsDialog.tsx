@@ -1,4 +1,3 @@
-import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '@/components/common/Modal';
@@ -33,7 +32,10 @@ export function ImportIcsDialog({ choices, initialAccountId, onClose, onImported
   const [accountId, setAccountId] = useState(
     () => (choices.find((c) => c.account.id === initialAccountId) ?? choices[0]).account.id,
   );
-  const [path, setPath] = useState<string | null>(null);
+  // Monotonic token incremented each time the user picks a file in Rust so
+  // re-picking a file with the same name still triggers a fresh preview.
+  const [pickedFile, setPickedFile] = useState<{ token: number; name: string } | null>(null);
+  const pickSeqRef = useRef(0);
   const [preview, setPreview] = useState<IcsImportPreview | null>(null);
   const [isReading, setIsReading] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -51,13 +53,13 @@ export function ImportIcsDialog({ choices, initialAccountId, onClose, onImported
 
   // A new file or account asks for a new preview; an older answer is dropped.
   useEffect(() => {
-    if (!path) return;
+    if (!pickedFile) return;
     const reqId = ++previewReqRef.current;
     setIsReading(true);
     setPreview(null);
     setError(null);
     api
-      .previewIcsImport(accountId, path, timeZone)
+      .previewIcsImport(accountId, timeZone)
       .then((result) => {
         if (reqId === previewReqRef.current) setPreview(result);
       })
@@ -67,12 +69,14 @@ export function ImportIcsDialog({ choices, initialAccountId, onClose, onImported
       .finally(() => {
         if (reqId === previewReqRef.current) setIsReading(false);
       });
-  }, [path, accountId, timeZone]);
+  }, [pickedFile, accountId, timeZone]);
 
   const chooseFile = async () => {
     try {
-      const picked = await openFileDialog({ multiple: false, filters: [{ name: 'iCalendar', extensions: ['ics'] }] });
-      if (typeof picked === 'string') setPath(picked);
+      const picked = await api.pickIcsFile();
+      if (typeof picked === 'string' && picked.length > 0) {
+        setPickedFile({ token: ++pickSeqRef.current, name: picked });
+      }
     } catch (e) {
       fail(e, accountId);
     }
@@ -93,12 +97,12 @@ export function ImportIcsDialog({ choices, initialAccountId, onClose, onImported
   const busy = isReading || isImporting;
 
   const runImport = async () => {
-    if (!path || busy || importable === 0) return;
+    if (!pickedFile || busy || importable === 0) return;
     setIsImporting(true);
     setError(null);
     addLog('info', 'sync', 'Importing calendar file');
     try {
-      const result = await api.importIcs(accountId, path, timeZone);
+      const result = await api.importIcs(accountId, timeZone);
       addLog(
         'success',
         'sync',
@@ -217,7 +221,7 @@ export function ImportIcsDialog({ choices, initialAccountId, onClose, onImported
               disabled={isImporting}
               className="px-3 py-1.5 text-sm border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50 disabled:opacity-50"
             >
-              {path ? t('calendar:import.chooseAnother') : t('calendar:import.choose')}
+              {pickedFile ? t('calendar:import.chooseAnother') : t('calendar:import.choose')}
             </button>
             {preview && (
               <span className="min-w-0 text-xs text-gray-500 break-all">
@@ -226,7 +230,7 @@ export function ImportIcsDialog({ choices, initialAccountId, onClose, onImported
             )}
           </div>
 
-          {!path && <p className="text-sm text-gray-500">{t('calendar:import.noFile')}</p>}
+          {!pickedFile && <p className="text-sm text-gray-500">{t('calendar:import.noFile')}</p>}
           {isReading && <p className="text-sm text-gray-500">{t('calendar:import.loading')}</p>}
           {preview && preview.items.length === 0 && (
             <p className="text-sm text-gray-500">{t('calendar:import.empty')}</p>

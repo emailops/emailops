@@ -86,6 +86,39 @@ impl Database {
         Ok(items)
     }
 
+    /// Lenses visible to `account_id`: global lenses (`account_id IS NULL`)
+    /// plus lenses scoped to `account_id`, with `row_count` counting ONLY rows
+    /// belonging to `account_id`. Used by chat tools so cross-account lenses
+    /// and foreign row counts are never exposed.
+    pub fn list_lenses_for_account(&self, account_id: &str) -> Result<Vec<LensSummary>> {
+        let conn = self.reader();
+        let mut stmt = conn.prepare(
+            "SELECT l.id, l.name, l.icon, l.template_key, l.account_id, l.is_enabled, \
+                    l.sort_order, l.prompt_version, \
+                    (SELECT COUNT(*) FROM lens_rows r JOIN emails e ON e.id = r.email_id \
+                     WHERE r.lens_id = l.id AND r.account_id = ?1 AND r.status = 'ok' AND e.is_deleted = 0) AS row_count \
+             FROM lenses l \
+             WHERE l.account_id IS NULL OR l.account_id = ?1 \
+             ORDER BY l.sort_order ASC, l.created_at ASC",
+        )?;
+        let items = stmt
+            .query_map(params![account_id], |row| {
+                Ok(LensSummary {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    icon: row.get(2)?,
+                    template_key: row.get(3)?,
+                    account_id: row.get(4)?,
+                    is_enabled: row.get::<_, i64>(5)? != 0,
+                    sort_order: row.get(6)?,
+                    prompt_version: row.get(7)?,
+                    row_count: row.get(8)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(items)
+    }
+
     pub fn get_lens(&self, lens_id: &str) -> Result<Lens> {
         let conn = self.reader();
         let sql = format!("SELECT {LENS_COLS} FROM lenses WHERE id = ?1");
@@ -289,6 +322,19 @@ impl Database {
         )
     }
 
+    /// Returns rows for a Lens with overrides merged, restricted strictly to
+    /// rows belonging to `account_id`. Used by account-scoped chat tools.
+    pub fn get_lens_rows_for_account(
+        &self,
+        lens_id: &str,
+        account_id: &str,
+        sort: Option<&SortSpec>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<LensRowsPage> {
+        self.get_lens_rows_scoped(lens_id, Some(account_id), sort, &[], limit, offset)
+    }
+
     /// Returns rows for a Lens with overrides merged. See
     /// [`Self::get_lens_rows_filtered`].
     pub fn get_lens_rows(
@@ -341,6 +387,18 @@ impl Database {
     pub fn get_lens_rows_filtered(
         &self,
         lens_id: &str,
+        sort: Option<&SortSpec>,
+        filters: &[ColumnFilter],
+        limit: i64,
+        offset: i64,
+    ) -> Result<LensRowsPage> {
+        self.get_lens_rows_scoped(lens_id, None, sort, filters, limit, offset)
+    }
+
+    fn get_lens_rows_scoped(
+        &self,
+        lens_id: &str,
+        account_id: Option<&str>,
         sort: Option<&SortSpec>,
         filters: &[ColumnFilter],
         limit: i64,
@@ -405,6 +463,10 @@ impl Database {
             binds.push(path.clone().into());
         }
         let mut filter_sql = String::new();
+        if let Some(acct) = account_id {
+            binds.push(acct.to_string().into());
+            filter_sql.push_str(&format!(" AND r.account_id = ?{}", binds.len()));
+        }
         for f in filters.iter().filter(|f| schema_cols.iter().any(|(k, _)| k == &f.key)) {
             // `f.key` is whitelisted against the schema above.
             let value = effective_value_sql(&f.key);

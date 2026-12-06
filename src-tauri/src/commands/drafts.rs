@@ -117,7 +117,7 @@ pub async fn save_draft(state: State<'_, AppState>, app: AppHandle, req: SaveDra
             }
             _ => Vec::new(),
         };
-        emails::check_webview_draft_attachments(requested, &existing)?;
+        emails::check_webview_draft_attachments(&req.account_id, requested, &existing)?;
     }
 
     let input = emails::ComposeInput {

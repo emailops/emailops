@@ -24,13 +24,12 @@ vi.mock('@/hooks/useFormatters', () => ({
   }),
 }));
 const api = vi.hoisted(() => ({
+  pickIcsFile: vi.fn(),
   previewIcsImport: vi.fn(),
   importIcs: vi.fn(),
   currentPlatform: vi.fn(() => ''),
 }));
 vi.mock('@/lib/api', () => api);
-const dialog = vi.hoisted(() => ({ open: vi.fn() }));
-vi.mock('@tauri-apps/plugin-dialog', () => dialog);
 
 import type { CreateAccountChoice } from '@/lib/calendarAccounts';
 import { useLogStore } from '@/stores/logStore';
@@ -88,7 +87,7 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  dialog.open.mockResolvedValue('/tmp/agenda.ics');
+  api.pickIcsFile.mockResolvedValue('agenda.ics');
   api.previewIcsImport.mockResolvedValue(preview);
   useLogStore.setState({ entries: [] } as never);
 });
@@ -123,7 +122,7 @@ function pickAccount(email: string) {
 describe('ImportIcsDialog', () => {
   it('opens_the_picker_once_on_mount', async () => {
     await render();
-    expect(dialog.open).toHaveBeenCalledTimes(1);
+    expect(api.pickIcsFile).toHaveBeenCalledTimes(1);
   });
 
   it('opens_the_picker_once_under_strict_mode', async () => {
@@ -134,15 +133,15 @@ describe('ImportIcsDialog', () => {
         </StrictMode>,
       );
     });
-    expect(dialog.open).toHaveBeenCalledTimes(1);
+    expect(api.pickIcsFile).toHaveBeenCalledTimes(1);
   });
 
   it('keeps_the_choose_button_and_skips_the_preview_when_the_picker_is_cancelled', async () => {
-    dialog.open.mockResolvedValue(null);
+    api.pickIcsFile.mockResolvedValue(null);
     await render();
     expect(api.previewIcsImport).not.toHaveBeenCalled();
     await act(async () => button('calendar:import.choose').click());
-    expect(dialog.open).toHaveBeenCalledTimes(2);
+    expect(api.pickIcsFile).toHaveBeenCalledTimes(2);
   });
 
   it('shows_each_item_with_its_status', async () => {
@@ -155,14 +154,14 @@ describe('ImportIcsDialog', () => {
     expect(text).toContain('Event c');
     expect(text).toContain('calendar:import.reason.outlookRecurrence (FREQ=HOURLY)');
     expect(button('calendar:import.importN').textContent).toBe('calendar:import.importN|1');
-    expect(api.previewIcsImport).toHaveBeenCalledWith('work', '/tmp/agenda.ics', expect.any(String));
+    expect(api.previewIcsImport).toHaveBeenCalledWith('work', expect.any(String));
   });
 
   it('changing_account_requests_a_new_preview', async () => {
     await render();
     await pickAccount('home@mail.example');
     expect(api.previewIcsImport).toHaveBeenCalledTimes(2);
-    expect(api.previewIcsImport).toHaveBeenLastCalledWith('home', '/tmp/agenda.ics', expect.any(String));
+    expect(api.previewIcsImport).toHaveBeenLastCalledWith('home', expect.any(String));
   });
 
   it('import_button_disabled_when_nothing_importable', async () => {
@@ -180,7 +179,7 @@ describe('ImportIcsDialog', () => {
     });
     await render();
     await act(async () => button('calendar:import.importN').click());
-    expect(api.importIcs).toHaveBeenCalledWith('work', '/tmp/agenda.ics', expect.any(String));
+    expect(api.importIcs).toHaveBeenCalledWith('work', expect.any(String));
     const text = document.body.textContent ?? '';
     expect(text).toContain('calendar:import.summary.imported|1');
     expect(text).toContain('Event d');

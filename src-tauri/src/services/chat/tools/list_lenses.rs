@@ -34,24 +34,26 @@ impl Tool for ListLensesTool {
     }
 
     async fn execute(&self, ctx: &ToolCtx<'_>, _args: Value) -> Result<ToolOutput, ToolError> {
-        Ok(ToolOutput::text(match lenses::list_lenses(ctx.db) {
-            Ok(items) if items.is_empty() => "No lenses defined.".to_string(),
-            Ok(items) => {
-                let mut out = String::new();
-                for l in &items {
-                    out.push_str(&format!(
-                        "- id={} name=\"{}\" icon={} enabled={} rows={}\n",
-                        l.id,
-                        l.name,
-                        l.icon.as_deref().unwrap_or("-"),
-                        l.is_enabled,
-                        l.row_count,
-                    ));
+        Ok(ToolOutput::text(
+            match lenses::list_lenses_for_account(ctx.db, ctx.account_id) {
+                Ok(items) if items.is_empty() => "No lenses defined.".to_string(),
+                Ok(items) => {
+                    let mut out = String::new();
+                    for l in &items {
+                        out.push_str(&format!(
+                            "- id={} name=\"{}\" icon={} enabled={} rows={}\n",
+                            l.id,
+                            l.name,
+                            l.icon.as_deref().unwrap_or("-"),
+                            l.is_enabled,
+                            l.row_count,
+                        ));
+                    }
+                    out
                 }
-                out
-            }
-            Err(e) => format!("Lens list error: {}", e),
-        }))
+                Err(e) => format!("Lens list error: {}", e),
+            },
+        ))
     }
 }
 
@@ -88,5 +90,82 @@ mod tests {
         };
         let out = ListLensesTool.execute(&ctx, serde_json::json!({})).await.unwrap();
         assert_eq!(out.text, "No lenses defined.");
+    }
+
+    #[tokio::test]
+    async fn excludes_lenses_scoped_to_other_accounts_and_foreign_row_counts() {
+        use crate::models::lens::{CreateLensInput, LensColumn, LensColumnType, LensSchema, LensScope};
+        let db = Arc::new(Database::new_for_testing().expect("db"));
+        db.set_preference("lenses_enabled", "true").unwrap();
+        for (id, addr) in [("acc-a", "a@example.com"), ("acc-b", "b@example.com")] {
+            db.connection()
+                .execute(
+                    "INSERT INTO accounts (id, provider, email, name, created_at) VALUES (?1, 'gmail', ?2, ?1, 0)",
+                    rusqlite::params![id, addr],
+                )
+                .unwrap();
+        }
+        let email_b = crate::services::attachments::tests::make_email("acc-b", "e-b-1", "hr@corp.example", "Salary");
+        db.insert_email(&email_b).unwrap();
+
+        let schema = LensSchema {
+            columns: vec![LensColumn {
+                key: "note".into(),
+                label: "Note".into(),
+                column_type: LensColumnType::Text,
+                required: false,
+                enum_values: None,
+                description: String::new(),
+                is_unique_key: false,
+            }],
+        };
+        let foreign = db
+            .create_lens(&CreateLensInput {
+                name: "Private B".into(),
+                icon: None,
+                template_key: None,
+                account_id: Some("acc-b".into()),
+                scope: LensScope::default(),
+                schema: schema.clone(),
+                prompt_text: "Extract".into(),
+                model_provider: None,
+                model_name: None,
+            })
+            .unwrap();
+        let global = db
+            .create_lens(&CreateLensInput {
+                name: "Shared Global".into(),
+                icon: None,
+                template_key: None,
+                account_id: None,
+                scope: LensScope::default(),
+                schema,
+                prompt_text: "Extract".into(),
+                model_provider: None,
+                model_name: None,
+            })
+            .unwrap();
+        db.upsert_lens_row(&global.id, "e-b-1", "acc-b", r#"{"note":"secret"}"#, 1, 100, "ok", None)
+            .unwrap();
+
+        let ctx = ToolCtx {
+            db: &db,
+            account_id: "acc-a",
+            categories: &[],
+            page: None,
+        };
+        let out = ListLensesTool.execute(&ctx, serde_json::json!({})).await.unwrap();
+        assert!(!out.text.contains(&foreign.id), "must hide foreign lens: {}", out.text);
+        assert!(!out.text.contains("Private B"), "must hide foreign name: {}", out.text);
+        assert!(
+            out.text.contains(&format!("id={} name=\"Shared Global\"", global.id)),
+            "global lens remains visible: {}",
+            out.text
+        );
+        assert!(
+            out.text.contains("rows=0"),
+            "global lens must not count foreign account rows: {}",
+            out.text
+        );
     }
 }

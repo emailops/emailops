@@ -226,6 +226,7 @@ macro_rules! app_commands {
             commands::calendar::rsvp_calendar_invite,
             commands::calendar::add_invite_to_calendar,
             commands::calendar::sync_calendar_now,
+            commands::calendar::pick_ics_file,
             commands::calendar::preview_ics_import,
             commands::calendar::import_ics,
             commands::calendar::list_calendar_feeds,
@@ -578,6 +579,7 @@ pub fn run() {
                 resolved.source,
                 default_data_dir.clone(),
             ));
+            app.manage(commands::calendar::IcsImportState::new());
             let app_data_dir = resolved.path;
             eprintln!(
                 "[startup] [{:.0}ms] app_data_dir resolved: {}",

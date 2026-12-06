@@ -465,16 +465,25 @@ impl AiService {
         if let Some(key) = Self::env_openrouter_api_key() {
             return Ok(key);
         }
-        if Self::use_dev_ai_keys() {
+        Self::load_openrouter_api_key_from(db, Self::use_dev_ai_keys())
+    }
+
+    pub(crate) fn load_openrouter_api_key_from(db: &Database, dev: bool) -> Result<String> {
+        if dev {
             return db
                 .get_preference(OPENROUTER_DEV_KEY_PREF)?
                 .ok_or_else(|| AppError::AiError("OpenRouter API key not configured".to_string()));
         }
 
-        let api_key_id = db
+        // Treat `openrouter_api_key_id` strictly as a presence marker and
+        // always look up the constant `OPENROUTER_KEY_ID` in the vault. Reading
+        // the vault account name from `user_preferences` would allow a tampered
+        // preference to pull another secret (e.g. an OAuth token) out of the
+        // shared `"emailops"` vault namespace.
+        let _configured = db
             .get_preference("openrouter_api_key_id")?
             .ok_or_else(|| AppError::AiError("OpenRouter API key not configured".to_string()))?;
-        super::secrets_vault::get(KEYRING_SERVICE, &api_key_id)?
+        super::secrets_vault::get(KEYRING_SERVICE, OPENROUTER_KEY_ID)?
             .ok_or_else(|| AppError::AiError("OpenRouter API key not configured".to_string()))
     }
 
@@ -958,8 +967,13 @@ impl AiService {
                 "Choose a chat model for the server.".to_string(),
             ));
         }
-        let previous = ai_server::load_server_settings(db)?.disclosed_host;
-        let plan = ai_server::plan_server_settings(server_input, previous.as_deref(), in_app_embeddings_supported())?;
+        let previous = ai_server::load_server_settings(db)?;
+        let plan = ai_server::plan_server_settings_with_previous(
+            server_input,
+            previous.disclosed_host.as_deref(),
+            previous.base_url.as_deref(),
+            in_app_embeddings_supported(),
+        )?;
 
         let mut server_embedding = None;
         let embedding_model = input.embedding_model.as_deref().unwrap_or_default().trim();
@@ -3363,5 +3377,30 @@ mod server_provider_tests {
             })
             .collect();
         assert_eq!(auth, vec![Some("Bearer sk-server".to_string()), None]);
+    }
+
+    #[test]
+    fn openrouter_key_lookup_cannot_be_redirected_to_another_vault_secret() {
+        let _guard = crate::services::events::seam_test_lock();
+        crate::services::secrets_vault::reset_for_testing();
+        let _kc = crate::services::keychain::install_for_testing();
+        let db = db();
+
+        // Store an OAuth token under an account_id in the shared `"emailops"`
+        // vault namespace and tamper with `openrouter_api_key_id` to point at it.
+        crate::services::secrets_vault::set(KEYRING_SERVICE, "acct-oauth-1", r#"{"access_token":"secret-oauth"}"#)
+            .expect("vault set");
+        db.set_preference("openrouter_api_key_id", "acct-oauth-1")
+            .expect("pref set");
+
+        // Must NOT return the OAuth token — `OPENROUTER_KEY_ID` is not set.
+        assert!(AiService::load_openrouter_api_key_from(&db, false).is_err());
+
+        // When `OPENROUTER_KEY_ID` IS set, only that entry is returned.
+        crate::services::secrets_vault::set(KEYRING_SERVICE, OPENROUTER_KEY_ID, "sk-or-real").expect("vault set");
+        assert_eq!(
+            AiService::load_openrouter_api_key_from(&db, false).expect("real key"),
+            "sk-or-real"
+        );
     }
 }
