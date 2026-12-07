@@ -99,6 +99,14 @@ body {
 .ProseMirror p {
   margin: 0.25rem 0;
 }
+/* Pasted `<pre>` / code blocks must wrap like the reading pane (`EmailHtmlFrame`)
+ * instead of staying `white-space: pre` and pushing the composer wider than the pane. */
+.ProseMirror pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+  max-width: 100%;
+}
 /* Tables in the composer. Preflight collapses every table and zeroes every
  * border, so a table written elsewhere would show as loose text. `separate`
  * restores the browser default (the table's own inline style still wins),

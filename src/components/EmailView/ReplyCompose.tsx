@@ -744,7 +744,7 @@ export function ReplyCompose({
 
   return (
     <div
-      className={`mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4 ${fileOver ? 'ring-2 ring-primary-500' : ''}`}
+      className={`mt-4 min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-4 ${fileOver ? 'ring-2 ring-primary-500' : ''}`}
       onKeyDownCapture={handleSendKey}
       {...dropProps}
     >
