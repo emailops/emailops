@@ -7,6 +7,7 @@
     "src-tauri/src/services/thread_reader.rs::body_headings_do_not_pose_as_message_headings": "Un cuerpo con encabezados Markdown propios se copia tal cual y no se confunde con el encabezado numerado del mensaje.",
     "src-tauri/src/services/thread_reader.rs::a_long_thread_is_never_cut": "Un hilo de 40 mensajes largos se copia entero: ni mensajes omitidos ni textos recortados.",
     "src-tauri/src/services/thread_reader.rs::thread_markdown_lists_the_attachments_recorded_for_a_message": "El Markdown del hilo lista los adjuntos registrados en la base de datos para cada mensaje.",
+    "src-tauri/src/services/thread_reader.rs::a_message_whose_body_is_not_downloaded_is_marked_as_a_preview": "Un mensaje cuyo cuerpo no está descargado se copia desde su vista previa y lo dice, para que no pase por el mensaje completo.",
     "src-tauri/src/services/thread_reader.rs::thread_markdown_errors_for_an_unknown_thread": "Pedir el Markdown de un hilo que no existe devuelve un error de no encontrado.",
     "src-tauri/src/services/thread_reader.rs::thread_markdown_is_scoped_to_its_account": "El Markdown de un hilo solo se obtiene desde su cuenta, nunca desde otra."
   },

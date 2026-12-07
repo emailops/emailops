@@ -315,24 +315,34 @@ pub fn thread_new_content(
 }
 
 /// A whole thread as Markdown ([`render_thread_markdown`]), never cut: what
-/// the email menu copies for another app.
+/// the email menu copies for another app. A message whose body is not stored
+/// is read from its list preview and says so, so the copy never passes a
+/// preview off as the message.
 pub fn thread_markdown(db: &Database, account_id: &str, thread_id: &str) -> crate::models::error::Result<String> {
-    let messages = load_thread(db, account_id, thread_id)?;
-    if messages.is_empty() {
+    let emails = db.get_thread(account_id, thread_id)?;
+    if emails.is_empty() {
         return Err(crate::models::error::AppError::NotFound(format!(
             "thread {thread_id} for account {account_id}"
         )));
     }
+    let mut messages = Vec::with_capacity(emails.len());
     let mut attachments = HashMap::new();
-    for m in &messages {
+    for e in &emails {
+        messages.push(ThreadMessage::from_email(e, db.get_email_body(&e.id)?));
         let names: Vec<String> = db
-            .get_email_attachment_metas(&m.id)?
+            .get_email_attachment_metas(&e.id)?
             .into_iter()
             .map(|a| a.filename)
             .collect();
-        attachments.insert(m.id.clone(), names);
+        attachments.insert(e.id.clone(), names);
     }
-    let read = read_thread(&messages, &ReadOptions::budget(usize::MAX));
+    let mut read = read_thread(&messages, &ReadOptions::budget(usize::MAX));
+    for (m, source) in read.messages.iter_mut().zip(&messages) {
+        if source.body.trim().is_empty() && !m.text.is_empty() {
+            m.text
+                .push_str("\n\n(preview only: the body of this message is not downloaded)");
+        }
+    }
     Ok(render_thread_markdown(&read, &attachments))
 }
 
@@ -701,6 +711,19 @@ mod tests {
         assert!(!text.contains('…'), "a message was cut");
         assert!(!text.contains("omitted"), "messages were omitted");
         assert!(text.chars().count() > 40 * 1_900, "{}", text.chars().count());
+    }
+
+    #[test]
+    fn a_message_whose_body_is_not_downloaded_is_marked_as_a_preview() {
+        let db = Database::new_for_testing().unwrap();
+        seed_message(&db, "acct", "m1", 100, "The release notes are attached for review.");
+        seed_message(&db, "acct", "m2", 200, "");
+        let text = thread_markdown(&db, "acct", "long").unwrap();
+        assert!(
+            text.ends_with("UTC\n\nsnip\n\n(preview only: the body of this message is not downloaded)\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("(preview only").count(), 1, "{text}");
     }
 
     #[test]
