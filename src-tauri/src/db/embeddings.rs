@@ -4,20 +4,36 @@ use crate::db::Database;
 use crate::models::error::{AppError, Result};
 use rusqlite::params;
 
-/// Dimension of the `vec_emails` index (`float[768]`, migration V001). A
-/// vector of any other size cannot be stored in it.
+/// Dimension the `vec_emails` / `vec_memory_facts` / `vec_help_docs` indexes
+/// are built at by default, and the size the in-app and Ollama embedding
+/// models produce. A remote model validated with another size rebuilds the
+/// indexes at that size (see [`Database::rebuild_vector_index`]).
 pub const EMAIL_EMBEDDING_DIM: usize = 768;
 
-/// Refuse a chunk list the `vec_emails` index cannot hold, before anything is
-/// written.
-fn check_email_embeddings(embeddings: &[Vec<f32>]) -> Result<()> {
+/// Preference holding the dimension the vector indexes are built at. A
+/// validated embedding model with another size rewrites it and the indexes
+/// are rebuilt to match, so every stored vector fits the tables.
+pub const INDEX_DIM_PREF: &str = "email_index_dim";
+
+/// The dimension the vector indexes accept vectors of.
+pub fn email_index_dim(db: &Database) -> Result<usize> {
+    Ok(db
+        .get_preference(INDEX_DIM_PREF)?
+        .and_then(|raw| raw.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(EMAIL_EMBEDDING_DIM))
+}
+
+/// Refuse a chunk list the `vec_emails` index cannot hold, before anything
+/// is written.
+fn check_email_embeddings(embeddings: &[Vec<f32>], dim: usize) -> Result<()> {
     if embeddings.is_empty() {
         return Err(AppError::AiError("No embedding vectors to store".to_string()));
     }
-    if let Some(bad) = embeddings.iter().find(|e| e.len() != EMAIL_EMBEDDING_DIM) {
+    if let Some(bad) = embeddings.iter().find(|e| e.len() != dim) {
         return Err(AppError::AiError(format!(
-            "The embedding model returned {}-dimension vectors; the email index needs {EMAIL_EMBEDDING_DIM}. \
-             Choose a {EMAIL_EMBEDDING_DIM}-dimension embedding model in Settings → AI.",
+            "The embedding model returned {}-dimension vectors; the email index needs {dim}. \
+             Choose a {dim}-dimension embedding model in Settings → AI.",
             bad.len()
         )));
     }
@@ -84,7 +100,8 @@ impl Database {
         model: &str,
         content_hash: &str,
     ) -> Result<()> {
-        check_email_embeddings(embeddings)?;
+        let dim = email_index_dim(self)?;
+        check_email_embeddings(embeddings, dim)?;
         let conn = self.connection();
         let now = chrono::Utc::now().timestamp();
         // One transaction: a chunk row without its vector would mark the
@@ -420,6 +437,47 @@ impl Database {
         };
         tx.commit()?;
         Ok(deleted as u32)
+    }
+
+    /// Rebuild the vector indexes (`vec_emails`, `vec_memory_facts`,
+    /// `vec_help_docs`) at `dim`, for an embedding model whose vectors have
+    /// that many floats. All vectors, chunk rows and embedding-model tags go:
+    /// they were made for the old dimension and no longer fit. The email,
+    /// memory and help-docs embed loops re-embed everything on their own,
+    /// which is the reindex the dimension change asks for. All or nothing.
+    pub fn rebuild_vector_index(&self, dim: usize) -> Result<()> {
+        if dim == 0 {
+            return Err(AppError::InvalidInput(
+                "The vector index dimension must be a positive number.".to_string(),
+            ));
+        }
+        let mut conn = self.connection();
+        let tx = conn.transaction()?;
+        for table in ["vec_emails", "vec_memory_facts", "vec_help_docs"] {
+            tx.execute(&format!("DROP TABLE {table}"), [])?;
+            tx.execute(
+                &format!("CREATE VIRTUAL TABLE {table} USING vec0(embedding float[{dim}] distance_metric=cosine)"),
+                [],
+            )?;
+        }
+        // Every existing vector was made for the old dimension: drop the
+        // chunk rows so the embed loops pick all of it up again.
+        tx.execute("DELETE FROM embedding_chunks", [])?;
+        tx.execute("DELETE FROM memory_fact_chunks", [])?;
+        tx.execute("UPDATE help_doc_chunks SET embedding_model = NULL", [])?;
+        // Written on the transaction, not via set_preference: the write
+        // connection is held here, and locking it twice deadlocks.
+        tx.execute(
+            "INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?1, ?2)",
+            params![INDEX_DIM_PREF, dim.to_string()],
+        )?;
+        tx.commit()?;
+        crate::services::logger::log(
+            "info",
+            "embeddings",
+            format!("Rebuilt the vector index at {dim} dimensions for the new embedding model"),
+        );
+        Ok(())
     }
 
     /// Full-text search using FTS5
@@ -1214,6 +1272,59 @@ mod tests {
         assert!(db
             .store_embedding_chunks("e-empty", "acc1", &[Vec::new()], "m", "hash")
             .is_err());
+    }
+
+    // A model validated at another size (e.g. mistral-embed's 1024 floats)
+    // rebuilds the index at that size: the tables accept the new dimension,
+    // every vector made for the old one is dropped with its chunk rows so the
+    // embed loops pick everything up again, and the help-docs tags are reset
+    // the same way.
+    #[test]
+    fn rebuilding_the_vector_index_changes_the_dimension_and_restarts_embedding() {
+        let db = Database::new_for_testing().unwrap();
+        insert_fts_email(&db, "e-1", "acc1", "alice@x.com", "subject", "body", 100);
+        db.connection()
+            .execute(
+                "INSERT INTO help_doc_chunks
+                   (chunk_id, lang, page, section_index, part, anchor, page_title, heading, content, nav_target, created_at, embedding_model)
+                 VALUES ('c1', 'en', 'p', 0, '', '', 't', 'h', 'b', '', 0, 'old-model')",
+                [],
+            )
+            .unwrap();
+        let default_dim = vec![0.1_f32; EMAIL_EMBEDDING_DIM];
+        db.store_embedding_chunks("e-1", "acc1", std::slice::from_ref(&default_dim), "m", "hash")
+            .unwrap();
+        assert_eq!(email_index_dim(&db).unwrap(), EMAIL_EMBEDDING_DIM);
+
+        db.rebuild_vector_index(1024).unwrap();
+
+        assert_eq!(email_index_dim(&db).unwrap(), 1024);
+        assert_eq!(chunk_rows(&db, "e-1"), 0, "the old vectors are gone");
+        assert_eq!(
+            db.count_emails_without_embeddings(Some("acc1"), &[], None).unwrap(),
+            1,
+            "the email is pending for the embed loop again"
+        );
+        let tagged: Option<String> = db
+            .reader()
+            .query_row(
+                "SELECT embedding_model FROM help_doc_chunks WHERE chunk_id = 'c1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tagged, None, "help chunks are re-embedded for the new model");
+
+        let wide = vec![0.2_f32; 1024];
+        db.store_embedding_chunks("e-1", "acc1", std::slice::from_ref(&wide), "m", "hash")
+            .unwrap();
+        assert!(
+            db.store_embedding_chunks("e-1", "acc1", std::slice::from_ref(&default_dim), "m", "hash")
+                .is_err(),
+            "the old dimension no longer fits"
+        );
+        let hits = db.vec_search(&wide, Some("acc1"), None, 10).unwrap();
+        assert_eq!(hits.len(), 1, "search works at the new dimension");
     }
 
     /// Replacing an email's chunks is all or nothing: a failed store keeps

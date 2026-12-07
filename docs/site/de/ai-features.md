@@ -349,8 +349,8 @@ es festlegt. Mit OpenRouter
 geschieht es nur, wenn Sie in dessen Bereich ein **Embedding-Modell** wählen: Der Text jeder
 indizierten E-Mail sowie jeder Suche und Chat-Frage wird dann an OpenRouter gesendet und zählt
 zum Monatsbudget. Ohne Modell ist die semantische Suche aus und es wird nur nach Stichwörtern
-gesucht. Das Modell wird beim Speichern geprüft; eines, das nicht die 768-dimensionalen
-Vektoren liefert, die der Index braucht, wird abgelehnt.
+gesucht. Das Modell wird beim Speichern geprüft; eines, dessen Vektoren eine andere Größe
+haben, baut den Index in dieser Größe neu auf.
 
 <!-- claim:ai-semantic-search-progress -->
 **Einstellungen → KI: Backend & Modelle** zeigt den **E-Mail-Index**: wie viele E-Mails noch auf

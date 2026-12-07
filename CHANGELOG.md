@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No unreleased changes yet.
+### Changed
+
+- **The email index follows the embedding model's vector dimension.** An
+  OpenAI-compatible server or OpenRouter embedding model whose vectors have
+  another size than the index was built for (for example Mistral's
+  `mistral-embed`, 1024 floats) is no longer refused on save: the vector
+  indexes (`vec_emails`, `vec_memory_facts`, `vec_help_docs`) are rebuilt at
+  that size and the email, memory and help-docs embed loops re-embed the whole
+  corpus with the new model. The default size stays 768 (the bundled in-app
+  embedding model's), and a model that fits the current index still saves
+  without a rebuild.
 
 ## [0.7.0] — 2026-12-04
 

@@ -327,8 +327,8 @@ server it happens where its **Email index (Embeddings)** setting says. With Open
 only if you pick an **Embedding Model** in its panel: the text of every email that gets
 indexed, and of every search and chat question, is then sent to OpenRouter and counts against
 the monthly budget. With none picked, semantic search is off and search is keyword-only. The
-model is checked when you save, and one that does not produce the 768-dimension vectors the
-index needs is refused.
+model is checked when you save, and one whose vectors have another size rebuilds the index
+at that size.
 
 <!-- claim:ai-semantic-search-progress -->
 **Settings → AI Backend & Models** shows the **Email index**: how many emails are still waiting to

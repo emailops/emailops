@@ -342,8 +342,8 @@ con OpenAI se hace donde diga su ajuste **Índice de correo (Embeddings)**. Con 
 si eliges un **Modelo de embeddings** en su panel: el texto de cada correo que se indexa, y de
 cada búsqueda y pregunta del chat, se envía entonces a OpenRouter y cuenta para el presupuesto
 mensual. Sin ninguno, la búsqueda semántica está desactivada y solo se busca por palabras
-clave. El modelo se comprueba al guardar, y se rechaza el que no genere los vectores de 768
-dimensiones que necesita el índice.
+clave. El modelo se comprueba al guardar, y el que genere vectores de otro tamaño
+reconstruye el índice con ese tamaño.
 
 <!-- claim:ai-semantic-search-progress -->
 **Ajustes → IA: backend y modelos** muestra el **Índice de correo**: cuántos correos faltan por
