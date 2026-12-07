@@ -132,7 +132,7 @@ async function selectType(type) { await click(`button=${type}`); await sleep(150
 async function selectRange(label) { await click(`button=${label}`); await sleep(1500); }
 
 // ---------- cases ----------
-await click('button*=ulises@emailopslabs.dev'); await sleep(800);
+await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(800);
 const chatWasDocked = await exists('aria/Close chat panel');
 if (chatWasDocked) { await click('aria/Close chat panel'); await sleep(600); }
 await click('button=Tag Board'); await sleep(1800);
@@ -201,7 +201,7 @@ await step('ocultar junk', 'oráculo UI↔BD', 'con "Hide junk messages" el gray
 await step('abrir hilo', 'DOM↔BD', 'pulsar una tarjeta abre el hilo cuyo asunto es el del último mensaje de ese hilo en la BD', async () => {
   const first = await js(() => { const c = document.querySelector('[data-testid="tag-card"]'); return c ? { aid: c.dataset.accountId, tid: c.dataset.threadId } : null; });
   if (!first) return 'FAIL: sin tarjetas';
-  await click('[data-testid="tag-card"]'); await sleep(1500);
+  await js(() => document.querySelector('[data-testid="tag-card"]')?.click()); await sleep(1500);
   const subject = sql(`SELECT subject FROM emails WHERE account_id = ${q(first.aid)} AND thread_id = ${q(first.tid)} AND is_deleted = 0 ORDER BY timestamp DESC, id DESC LIMIT 1`)[0]?.subject;
   const h1 = await js(() => [...document.querySelectorAll('h1')].map((h) => h.textContent.trim()).filter((t) => !/^(EmailOps|Tag Board)$/.test(t))[0] || '');
   const closeBtn = await b.$('main [aria-label="Close"], main button[title="Close"]'); if (await closeBtn.isExisting()) await closeBtn.click(); await sleep(600);
@@ -228,11 +228,11 @@ await step('ocultar bloque y persistencia', 'DOM↔BD', 'Hide this tag quita el 
 });
 
 await step('cambio de cuenta', 'oráculo UI↔BD', 'la cuenta personal y All accounts muestran sus propios bloques por (cuenta, tag)', async () => {
-  await click('button*=ulises@fastmail.com'); await sleep(1800);
+  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@fastmail.com")]'); await sleep(1800);
   const r1 = await compareBlocks('personal', { accountId: personal, tagType: 'company' });
-  await click('button=All accounts'); await sleep(1800);
+  await click('//nav[@data-testid="sidebar-nav"]//button[normalize-space(.)="All accounts"]'); await sleep(1800);
   const r2 = await compareBlocks('all', { accountId: null, tagType: 'company' });
-  await click('button*=ulises@emailopslabs.dev'); await sleep(1200);
+  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1200);
   return ok(r1.ok && r2.ok, `personal: ${r1.summary}; todas: ${r2.summary}`, `personal: ${r1.summary}; todas: ${r2.summary}`);
 });
 
@@ -244,7 +244,11 @@ await step('anchura de bloque', 'DOM', '"Wide blocks" pone menos bloques por fil
   return ok(wide < narrow, `${narrow} por fila estrechos, ${wide} anchos`, `${narrow} estrechos vs ${wide} anchos`);
 });
 
-if (chatWasDocked) { await click('button=Inbox'); await sleep(600); if (await exists('aria/Open chat panel')) await click('aria/Open chat panel'); }
+if (chatWasDocked) {
+  await click('button=Inbox'); await sleep(600);
+  const btns = await b.$$('aria/Open chat panel');
+  if (btns.length) await js((el) => el.click(), btns[0]);
+}
 fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 2));
 console.log(`\n${results.length} casos, ${results.filter((r) => r.status === 'fail').length} fallos, ${results.filter((r) => r.status === 'skip').length} n/a → ${out}`);
 await b.deleteSession().catch(() => {});
