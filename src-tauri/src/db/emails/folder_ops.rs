@@ -50,15 +50,12 @@ fn tables_referencing_emails(conn: &rusqlite::Connection) -> Result<Vec<(String,
 }
 
 /// Tables that store email ids WITHOUT a declared FK (so the dynamic
-/// discovery above cannot see them): the FTS index joins back via its
-/// UNINDEXED `email_id`, and these two bookkeeping tables reference ids
-/// loosely. `chat_messages.referenced_email_ids` (a JSON array) is left
-/// stale on purpose — the renderer treats unknown ids as an empty allowlist.
-const LOOSE_EMAIL_ID_TABLES: &[(&str, &str)] = &[
-    ("emails_fts", "email_id"),
-    ("sync_failed_emails", "email_id"),
-    ("interaction_events", "email_id"),
-];
+/// discovery above cannot see them). `emails_fts` is updated separately by its
+/// synced `rowid` so re-keys stay O(K log N) instead of full-scanning the FTS
+/// table. `chat_messages.referenced_email_ids` (a JSON array) is left stale on
+/// purpose — the renderer treats unknown ids as an empty allowlist.
+const LOOSE_EMAIL_ID_TABLES: &[(&str, &str)] =
+    &[("sync_failed_emails", "email_id"), ("interaction_events", "email_id")];
 
 fn rewrite_email_id_everywhere(tx: &rusqlite::Transaction<'_>, old_id: &str, new_id: &str) -> Result<()> {
     for (table, col) in tables_referencing_emails(tx)? {
@@ -73,6 +70,10 @@ fn rewrite_email_id_everywhere(tx: &rusqlite::Transaction<'_>, old_id: &str, new
             params![new_id, old_id],
         )?;
     }
+    tx.execute(
+        "UPDATE emails_fts SET email_id = ?1 WHERE rowid = (SELECT rowid FROM emails WHERE id = ?1)",
+        params![new_id],
+    )?;
     // A queued reply names its parent twice, and a sent one has dropped its
     // payload. Sending reads the payload, so a stale id there fails the send.
     tx.execute(
@@ -218,6 +219,15 @@ impl Database {
                 params![REKEY_TMP_PREFIX],
             )?;
         }
+        // Keep emails_fts.email_id aligned via the synced rowid (O(K log N)).
+        tx.execute(
+            "UPDATE emails_fts
+             SET email_id = (SELECT e.id FROM emails e WHERE e.rowid = emails_fts.rowid)
+             WHERE rowid IN (
+                 SELECT e.rowid FROM emails e WHERE e.id IN (SELECT new_id FROM temp.uid_rekey)
+             )",
+            [],
+        )?;
         // Outbox rows reference their parent email loosely in both
         // `reply_to_email_id` and `payload.replyToEmailId`; rewrite both
         // through the same two-phase prefix so UID swaps never collide.
@@ -315,6 +325,15 @@ impl Database {
                 params![old_id_prefix, new_id_prefix],
             )?;
         }
+        // Keep emails_fts.email_id aligned via the synced rowid (O(K log N)).
+        tx.execute(
+            "UPDATE emails_fts
+             SET email_id = (SELECT e.id FROM emails e WHERE e.rowid = emails_fts.rowid)
+             WHERE rowid IN (
+                 SELECT e.rowid FROM emails e WHERE e.account_id = ?1 AND e.mailbox = ?2
+             )",
+            params![account_id, new_mailbox],
+        )?;
         // Keep queued/scheduled replies pointing at their renamed parent id.
         tx.execute(
             "UPDATE outbox SET

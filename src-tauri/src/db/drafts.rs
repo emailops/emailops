@@ -39,6 +39,37 @@ fn row_to_draft(row: &rusqlite::Row<'_>) -> rusqlite::Result<Draft> {
     })
 }
 
+fn attachments_for_batch(
+    conn: &Connection,
+    draft_ids: &[String],
+) -> rusqlite::Result<HashMap<String, Vec<DraftAttachment>>> {
+    let mut by_draft: HashMap<String, Vec<DraftAttachment>> = HashMap::new();
+    for chunk in draft_ids.chunks(500) {
+        let placeholders = (1..=chunk.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT id, draft_id, file_path, filename, mime_type
+             FROM draft_attachments
+             WHERE draft_id IN ({placeholders})
+             ORDER BY filename"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            Ok(DraftAttachment {
+                id: row.get(0)?,
+                draft_id: row.get(1)?,
+                file_path: row.get(2)?,
+                filename: row.get(3)?,
+                mime_type: row.get(4)?,
+            })
+        })?;
+        for att in rows {
+            let att = att?;
+            by_draft.entry(att.draft_id.clone()).or_default().push(att);
+        }
+    }
+    Ok(by_draft)
+}
+
 fn attachments_for(conn: &Connection, draft_id: &str) -> rusqlite::Result<Vec<DraftAttachment>> {
     let mut stmt = conn.prepare(
         "SELECT id, draft_id, file_path, filename, mime_type
@@ -205,8 +236,14 @@ impl Database {
         let mut drafts = stmt
             .query_map(params![account_id], row_to_draft)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        for draft in &mut drafts {
-            draft.attachments = attachments_for(&conn, &draft.id)?;
+        if !drafts.is_empty() {
+            let draft_ids: Vec<String> = drafts.iter().map(|d| d.id.clone()).collect();
+            let mut by_draft = attachments_for_batch(&conn, &draft_ids)?;
+            for draft in &mut drafts {
+                if let Some(atts) = by_draft.remove(&draft.id) {
+                    draft.attachments = atts;
+                }
+            }
         }
         Ok(drafts)
     }

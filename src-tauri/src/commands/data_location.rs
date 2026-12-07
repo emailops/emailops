@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, State};
 
+use crate::commands::run_blocking;
 use crate::models::error::{AppError, Result};
 use crate::services::data_move;
 use crate::util::data_location::DataDirSource;
@@ -72,23 +73,31 @@ pub async fn get_data_location(
     state: State<'_, AppState>,
     location: State<'_, DataLocationState>,
 ) -> Result<DataLocationInfo> {
-    let size_bytes =
-        crate::services::storage_stats::collect_storage_stats(&state.app_data_dir, state.db.db_path())?.total_bytes;
-    Ok(DataLocationInfo {
-        supported: !cfg!(any(target_os = "ios", target_os = "android")),
-        path: state.app_data_dir.display().to_string(),
-        default_path: location.default_dir.display().to_string(),
-        is_default: state.app_data_dir == location.default_dir,
-        set_by_env: data_move::ensure_movable(location.source).is_err(),
-        previous_path: state.db.get_preference(data_move::PREVIOUS_LOCATION_PREF)?,
-        size_bytes,
+    let app_data_dir = state.app_data_dir.clone();
+    let db_path = state.db.db_path().to_path_buf();
+    let db = state.db.clone();
+    let default_dir = location.default_dir.clone();
+    let source = location.source;
+    run_blocking(move || {
+        let size_bytes = crate::services::storage_stats::collect_storage_stats(&app_data_dir, &db_path)?.total_bytes;
+        Ok(DataLocationInfo {
+            supported: !cfg!(any(target_os = "ios", target_os = "android")),
+            path: app_data_dir.display().to_string(),
+            default_path: default_dir.display().to_string(),
+            is_default: app_data_dir == default_dir,
+            set_by_env: data_move::ensure_movable(source).is_err(),
+            previous_path: db.get_preference(data_move::PREVIOUS_LOCATION_PREF)?,
+            size_bytes,
+        })
     })
+    .await
 }
 
 /// Forget the "old copy is still at …" note once the user has read it.
 #[tauri::command]
 pub async fn dismiss_previous_data_location(state: State<'_, AppState>) -> Result<()> {
-    state.db.delete_preference(data_move::PREVIOUS_LOCATION_PREF)
+    let db = state.db.clone();
+    run_blocking(move || db.delete_preference(data_move::PREVIOUS_LOCATION_PREF)).await
 }
 
 /// Let the user pick a folder for the data. `None` when the dialog was
@@ -161,8 +170,13 @@ pub async fn move_data_location(
     );
     // A write landing after the snapshot would stay behind in the old copy, and
     // every commit during it restarts the SQLite backup from the first page.
+    // Wait for any in-flight backup to finish before copying the data folder.
     // The app restarts once the move is done, which starts all of it again.
-    crate::services::backup::pause();
+    run_blocking(|| {
+        crate::services::backup::pause_and_wait();
+        Ok(())
+    })
+    .await?;
     state.scheduler.stop();
     let moved = if state.stop_background_work(BACKGROUND_STOP_TIMEOUT).await {
         let db = state.db.clone();

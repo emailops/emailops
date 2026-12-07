@@ -1,5 +1,6 @@
 use super::list_sort::ListSort;
 use super::*;
+use rusqlite::OptionalExtension;
 
 /// How a mailbox view scopes a query, shared by the list and the count so the
 /// two can never describe different sets (the pagination `hasMore` comparison
@@ -167,15 +168,15 @@ impl Database {
         let now = chrono::Utc::now().timestamp();
 
         // The FTS table is not a child of `emails` (no FK), so its stale row is
-        // cleared by hand. `email_id` is UNINDEXED and this delete scans the
-        // whole index, so a new email, with nothing to clear, skips it.
-        let stored: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM emails WHERE id = ?1)",
-            params![email.id],
-            |row| row.get(0),
-        )?;
-        if stored {
-            tx.execute("DELETE FROM emails_fts WHERE email_id = ?1", params![email.id])?;
+        // cleared by hand using its synced rowid (O(log N) instead of a full
+        // FTS scan). A new email has nothing to clear and skips it.
+        let existing_rowid: Option<i64> = tx
+            .query_row("SELECT rowid FROM emails WHERE id = ?1", params![email.id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        if let Some(rid) = existing_rowid {
+            tx.execute("DELETE FROM emails_fts WHERE rowid = ?1", params![rid])?;
         }
         // UPSERT, not `INSERT OR REPLACE` — see the statement in
         // `batch.rs::insert_emails_batch` for why. Reachable here because the
@@ -236,10 +237,16 @@ impl Database {
             "INSERT OR REPLACE INTO email_bodies (email_id, body) VALUES (?1, ?2)",
             params![email.id, email.body],
         )?;
+        let email_rowid = match existing_rowid {
+            Some(rid) => rid,
+            None => tx.query_row("SELECT rowid FROM emails WHERE id = ?1", params![email.id], |row| {
+                row.get(0)
+            })?,
+        };
         let body_text = crate::util::html::strip_html_for_fts(&email.body);
         tx.execute(
-            "INSERT INTO emails_fts(email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4)",
-            params![email.id, email.subject, email.sender, body_text],
+            "INSERT INTO emails_fts(rowid, email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![email_rowid, email.id, email.subject, email.sender, body_text],
         )?;
         tx.commit()?;
         Ok(())

@@ -1,5 +1,7 @@
 {
   "title": "Dashboard",
+  "subtitle": "Per-account sync, classification, and AI processing status. Polls every {{seconds}}s.",
+  "loadError": "Failed to load dashboard: {{error}}",
   "loading": "Loading…",
   "noAccounts": "No accounts connected.",
   "storage": {

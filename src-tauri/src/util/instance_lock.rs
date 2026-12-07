@@ -14,6 +14,8 @@
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 /// File name of the lock, inside the app data directory.
 const LOCK_FILE_NAME: &str = "emailops.lock";
@@ -53,7 +55,7 @@ impl std::fmt::Display for LockError {
 /// one file handle is correct here rather than wasteful: the lock must outlive
 /// every other startup step and is only meant to be released by process exit.
 pub struct InstanceLock {
-    _guard: fd_lock::RwLockWriteGuard<'static, File>,
+    guard: Mutex<Option<fd_lock::RwLockWriteGuard<'static, File>>>,
     path: PathBuf,
 }
 
@@ -61,6 +63,15 @@ impl InstanceLock {
     /// Path of the lock file being held. Used by tests and diagnostics.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Explicitly release the OS file lock before spawning a replacement
+    /// process during an in-app relaunch (backup restore / data move), so the
+    /// child never races the parent's exit and exits silently with
+    /// `AlreadyRunning`. Idempotent.
+    pub fn release(&self) {
+        let mut guard = self.guard.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = guard.take();
     }
 }
 
@@ -128,9 +139,25 @@ pub fn acquire(app_data_dir: &Path) -> Result<InstanceLock, LockError> {
     }
 
     Ok(InstanceLock {
-        _guard: guard,
+        guard: Mutex::new(Some(guard)),
         path: lock_path,
     })
+}
+
+/// Like [`acquire`], retrying briefly on `AlreadyRunning` to absorb OS handle
+/// teardown lag when a relaunched process starts right as the previous copy
+/// releases the lock and exits.
+pub fn acquire_with_retry(app_data_dir: &Path, attempts: usize, delay: Duration) -> Result<InstanceLock, LockError> {
+    let total = attempts.max(1);
+    for attempt in 0..total {
+        match acquire(app_data_dir) {
+            Err(LockError::AlreadyRunning) if attempt + 1 < total => {
+                std::thread::sleep(delay);
+            }
+            other => return other,
+        }
+    }
+    Err(LockError::AlreadyRunning)
 }
 
 /// Overwrite the lock file's contents with the current PID.
@@ -219,5 +246,33 @@ mod tests {
             !unavailable.contains("already running"),
             "a real I/O failure must not be reported as a second instance"
         );
+    }
+
+    #[test]
+    fn explicit_release_frees_lock_before_drop() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let first = acquire(tmp.path()).expect("first acquire should succeed");
+        first.release();
+        // Second acquire succeeds immediately even while `first` is still in scope.
+        let _second = acquire(tmp.path()).expect("acquire should succeed after explicit release");
+        // Calling release a second time is a safe no-op.
+        first.release();
+    }
+
+    #[test]
+    fn acquire_with_retry_waits_for_releasing_holder() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let first = acquire(tmp.path()).expect("first acquire should succeed");
+        let dir = tmp.path().to_path_buf();
+
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            first.release();
+        });
+
+        let second = acquire_with_retry(&dir, 10, Duration::from_millis(25))
+            .expect("retry acquire should succeed once holder releases");
+        releaser.join().unwrap();
+        drop(second);
     }
 }
