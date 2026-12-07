@@ -183,6 +183,31 @@ fn is_context_overflow(status: u16, body: &str) -> bool {
     MARKERS.iter().any(|m| body.contains(m))
 }
 
+/// Remove from `request` the optional field a server refused it for, so it can
+/// be sent again without it, and name that field; `None` when the refusal is
+/// not about one. Each call drops at most one field, so retrying until `None`
+/// ends. Pure.
+///
+/// - `temperature`, when the body names it: Anthropic's endpoint refuses any
+///   value below 1 on Claude 4.7 and later models. Servers that take it keep
+///   the low temperature that keeps answers grounded.
+/// - `chat_template_kwargs` (a vLLM/llama-server extension), on any other
+///   400/422: strict servers (Scaleway, Mistral, OpenAI) refuse it.
+fn drop_refused_field(request: &mut OpenRouterChatRequest, status: u16, body: &str) -> Option<&'static str> {
+    if !matches!(status, 400 | 422) || is_context_overflow(status, body) {
+        return None;
+    }
+    if request.temperature.is_some() && body.to_lowercase().contains("temperature") {
+        request.temperature = None;
+        return Some("temperature");
+    }
+    if request.chat_template_kwargs.is_some() {
+        request.chat_template_kwargs = None;
+        return Some("chat_template_kwargs");
+    }
+    None
+}
+
 /// Whether `model` has the shape of an OpenRouter model id (`vendor/model`).
 /// The chat-model preference is shared by every provider, so after a provider
 /// switch it can still hold an in-app or Ollama id, which OpenRouter can only
@@ -946,8 +971,10 @@ impl OpenRouterClient {
     /// returning `false` stops reading and drops the connection, which is how
     /// OpenRouter is told to stop generating.
     ///
-    /// Never retried: by the time a failure shows, part of the reply may
-    /// already be on screen.
+    /// A reply that has started is never retried: part of it may already be
+    /// on screen. A request refused for an optional field it carries (see
+    /// [`drop_refused_field`]) is sent again without it, before anything
+    /// streamed.
     async fn stream_chat(
         &self,
         messages: &[AiMessage],
@@ -957,26 +984,39 @@ impl OpenRouterClient {
         self.ensure_chat_model()?;
         let idle = self.stream_idle_timeout;
         let first_token = self.first_token_timeout.unwrap_or(idle);
-        let send = self
-            .authorized(self.client.post(format!("{}/chat/completions", self.base_url)))
-            .header("Content-Type", "application/json")
-            .json(&self.stream_request(messages, tools))
-            .send();
-        let response = tokio::time::timeout(first_token, send)
-            .await
-            .map_err(|_| stream_stalled(first_token, self.server_name()))?
-            .map_err(|e| AppError::AiError(format!("Failed to connect to {}: {e}", self.server_name())))?;
-
-        if !response.status().is_success() {
+        let mut request = self.stream_request(messages, tools);
+        let response = loop {
+            let send = self
+                .authorized(self.client.post(format!("{}/chat/completions", self.base_url)))
+                .header("Content-Type", "application/json")
+                .json(&request)
+                .send();
+            let response = tokio::time::timeout(first_token, send)
+                .await
+                .map_err(|_| stream_stalled(first_token, self.server_name()))?
+                .map_err(|e| AppError::AiError(format!("Failed to connect to {}: {e}", self.server_name())))?;
+            if response.status().is_success() {
+                break response;
+            }
             let status = response.status().as_u16();
             let error_text = response.text().await.unwrap_or_default();
-            return Err(stream_request_error(
-                status,
-                &error_text,
-                &self.model,
-                self.server_name(),
-            ));
-        }
+            let Some(field) = drop_refused_field(&mut request, status, &error_text) else {
+                return Err(stream_request_error(
+                    status,
+                    &error_text,
+                    &self.model,
+                    self.server_name(),
+                ));
+            };
+            crate::services::logger::log(
+                "debug",
+                "ai",
+                format!(
+                    "{} rejected {field} (HTTP {status}); retrying without it",
+                    self.server_name()
+                ),
+            );
+        };
 
         let mut stream = response.bytes_stream();
         let mut lines = SseLines::default();
@@ -1273,48 +1313,30 @@ impl AIProvider for OpenRouterClient {
         let url = format!("{}/chat/completions", self.base_url);
 
         let mut request = self.chat_request(prompt, &options);
-        let mut response = self.send_chat_request(&url, &request).await?;
-
-        if !response.status().is_success() {
+        let response = loop {
+            let response = self.send_chat_request(&url, &request).await?;
+            if response.status().is_success() {
+                break response;
+            }
             let status = response.status().as_u16();
             let error_text = response.text().await.unwrap_or_default();
-            // Strict OpenAI-compatible servers (e.g. Scaleway, Mistral, OpenAI)
-            // reject the vLLM/llama-server `chat_template_kwargs` field with
-            // HTTP 400/422. Retry once without it so `think: Some(false)` never
-            // breaks servers that do not recognize that extension.
-            if request.chat_template_kwargs.is_some()
-                && matches!(status, 400 | 422)
-                && !is_context_overflow(status, &error_text)
-            {
-                crate::services::logger::log(
-                    "debug",
-                    "ai",
-                    format!(
-                        "{} rejected chat_template_kwargs (HTTP {status}); retrying without it",
-                        self.server_name()
-                    ),
-                );
-                request.chat_template_kwargs = None;
-                response = self.send_chat_request(&url, &request).await?;
-                if !response.status().is_success() {
-                    let retry_status = response.status().as_u16();
-                    let retry_error = response.text().await.unwrap_or_default();
-                    return Err(request_error(
-                        retry_status,
-                        &retry_error,
-                        &self.model,
-                        &format!("{} error (HTTP {retry_status})", self.server_name()),
-                    ));
-                }
-            } else {
+            let Some(field) = drop_refused_field(&mut request, status, &error_text) else {
                 return Err(request_error(
                     status,
                     &error_text,
                     &self.model,
                     &format!("{} error (HTTP {status})", self.server_name()),
                 ));
-            }
-        }
+            };
+            crate::services::logger::log(
+                "debug",
+                "ai",
+                format!(
+                    "{} rejected {field} (HTTP {status}); retrying without it",
+                    self.server_name()
+                ),
+            );
+        };
 
         let body_text = response
             .text()
@@ -3253,6 +3275,187 @@ mod compatible_server_tests {
         let second: serde_json::Value = serde_json::from_slice(&received[1].body).unwrap();
         assert_eq!(first["chat_template_kwargs"], json!({ "enable_thinking": false }));
         assert!(second.get("chat_template_kwargs").is_none());
+    }
+
+    /// The refusal Anthropic's OpenAI-compatible endpoint sends a newer Claude
+    /// model's request that carries a sampling `temperature`.
+    const TEMPERATURE_REFUSED: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":"`temperature` is deprecated for this model."}}"#;
+
+    fn carries_temperature(request: &wiremock::Request) -> bool {
+        serde_json::from_slice::<serde_json::Value>(&request.body).is_ok_and(|body| body.get("temperature").is_some())
+    }
+
+    /// A server that refuses every request carrying `temperature`, as
+    /// Anthropic's does for a newer Claude model, ignores fields it does not
+    /// know, and answers the rest with `reply`.
+    async fn refusing_temperature(reply: ResponseTemplate) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .and(carries_temperature)
+            .respond_with(ResponseTemplate::new(400).set_body_raw(TEMPERATURE_REFUSED, "application/json"))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(reply)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn sent_bodies(server: &MockServer) -> Vec<serde_json::Value> {
+        server
+            .received_requests()
+            .await
+            .expect("recording enabled")
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).expect("a JSON body"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_completion_is_sent_again_without_a_refused_temperature() {
+        let server = refusing_temperature(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{ "message": { "content": "{\"intent\":\"info\"}" }, "finish_reason": "stop" }]
+        })))
+        .await;
+
+        // What the classifier asks for: a fixed temperature and no thinking.
+        let result = compatible(&server)
+            .complete(
+                "classify",
+                CompletionOptions {
+                    temperature: Some(0.0),
+                    max_tokens: Some(1024),
+                    think: Some(false),
+                    json_shape: None,
+                },
+            )
+            .await
+            .expect("a refused temperature is dropped, not fatal");
+
+        assert_eq!(result.text, "{\"intent\":\"info\"}");
+        let bodies = sent_bodies(&server).await;
+        assert_eq!(bodies.len(), 2, "one retry, no more");
+        assert_eq!(bodies[0]["temperature"], json!(0.0));
+        assert!(bodies[1].get("temperature").is_none());
+        assert_eq!(
+            bodies[1]["chat_template_kwargs"],
+            json!({ "enable_thinking": false }),
+            "only the refused field is dropped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chat_turn_is_sent_again_without_a_refused_temperature() {
+        let server = refusing_temperature(ResponseTemplate::new(200).set_body_raw(
+            sse(&[
+                r#"{"choices":[{"delta":{"content":"Bonjour"},"finish_reason":"stop"}]}"#,
+                "[DONE]",
+            ]),
+            "text/event-stream",
+        ))
+        .await;
+
+        let (_tokens, on_token) = recording();
+        let result = compatible(&server)
+            .chat_stream(vec![user("Salut")], on_token)
+            .await
+            .expect("a refused temperature is dropped, not fatal");
+
+        assert_eq!(result.content, "Bonjour");
+        let bodies = sent_bodies(&server).await;
+        assert_eq!(bodies.len(), 2, "one retry, no more");
+        assert!(bodies[0].get("temperature").is_some());
+        assert!(bodies[1].get("temperature").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_temperature_refusal_that_persists_is_reported_after_one_retry() {
+        let server =
+            chat_replying(ResponseTemplate::new(400).set_body_raw(TEMPERATURE_REFUSED, "application/json")).await;
+
+        let result = compatible(&server)
+            .complete(
+                "x",
+                CompletionOptions {
+                    temperature: Some(0.2),
+                    ..CompletionOptions::default()
+                },
+            )
+            .await;
+
+        assert!(
+            matches!(&result, Err(AppError::AiError(m)) if m.contains("HTTP 400") && m.contains("deprecated")),
+            "{result:?}"
+        );
+        assert_eq!(sent_bodies(&server).await.len(), 2, "one retry, no more");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_does_not_name_temperature_is_not_retried() {
+        let server = chat_replying(ResponseTemplate::new(400).set_body_json(json!({
+            "error": { "message": "tools.0.function.parameters: invalid schema" }
+        })))
+        .await;
+
+        let (_tokens, on_token) = recording();
+        let result = compatible(&server).chat_stream(vec![user("x")], on_token).await;
+
+        assert!(
+            matches!(&result, Err(AppError::AiError(m)) if m.contains("HTTP 400") && m.contains("invalid schema")),
+            "{result:?}"
+        );
+        assert_eq!(sent_bodies(&server).await.len(), 1);
+    }
+
+    #[test]
+    fn a_refusal_drops_only_the_optional_field_it_names() {
+        const KWARGS_REFUSED: &str = r#"{"error":{"message":"Extra inputs are not permitted: chat_template_kwargs"}}"#;
+        const OVERFLOW: &str = r#"{"error":{"code":"context_length_exceeded","message":"too long"}}"#;
+        let client =
+            OpenRouterClient::openai_compatible("http://127.0.0.1:1", String::new(), "m".into(), String::new());
+        let both = CompletionOptions {
+            temperature: Some(0.0),
+            think: Some(false),
+            ..CompletionOptions::default()
+        };
+        let temperature_only = CompletionOptions {
+            temperature: Some(0.0),
+            ..CompletionOptions::default()
+        };
+        let neither = CompletionOptions::default();
+        let cases = [
+            (
+                "temperature named",
+                &both,
+                400,
+                TEMPERATURE_REFUSED,
+                Some("temperature"),
+            ),
+            (
+                "422 too",
+                &temperature_only,
+                422,
+                TEMPERATURE_REFUSED,
+                Some("temperature"),
+            ),
+            ("kwargs named", &both, 400, KWARGS_REFUSED, Some("chat_template_kwargs")),
+            ("nothing left to drop", &neither, 400, TEMPERATURE_REFUSED, None),
+            ("unnamed refusal", &temperature_only, 400, KWARGS_REFUSED, None),
+            ("context overflow", &both, 400, OVERFLOW, None),
+            ("rate limit", &both, 429, TEMPERATURE_REFUSED, None),
+        ];
+        for (name, options, status, body, expected) in cases {
+            let mut request = client.chat_request("x", options);
+            assert_eq!(drop_refused_field(&mut request, status, body), expected, "{name}");
+            match expected {
+                Some("temperature") => assert!(request.temperature.is_none(), "{name}"),
+                Some(_) => assert!(request.chat_template_kwargs.is_none(), "{name}"),
+                None => {}
+            }
+        }
     }
 
     #[tokio::test]
