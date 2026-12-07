@@ -124,7 +124,7 @@ export function RichTextEditor({
   }
 
   return (
-    <div className="rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-100">
+    <div className="min-w-0 max-w-full rounded-lg border border-gray-300 bg-white focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-100">
       <Toolbar editor={editor} disabled={disabled} />
       <EditorContent editor={editor} />
     </div>

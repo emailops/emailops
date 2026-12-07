@@ -24,7 +24,9 @@ import * as api from '@/lib/api';
 import {
   type ComposeDraftState,
   canSend,
+  createDebouncedDraftSaver,
   createDraftAutosaver,
+  type DebouncedDraftSaver,
   type DraftAutosaver,
   shouldAutosaveDraft,
 } from '@/lib/composeDraft';
@@ -159,12 +161,16 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
   // draft so saves upsert that row instead of spawning duplicates. That draft,
   // as it opened, is what the row holds: opening it is not an edit.
   const autosaverRef = useRef<DraftAutosaver | null>(null);
+  const debouncedRef = useRef<DebouncedDraftSaver>(
+    createDebouncedDraftSaver((state) => autosaverRef.current?.save(state) ?? Promise.resolve(), 800),
+  );
   if (autosaverRef.current === null) {
     autosaverRef.current = createDraftAutosaver(
       api.saveDraft,
       (err) => addLog('debug', 'system', `Draft auto-save failed: ${errorText(err)}`),
       tab.draftId,
       tab.draftId ? draftState() : undefined,
+      (id, accountId) => api.deleteDraft?.(id, accountId) ?? Promise.resolve(),
     );
   }
 
@@ -206,9 +212,11 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
     const state = draftState();
     // A body holding only the inserted signature is not something to save.
     const typed = { ...state, plainBody: prepareOutgoingHtml(withoutSignature(bodyHtml)).plainText };
-    if (!shouldAutosaveDraft(typed)) return;
-    const handle = window.setTimeout(() => void autosaverRef.current?.save(state), 800);
-    return () => window.clearTimeout(handle);
+    if (!shouldAutosaveDraft(typed)) {
+      debouncedRef.current.cancel();
+      return;
+    }
+    debouncedRef.current.schedule(state);
   }, [
     toRecipients,
     ccRecipients,
@@ -225,6 +233,11 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
     draftFiles.forSave,
     tab.replyToEmailId,
   ]);
+
+  useEffect(() => {
+    const debounced = debouncedRef.current;
+    return () => debounced.cancel();
+  }, []);
 
   const recipientFields = {
     to: { list: toRecipients, setList: setToRecipients, setInput: setToInput },
@@ -400,9 +413,16 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
     setSendError(null);
     setIsSending(true);
     try {
-      // Wait for any in-flight auto-save so the queued message and the draft
-      // it replaces are the same text (auto-save stops while sending).
-      const draftId = await autosaverRef.current?.flush();
+      // Flush any edit still inside the debounce window (including a recent
+      // From account switch) and wait for every save so the draft id and its
+      // owner account are final; auto-save stops while sending.
+      debouncedRef.current.flushPending();
+      const rawDraftId = await autosaverRef.current?.flush();
+      const draftOwner = autosaverRef.current?.currentAccountId();
+      const draftOwnedBySender = !draftOwner || draftOwner === fromAccountId || Boolean(tab.replyToEmailId);
+      const draftId = draftOwnedBySender ? rawDraftId : undefined;
+      const staleDraft =
+        !draftOwnedBySender && rawDraftId && draftOwner ? { id: rawDraftId, accountId: draftOwner } : null;
       // The draft's files go out from the draft, which queueing reads.
       if (hasDraftAttachments && !draftId) {
         setSendError(t('compose:draftFilesNotSaved'));
@@ -424,6 +444,7 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
       if (scheduleAt) {
         // The queued copy owns the content now; the draft leaves Drafts.
         await outbox.schedule(message, scheduleAt, draftId);
+        if (staleDraft) api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
         setSent(true);
         onClose();
         return;
@@ -431,9 +452,10 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
       const outcome = await outbox.send(message, {
         draftId,
         draftHoldsFiles: hasDraftAttachments,
-        sendDirect: () => sendDirect(message, draftId, prepared.inlineImages),
+        sendDirect: () => sendDirect(message, draftId, staleDraft, prepared.inlineImages),
       });
       if (outcome === 'queued') {
+        if (staleDraft) api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
         setSent(true);
         onClose();
       }
@@ -446,7 +468,12 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
 
   /** Undo send off and no files on the draft: send at once, as before the
    *  outbox existed. A draft holding files is always queued, which adds them. */
-  const sendDirect = async (message: OutgoingMessage, draftId: string | undefined, inlineImages: EmailAttachment[]) => {
+  const sendDirect = async (
+    message: OutgoingMessage,
+    draftId: string | undefined,
+    staleDraft: { id: string; accountId: string } | null,
+    inlineImages: EmailAttachment[],
+  ) => {
     if (message.replyToEmailId) {
       await api.sendReply(
         message.replyToEmailId,
@@ -475,7 +502,11 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
     }
     // Drop the backing draft (local + provider copy) now that it's sent, so it
     // doesn't linger in Drafts or get re-pulled on the next sync.
-    if (draftId) api.deleteDraft(draftId, fromAccountId).catch(() => {});
+    if (draftId) {
+      api.deleteDraft?.(draftId, autosaverRef.current?.currentAccountId() ?? fromAccountId).catch(() => {});
+    } else if (staleDraft) {
+      api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
+    }
     addLog('success', 'sync', `Email sent to ${message.to.join(', ')}`);
     setSent(true);
     // The backend stored the optimistic Sent row before returning — nudge
@@ -501,10 +532,11 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
   const handleDiscard = async () => {
     setConfirmingDiscard(false);
     setIsDiscarding(true);
+    debouncedRef.current.cancel();
     const draftId = await autosaverRef.current?.flush();
     if (draftId) {
       await api
-        .deleteDraft(draftId, fromAccountId)
+        .deleteDraft(draftId, autosaverRef.current?.currentAccountId() ?? fromAccountId)
         .catch((err) => addLog('error', 'sync', `Could not delete the draft: ${errorText(err)}`));
     }
     onClose();

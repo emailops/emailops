@@ -230,8 +230,13 @@ fn response_format(shape: Option<&crate::ai::json_shape::JsonShape>) -> Option<s
 
 #[derive(Debug, Deserialize)]
 struct OpenRouterChatResponse {
+    #[serde(default)]
     choices: Vec<ChatChoice>,
+    #[serde(default)]
     usage: Option<UsageInfo>,
+    /// Some OpenAI-compatible gateways return an error JSON with HTTP 200.
+    #[serde(default)]
+    error: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -249,6 +254,9 @@ fn first_choice_truncated(response: &OpenRouterChatResponse) -> bool {
 
 #[derive(Debug, Deserialize)]
 struct ChatMessageContent {
+    /// Default to `Null` when a server omits `content` (for example a reasoning
+    /// model that hit `max_tokens` while still inside `reasoning_content`).
+    #[serde(default)]
     content: serde_json::Value,
     /// What a server that separates a reasoning model's thinking put there
     /// (`reasoning_content`: LM Studio, vLLM, llama-server).
@@ -258,9 +266,12 @@ struct ChatMessageContent {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct UsageInfo {
+    #[serde(default)]
     pub(super) prompt_tokens: Option<u32>,
+    #[serde(default)]
     pub(super) completion_tokens: Option<u32>,
     /// Credits charged for the request, reported in the body on every response.
+    #[serde(default)]
     pub(super) cost: Option<f64>,
 }
 
@@ -704,6 +715,26 @@ impl OpenRouterClient {
             chat_template_kwargs: (self.endpoint == Endpoint::OpenAiCompatible && options.think == Some(false))
                 .then(|| serde_json::json!({ "enable_thinking": false })),
         }
+    }
+
+    async fn send_chat_request(&self, url: &str, request: &OpenRouterChatRequest) -> Result<reqwest::Response> {
+        self.authorized(self.client.post(url))
+            .header("Content-Type", "application/json")
+            .timeout(GENERATION_TIMEOUT)
+            .json(request)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    AppError::AiError(format!(
+                        "{} generation timed out ({}s)",
+                        self.server_name(),
+                        GENERATION_TIMEOUT.as_secs()
+                    ))
+                } else {
+                    AppError::AiError(format!("Failed to connect to {}: {}", self.server_name(), e))
+                }
+            })
     }
 
     /// The request for a streamed chat turn. Carries the same provider data
@@ -1241,42 +1272,79 @@ impl AIProvider for OpenRouterClient {
         self.ensure_chat_model()?;
         let url = format!("{}/chat/completions", self.base_url);
 
-        let request = self.chat_request(prompt, &options);
-
-        let response = self
-            .authorized(self.client.post(&url))
-            .header("Content-Type", "application/json")
-            .timeout(GENERATION_TIMEOUT)
-            .json(&request)
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    AppError::AiError(format!(
-                        "{} generation timed out ({}s)",
-                        self.server_name(),
-                        GENERATION_TIMEOUT.as_secs()
-                    ))
-                } else {
-                    AppError::AiError(format!("Failed to connect to {}: {}", self.server_name(), e))
-                }
-            })?;
+        let mut request = self.chat_request(prompt, &options);
+        let mut response = self.send_chat_request(&url, &request).await?;
 
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let error_text = response.text().await.unwrap_or_default();
-            return Err(request_error(
-                status,
-                &error_text,
-                &self.model,
-                &format!("{} error (HTTP {status})", self.server_name()),
-            ));
+            // Strict OpenAI-compatible servers (e.g. Scaleway, Mistral, OpenAI)
+            // reject the vLLM/llama-server `chat_template_kwargs` field with
+            // HTTP 400/422. Retry once without it so `think: Some(false)` never
+            // breaks servers that do not recognize that extension.
+            if request.chat_template_kwargs.is_some()
+                && matches!(status, 400 | 422)
+                && !is_context_overflow(status, &error_text)
+            {
+                crate::services::logger::log(
+                    "debug",
+                    "ai",
+                    format!(
+                        "{} rejected chat_template_kwargs (HTTP {status}); retrying without it",
+                        self.server_name()
+                    ),
+                );
+                request.chat_template_kwargs = None;
+                response = self.send_chat_request(&url, &request).await?;
+                if !response.status().is_success() {
+                    let retry_status = response.status().as_u16();
+                    let retry_error = response.text().await.unwrap_or_default();
+                    return Err(request_error(
+                        retry_status,
+                        &retry_error,
+                        &self.model,
+                        &format!("{} error (HTTP {retry_status})", self.server_name()),
+                    ));
+                }
+            } else {
+                return Err(request_error(
+                    status,
+                    &error_text,
+                    &self.model,
+                    &format!("{} error (HTTP {status})", self.server_name()),
+                ));
+            }
         }
 
-        let result: OpenRouterChatResponse = response
-            .json()
+        let body_text = response
+            .text()
             .await
-            .map_err(|e| AppError::AiError(format!("Failed to parse {} response: {}", self.server_name(), e)))?;
+            .map_err(|e| AppError::AiError(format!("Failed to read {} response body: {}", self.server_name(), e)))?;
+        let result: OpenRouterChatResponse = serde_json::from_str(&body_text).map_err(|e| {
+            // Log structural position only (no body text, which may carry mail).
+            crate::services::logger::log(
+                "debug",
+                "ai",
+                format!(
+                    "{} response parse failed ({} bytes, {:?} error at line {} column {})",
+                    self.server_name(),
+                    body_text.len(),
+                    e.classify(),
+                    e.line(),
+                    e.column()
+                ),
+            );
+            AppError::AiError(format!("Failed to parse {} response: {}", self.server_name(), e))
+        })?;
+
+        if result.choices.is_empty() && result.error.is_some() {
+            return Err(request_error(
+                200,
+                &body_text,
+                &self.model,
+                &format!("{} error (HTTP 200)", self.server_name()),
+            ));
+        }
 
         let text = result
             .choices
@@ -3105,6 +3173,86 @@ mod compatible_server_tests {
             body.get("chat_template_kwargs").is_none(),
             "OpenRouter does not take it"
         );
+    }
+
+    #[tokio::test]
+    async fn complete_tolerates_omitted_content_when_reasoning_exhausted_budget() {
+        let server = chat_replying(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "reasoning_content": "thinking until limit"
+                },
+                "finish_reason": "length"
+            }]
+        })))
+        .await;
+
+        let result = compatible(&server)
+            .complete("classify", CompletionOptions::default())
+            .await
+            .expect("omitted content must decode instead of failing response parsing");
+
+        assert_eq!(result.text, "");
+        assert!(result.truncated);
+    }
+
+    #[tokio::test]
+    async fn complete_surfaces_http_200_error_object_cleanly() {
+        let server = chat_replying(ResponseTemplate::new(200).set_body_json(json!({
+            "error": { "message": "upstream model overloaded" }
+        })))
+        .await;
+
+        let err = compatible(&server)
+            .complete("classify", CompletionOptions::default())
+            .await
+            .expect_err("HTTP 200 error payload must fail");
+
+        assert!(
+            err.to_string().contains("upstream model overloaded"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn complete_retries_without_chat_template_kwargs_when_strict_server_rejects_it() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "error": { "message": "Extra inputs are not permitted: chat_template_kwargs" }
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{ "message": { "content": "{\"intent\":\"info\"}" }, "finish_reason": "stop" }]
+            })))
+            .mount(&server)
+            .await;
+
+        let result = compatible(&server)
+            .complete(
+                "classify",
+                CompletionOptions {
+                    think: Some(false),
+                    max_tokens: Some(1024),
+                    ..CompletionOptions::default()
+                },
+            )
+            .await
+            .expect("retry without chat_template_kwargs should succeed");
+
+        assert_eq!(result.text, "{\"intent\":\"info\"}");
+        let received = server.received_requests().await.expect("requests");
+        assert_eq!(received.len(), 2);
+        let first: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
+        let second: serde_json::Value = serde_json::from_slice(&received[1].body).unwrap();
+        assert_eq!(first["chat_template_kwargs"], json!({ "enable_thinking": false }));
+        assert!(second.get("chat_template_kwargs").is_none());
     }
 
     #[tokio::test]
