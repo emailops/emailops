@@ -62,6 +62,7 @@ export function ChatPanel({
     conversations,
     activeConversationId,
     currentAccountId,
+    resetCount,
     messages,
     streamingMessageId,
     streamingPhase,
@@ -84,6 +85,7 @@ export function ChatPanel({
       conversations: s.conversations,
       activeConversationId: s.activeConversationId,
       currentAccountId: s.currentAccountId,
+      resetCount: s.resetCount,
       messages: s.messages,
       streamingMessageId: s.streamingMessageId,
       streamingPhase: s.streamingPhase,
@@ -182,7 +184,9 @@ export function ChatPanel({
     // accounts") did not change.
     if (!accountId || currentAccountId === accountId) return;
     void selectAccount(accountId);
-  }, [accountId, selectAccount, currentAccountId]);
+    // `resetCount` re-runs this after a reset that left `currentAccountId` as
+    // rendered: one in the commit that mounted this surface, at startup.
+  }, [accountId, selectAccount, currentAccountId, resetCount]);
 
   useEffect(() => {
     if (!accountId) return;
