@@ -529,6 +529,35 @@ mod tests {
         assert!(err.chars().count() < 300, "{err}");
     }
 
+    /// A server that fails inside Python sends the whole traceback: the
+    /// frames push the cause, on the last line, past the length limit.
+    #[test]
+    fn a_mid_stream_traceback_is_reduced_to_its_exception() {
+        let message = [
+            "Error in generation: Exception: fatal exception in the backend thread: Traceback (most recent call last):",
+            "  File \"/opt/server/lib/python3.11/site-packages/engine/model_kit.py\", line 410, in _generate_with_exception_handling",
+            "    self._generate()",
+            "  File \"/opt/server/lib/python3.11/site-packages/engine/batch_generator.py\", line 806, in prompt_step",
+            "    mx.eval([c.state for c in self.prompt_cache])",
+            "             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+            "RuntimeError: [METAL] Command buffer execution failed: Insufficient Memory",
+        ]
+        .join("\n");
+        let line = format!("data: {}", serde_json::json!({ "error": { "message": message } }));
+        let err = parse_sse_line(line.as_bytes(), "The OpenAI-compatible server")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.ends_with(
+                "Error in generation: Exception: fatal exception in the backend thread: \
+                 RuntimeError: [METAL] Command buffer execution failed: Insufficient Memory"
+            ),
+            "{err}"
+        );
+        assert!(!err.contains("Traceback"), "{err}");
+        assert!(!err.contains("/opt/server"), "{err}");
+    }
+
     /// serde's message quotes the offending value, which can be mail text.
     #[test]
     fn a_malformed_chunk_is_logged_without_its_payload() {

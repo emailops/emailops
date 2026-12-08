@@ -103,6 +103,30 @@ const ERROR_SUMMARY_CHARS: usize = 200;
 /// Longest error body written to the log, in bytes.
 const ERROR_LOG_BYTES: usize = 4_096;
 
+/// What starts a Python traceback, on a line of its own or after other text.
+const TRACEBACK_HEADER: &str = "Traceback (most recent call last):";
+
+/// `text` without the frames of a Python traceback: the header and the
+/// indented lines under it (files, source, carets) go, and the exception line
+/// that ends the traceback stays. A server that fails inside Python sends the
+/// whole traceback, whose frames would push the cause past the length limit.
+fn without_traceback_frames(text: &str) -> String {
+    let mut kept = Vec::new();
+    let mut in_frames = false;
+    for line in text.lines() {
+        if let Some((before, _)) = line.split_once(TRACEBACK_HEADER) {
+            kept.push(before);
+            in_frames = true;
+        } else if in_frames && (line.starts_with([' ', '\t']) || line.trim().is_empty()) {
+            continue;
+        } else {
+            in_frames = false;
+            kept.push(line);
+        }
+    }
+    kept.join("\n")
+}
+
 /// The part of a failed response's body that may be shown to the user: the
 /// `error.message` / `message` / `detail` string of a JSON body, or a plain-text
 /// body, whitespace collapsed and cut to [`ERROR_SUMMARY_CHARS`]. `None` for an
@@ -122,7 +146,10 @@ pub(super) fn summarize_error_body(body: &str) -> Option<String> {
         Err(_) if body.trim_start().starts_with('<') => return None,
         Err(_) => body.to_string(),
     };
-    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = without_traceback_frames(&text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if collapsed.is_empty() {
         return None;
     }
