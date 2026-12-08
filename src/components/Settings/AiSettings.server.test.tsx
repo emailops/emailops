@@ -76,11 +76,14 @@ const api = vi.hoisted(() => ({
     ]),
   ),
   validateOpenRouterEmbeddingModel: vi.fn(() => Promise.resolve()),
-  listOpenAiCompatibleModels: vi.fn(() =>
-    Promise.resolve([
-      { id: 'served-chat', name: 'served-chat' },
-      { id: 'served-embed', name: 'served-embed' },
-    ]),
+  listOpenAiCompatibleModels: vi.fn((baseUrl: string) =>
+    Promise.resolve({
+      baseUrl,
+      models: [
+        { id: 'served-chat', name: 'served-chat' },
+        { id: 'served-embed', name: 'served-embed' },
+      ],
+    }),
   ),
   testAiProvider: vi.fn(() => Promise.resolve('OK')),
   checkOpenAiCompatibleContext: vi.fn(() =>
@@ -359,6 +362,55 @@ describe('AiSettings — OpenAI-compatible server', () => {
     expect(container.textContent).toContain('settings:confirmReindex.openRouter');
   });
 
+  it('takes the URL that listed the models when the server answered under /v1', async () => {
+    api.listOpenAiCompatibleModels.mockResolvedValueOnce({
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      models: [{ id: 'served-chat', name: 'served-chat' }],
+    });
+    await mount();
+    await type('settings:server.baseUrl', 'http://127.0.0.1:8080');
+    await click('settings:server.loadModels');
+
+    expect(api.listOpenAiCompatibleModels).toHaveBeenCalledWith('http://127.0.0.1:8080', null);
+    expect(field('settings:server.baseUrl').value).toBe('http://127.0.0.1:8080/v1');
+  });
+
+  function listedModel(group: string, id: string): HTMLButtonElement {
+    const found = Array.from(container.querySelectorAll<HTMLButtonElement>(`[data-testid="${group}"] button`)).find(
+      (b) => b.textContent === id,
+    );
+    if (!found) throw new Error(`model ${id} not listed in ${group}`);
+    return found;
+  }
+
+  it('lists no models before they are loaded', async () => {
+    await mount();
+
+    expect(container.querySelector('[data-testid="server-chat-models"]')).toBeNull();
+  });
+
+  it('shows the loaded models, and a click picks the chat model', async () => {
+    await mount();
+    await type('settings:ai.chatModel', '');
+    await click('settings:server.loadModels');
+    await act(async () => {
+      listedModel('server-chat-models', 'served-embed').click();
+    });
+
+    expect(field('settings:ai.chatModel').value).toBe('served-embed');
+    expect(listedModel('server-chat-models', 'served-embed').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('a click on a loaded model picks the embedding model', async () => {
+    await mount();
+    await click('settings:server.loadModels');
+    await act(async () => {
+      listedModel('server-embedding-models', 'served-embed').click();
+    });
+
+    expect(field('settings:ai.embeddingModel').value).toBe('served-embed');
+  });
+
   it('tests the server typed in, with the key typed in', async () => {
     await mount();
     await type('settings:server.baseUrl', 'http://127.0.0.1:8080/v1');
@@ -385,6 +437,22 @@ describe('AiSettings — OpenAI-compatible server', () => {
     );
     expect(container.textContent).toContain('settings:server.contextCapped');
     expect(container.textContent).toContain('settings:server.contextBelowRecommended');
+  });
+
+  it('keeps the context warning in view above the scrolling form', async () => {
+    await mount({ contextWindow: 32768 });
+    await click('settings:ai.test');
+
+    const pinned = container.querySelector('[data-testid="settings-panel-warning"]');
+    expect(pinned?.textContent).toContain('settings:server.contextBelowRecommended');
+  });
+
+  it('pins no context warning once the report is out of date', async () => {
+    await mount({ contextWindow: 32768 });
+    await click('settings:ai.test');
+    await type('settings:server.contextWindow', '16384');
+
+    expect(container.querySelector('[data-testid="settings-panel-warning"]')).toBeNull();
   });
 
   it('drops the context report once the window it was measured for changes', async () => {

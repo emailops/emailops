@@ -2,10 +2,11 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useOpenAttachment } from '@/hooks/useOpenAttachment';
 import * as api from '@/lib/api';
-import { errorText, isAppErrorPayload } from '@/lib/errors';
+import { errorText } from '@/lib/errors';
 import { formatDuration, remainingSeconds } from '@/lib/researchTime';
 import { budgetAffectsAnswer } from '@/lib/traceFlow';
 import { useChatStore } from '@/stores/chatStore';
+import { useEmailStore } from '@/stores/emailStore';
 import { useLogStore } from '@/stores/logStore';
 import type { ChatMessage, ChatPhase } from '@/types';
 import { EmailRefPill } from './EmailRefPill';
@@ -353,6 +354,7 @@ export const MessageBubble = memo(function MessageBubble({
   const isUser = message.role === 'user';
   const addLog = useLogStore((s) => s.addLog);
   const { openAttachment, confirmDialog } = useOpenAttachment();
+  const openAttachmentTab = useEmailStore((st) => st.openAttachmentTab);
   const referencedEmailIds = isUser ? [] : collectReferencedEmailIds(message);
 
   const handleReject = useCallback(
@@ -367,31 +369,32 @@ export const MessageBubble = memo(function MessageBubble({
   );
   const canReject = Boolean(onReject || onRejectMessage);
 
+  // `meta/<id>` is an email's attachment: it opens in a viewer tab, as from
+  // the email view, and the viewer fetches the bytes itself, so the file need
+  // not be on disk. `attach/<id>` is a rule-matched download, already a file:
+  // it opens with the default app. Each falls back to the other, since the
+  // tool's choice of namespace can miss.
   const handleOpenAttachment = useCallback(
     async (ns: 'meta' | 'attach', id: string) => {
-      const openIn = (namespace: 'meta' | 'attach', confirmed: boolean) =>
-        namespace === 'meta'
-          ? api.openEmailAttachmentMeta(accountId, id, confirmed)
-          : api.openAttachmentExternally(accountId, id, confirmed);
+      const openInTab = async () => {
+        const meta = await api.getEmailAttachmentMeta(accountId, id);
+        const email = await api.getEmailById(accountId, meta.emailId);
+        await openAttachmentTab(meta, email.senderEmail);
+      };
+      const openWithDefaultApp = () =>
+        openAttachment((confirmed) => api.openAttachmentExternally(accountId, id, confirmed));
+      const [first, second] = ns === 'meta' ? [openInTab, openWithDefaultApp] : [openWithDefaultApp, openInTab];
       try {
-        await openAttachment(async (confirmed) => {
-          try {
-            await openIn(ns, confirmed);
-          } catch (err) {
-            // The file exists and needs the user's confirmation: ask, do not
-            // look for it elsewhere.
-            if (isAppErrorPayload(err) && err.code === 'attachment_confirmation_required') throw err;
-            // Try the other namespace as a fallback — the tool's preference for
-            // `meta` over `attach` can miss when the meta row was never
-            // materialized for a rule-matched download, and vice versa.
-            await openIn(ns === 'meta' ? 'attach' : 'meta', confirmed);
-          }
-        });
+        try {
+          await first();
+        } catch {
+          await second();
+        }
       } catch (err) {
         addLog('error', 'chat', `Failed to open attachment: ${errorText(err)}`);
       }
     },
-    [accountId, addLog, openAttachment],
+    [accountId, addLog, openAttachment, openAttachmentTab],
   );
 
   // Reasoning models emit their scratchpad inline as <think>...</think>. Split

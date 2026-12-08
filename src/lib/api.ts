@@ -1192,6 +1192,11 @@ export async function getEmailAttachmentMetas(accountId: string, emailId: string
   return invoke('get_email_attachment_metas', { accountId, emailId });
 }
 
+/** The metadata of one attachment, by its row id. */
+export async function getEmailAttachmentMeta(accountId: string, metaId: string): Promise<EmailAttachmentMeta> {
+  return invoke('get_email_attachment_meta', { accountId, metaId });
+}
+
 /** The bytes of an attachment, by its row id, as standard base64: from its
  *  downloaded file, its stored bytes or the provider. */
 export async function fetchEmailAttachmentBytes(accountId: string, metaId: string): Promise<string> {
@@ -1302,11 +1307,13 @@ export interface ServerSettingsInput {
 }
 
 /** Models an OpenAI-compatible server lists at `GET {baseUrl}/models`. The
- *  server may not be saved yet; `apiKey` is the key typed with it. */
+ *  server may not be saved yet; `apiKey` is the key typed with it. The
+ *  returned `baseUrl` is the one that answered: the URL typed, or that URL
+ *  with `/v1` when the API was only there. */
 export async function listOpenAiCompatibleModels(
   baseUrl: string,
   apiKey?: string | null,
-): Promise<{ id: string; name: string }[]> {
+): Promise<{ baseUrl: string; models: { id: string; name: string }[] }> {
   return invoke('list_openai_compatible_models', { baseUrl, apiKey });
 }
 

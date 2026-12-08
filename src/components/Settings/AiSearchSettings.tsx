@@ -114,6 +114,8 @@ export function AiSearchSettings({ activeAccountId }: AiSearchSettingsProps) {
 
   return (
     <SettingsPanel
+      error={error}
+      success={success}
       footer={
         <div className="px-6 py-4 border-t border-gray-200 flex justify-end flex-shrink-0">
           <button
@@ -126,11 +128,6 @@ export function AiSearchSettings({ activeAccountId }: AiSearchSettingsProps) {
         </div>
       }
     >
-      {error && <div className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>}
-      {success && (
-        <div className="p-3 bg-green-50 border border-green-200 rounded text-green-700 text-sm">{success}</div>
-      )}
-
       <section>
         <h3 className="text-sm font-semibold text-gray-700 mb-1">{t('settings:aiSearch.categoriesTitle')}</h3>
         <p className="text-xs text-gray-500 mb-3">{t('settings:aiSearch.categoriesHelp')}</p>

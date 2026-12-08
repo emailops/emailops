@@ -1142,9 +1142,32 @@ impl AiService {
         ))
     }
 
-    /// The models a server lists at `GET {base_url}/models`.
-    pub async fn list_server_models(db: &Database, base_url: &str, api_key: Option<&str>) -> Result<Vec<ModelInfo>> {
-        Self::server_client_for(db, base_url, api_key, "")?.list_models().await
+    /// The models a server lists at `GET {base_url}/models`, and the URL
+    /// that listed them.
+    ///
+    /// A URL typed without a path (`http://localhost:1234`) is tried again
+    /// under `/v1`, where LM Studio, llama-server and vLLM serve the API: the
+    /// caller gets the URL that worked, to save that one.
+    pub async fn list_server_models(db: &Database, base_url: &str, api_key: Option<&str>) -> Result<ServerModels> {
+        let base_url = normalize_ai_base_url(base_url)?;
+        let typed = Self::server_client_for(db, &base_url, api_key, "")?.list_models().await;
+        let error = match typed {
+            Ok(models) => return Ok(ServerModels { base_url, models }),
+            Err(e) => e,
+        };
+        let has_path = url::Url::parse(&base_url).is_ok_and(|u| u.path() != "/");
+        if has_path {
+            return Err(error);
+        }
+        let under_v1 = format!("{base_url}/v1");
+        match Self::server_client_for(db, &under_v1, api_key, "")?.list_models().await {
+            Ok(models) => Ok(ServerModels {
+                base_url: under_v1,
+                models,
+            }),
+            // The error of the URL the user typed is the one to show.
+            Err(_) => Err(error),
+        }
     }
 
     /// The in-app runtime with only `embedding_model` loaded, for a provider
@@ -1643,6 +1666,14 @@ impl AiService {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// What an OpenAI-compatible server lists, and the base URL that answered.
+#[derive(Debug)]
+pub struct ServerModels {
+    /// The URL typed, or that URL with `/v1` when the API was only there.
+    pub base_url: String,
+    pub models: Vec<ModelInfo>,
+}
 
 /// Normalize a user- or env-supplied AI base URL, then validate it.
 ///
@@ -3269,13 +3300,66 @@ mod server_provider_tests {
             .expect("models");
 
         assert_eq!(
-            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            models.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
             vec!["local-chat"]
         );
         assert_eq!(
             last_auth(&server.received_requests().await.unwrap()),
             Some("Bearer sk-typed".to_string())
         );
+    }
+
+    /// A server that answers `200` with an error body outside its API root,
+    /// the way LM Studio does, and lists its models under `prefix`.
+    async fn models_server_under(prefix: &str) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("{prefix}/models")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{ "id": "local-chat" }] })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "error": "Unexpected endpoint or method." })),
+            )
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn a_server_url_without_a_path_lists_the_models_under_v1() {
+        let server = models_server_under("/v1").await;
+
+        let listed = AiService::list_server_models(&db(), &server.uri(), None)
+            .await
+            .expect("models");
+
+        assert_eq!(listed.base_url, format!("{}/v1", server.uri()));
+        assert_eq!(
+            listed.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["local-chat"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_that_answers_at_its_url_keeps_that_url() {
+        let server = models_server().await;
+
+        let listed = AiService::list_server_models(&db(), &server.uri(), None)
+            .await
+            .expect("models");
+
+        assert_eq!(listed.base_url, server.uri());
+    }
+
+    #[tokio::test]
+    async fn a_server_url_with_a_path_is_not_retried_under_v1() {
+        let server = models_server_under("/api/v1").await;
+
+        let listed = AiService::list_server_models(&db(), &format!("{}/api", server.uri()), None).await;
+
+        assert!(listed.is_err());
     }
 
     #[tokio::test]

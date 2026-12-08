@@ -64,6 +64,10 @@ interface ChatStore {
   earlyStream: Record<string, EarlyStream>;
   /** Account key the chat was last reset for (see `resetForAccount`). */
   resetAccountKey: string | null;
+  /** Times the chat was reset. A chat surface reloads the list when it changes:
+   *  a reset in the commit that mounts the surface leaves `currentAccountId`
+   *  as that surface last rendered it, so the account alone does not show it. */
+  resetCount: number;
   /** Last conversation open per account, this session only. See `selectAccount`. */
   lastConversationByAccount: Record<string, string>;
   /** Account chat is currently answering from. */
@@ -309,6 +313,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     backgroundTurns: {},
     earlyStream: {},
     resetAccountKey: null,
+    resetCount: 0,
     messages: [],
     streamingMessageId: null,
     streamingPhase: null,
@@ -954,6 +959,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         // Forget the account too, so the chat surfaces' `selectAccount` reloads
         // the list instead of treating the account as already loaded.
         currentAccountId: null,
+        resetCount: get().resetCount + 1,
         conversations: [],
         activeConversationId: null,
         messages: [],
