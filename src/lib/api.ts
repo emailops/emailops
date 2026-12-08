@@ -1192,6 +1192,11 @@ export async function getEmailAttachmentMetas(accountId: string, emailId: string
   return invoke('get_email_attachment_metas', { accountId, emailId });
 }
 
+/** The metadata of one attachment, by its row id. */
+export async function getEmailAttachmentMeta(accountId: string, metaId: string): Promise<EmailAttachmentMeta> {
+  return invoke('get_email_attachment_meta', { accountId, metaId });
+}
+
 /** The bytes of an attachment, by its row id, as standard base64: from its
  *  downloaded file, its stored bytes or the provider. */
 export async function fetchEmailAttachmentBytes(accountId: string, metaId: string): Promise<string> {

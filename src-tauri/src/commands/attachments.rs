@@ -421,6 +421,17 @@ pub async fn get_email_attachment_metas(
     state.db.get_email_attachment_metas(&email_id)
 }
 
+/// The metadata of one attachment, by its row id: what a link that carries
+/// only the id (a chat answer's attachment chip) needs to open it.
+#[tauri::command]
+pub async fn get_email_attachment_meta(
+    state: State<'_, AppState>,
+    account_id: String,
+    meta_id: String,
+) -> Result<EmailAttachmentMeta, AppError> {
+    ensure_meta_in_account(&state.db, &account_id, &meta_id)
+}
+
 /// Re-fetch a single message from its provider and re-extract its attachment
 /// metadata into the DB. Repairs emails whose attachments were missed at sync
 /// time: incremental sync skips already-stored messages, so a normal re-sync
