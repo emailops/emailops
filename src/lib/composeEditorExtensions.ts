@@ -31,9 +31,39 @@ import {
 import StarterKit from '@tiptap/starter-kit';
 import { dropUnreadableColors } from './pastedColors';
 
+/**
+ * Strip CSS `url(...)` and `@import` directives that reference remote origins
+ * (`http:`, `https:`, protocol-relative `//`) so opening a synced draft or
+ * pasting styled HTML cannot fire tracking beacons from inline styles.
+ */
+export function stripRemoteCssUrls(style: string | null | undefined): string | null {
+  if (!style) return null;
+  const cleaned = style
+    .replace(/@import\b[^;]*(;|$)/gi, '')
+    .replace(/url\(\s*['"]?\s*(?:https?:)?\/\/[^)]*\)/gi, 'none')
+    .trim();
+  return cleaned || null;
+}
+
 /** Attributes carried verbatim: parsed from and rendered to the same HTML attribute. */
 function verbatim(...names: string[]): Attributes {
-  return Object.fromEntries(names.map((name) => [name, { default: null }]));
+  return Object.fromEntries(
+    names.map((name) =>
+      name === 'style'
+        ? [
+            name,
+            {
+              default: null,
+              parseHTML: (el: HTMLElement) => stripRemoteCssUrls(el.getAttribute('style')),
+              renderHTML: (attrs: Record<string, unknown>) => {
+                const safe = stripRemoteCssUrls(typeof attrs.style === 'string' ? attrs.style : null);
+                return safe ? { style: safe } : {};
+              },
+            },
+          ]
+        : [name, { default: null }],
+    ),
+  );
 }
 
 const PreservedAttributes = Extension.create({
@@ -416,14 +446,33 @@ export const composeEditorExtensions: Extensions = [
     },
   }),
   Underline,
-  Link.configure({
+  // Align with docSchema.ts: strip `target` so tauri-plugin-shell cannot open
+  // `<a target="_blank">` clicks directly without ExternalLinkDialog confirmation.
+  Link.extend({
+    addAttributes() {
+      const { target: _target, ...attributes } = this.parent?.() ?? {};
+      return attributes;
+    },
+  }).configure({
     openOnClick: false,
     autolink: true,
-    HTMLAttributes: { rel: 'noopener noreferrer' },
+    HTMLAttributes: { rel: 'noopener noreferrer', target: null },
   }),
-  // Inline images. Tiptap stores them as data: URLs until we extract
-  // them at send time via `prepareOutgoingHtml`.
-  Image.configure({
+  // Inline images: only render local inline (`data:image/` or `cid:`) sources so
+  // opening a synced provider draft or pasting HTML cannot fire remote beacons.
+  Image.extend({
+    addAttributes() {
+      const attributes = this.parent?.() ?? {};
+      return {
+        ...attributes,
+        src: {
+          ...attributes.src,
+          renderHTML: ({ src }: { src?: unknown }) =>
+            typeof src === 'string' && (src.startsWith('data:image/') || src.startsWith('cid:')) ? { src } : {},
+        },
+      };
+    },
+  }).configure({
     allowBase64: true,
     HTMLAttributes: { class: 'max-w-full h-auto rounded' },
   }),
@@ -471,7 +520,16 @@ export const composeEditorExtensions: Extensions = [
   }),
   TextStyle.extend({
     addAttributes() {
-      return { style: { default: null, parseHTML: inheritedTextStyle } };
+      return {
+        style: {
+          default: null,
+          parseHTML: (el: HTMLElement) => stripRemoteCssUrls(inheritedTextStyle(el)),
+          renderHTML: (attrs: Record<string, unknown>) => {
+            const safe = stripRemoteCssUrls(typeof attrs.style === 'string' ? attrs.style : null);
+            return safe ? { style: safe } : {};
+          },
+        },
+      };
     },
     parseHTML() {
       return [{ tag: 'span', getAttrs: (element) => (element.hasAttribute('style') ? null : false) }, { tag: 'font' }];

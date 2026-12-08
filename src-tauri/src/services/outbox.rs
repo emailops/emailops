@@ -136,11 +136,6 @@ fn prepare_message(db: &Database, mut message: OutgoingMessage) -> Result<Outgoi
     message.body_html = body.html;
     message.inline_images = body.inline_images;
 
-    if message.to.is_empty() {
-        return Err(AppError::InvalidInput(
-            "At least one recipient (To) is required".to_string(),
-        ));
-    }
     if db.get_account(&message.account_id)?.is_none() {
         return Err(AppError::NotFound(format!("Account {} not found", message.account_id)));
     }
@@ -152,6 +147,8 @@ fn prepare_message(db: &Database, mut message: OutgoingMessage) -> Result<Outgoi
             message.subject = crate::sync::mime_builder::reply_subject(&parent.subject);
         }
     }
+    // Delegate recipient (To/Cc/Bcc, including Bcc-only) and header validation
+    // to `validate_new_email` so scheduled/undo sends match immediate sends.
     crate::services::emails::validate_new_email(&message.to, &message.cc, &message.bcc, &message.subject)?;
     Ok(message)
 }
@@ -324,9 +321,15 @@ pub async fn dispatch_due_outbox(
 ) -> Result<OutboxUpdated> {
     let due = due_outbox(now, &db.scheduled_outbox()?);
     let mut update = OutboxUpdated::default();
+    let mut loop_err: Option<AppError> = None;
     for id in due {
-        let Some(payload) = db.claim_outbox(&id, now)? else {
-            continue; // cancelled, rescheduled or taken by another pass meanwhile
+        let payload = match db.claim_outbox(&id, now) {
+            Ok(Some(p)) => p,
+            Ok(None) => continue, // cancelled, rescheduled or taken by another pass meanwhile
+            Err(e) => {
+                loop_err = Some(e);
+                break;
+            }
         };
         match send_claimed(db, &payload, providers).await {
             Ok((message, thread_id)) => {
@@ -344,7 +347,14 @@ pub async fn dispatch_due_outbox(
             }
             Err((account_id, e)) => {
                 let text = e.to_string();
-                db.mark_outbox_failed(&id, &text, now)?;
+                if let Err(mark_err) = db.mark_outbox_failed(&id, &text, now) {
+                    logger::log(
+                        "error",
+                        "sync",
+                        format!("Failed to mark outbox row as failed: {mark_err}"),
+                    );
+                    loop_err = Some(mark_err);
+                }
                 logger::log("error", "sync", format!("A queued message could not be sent: {text}"));
                 update.failed.push(OutboxFailed {
                     id,
@@ -352,6 +362,9 @@ pub async fn dispatch_due_outbox(
                     interrupted: false,
                     message: text,
                 });
+                if loop_err.is_some() {
+                    break;
+                }
             }
         }
     }
@@ -359,8 +372,13 @@ pub async fn dispatch_due_outbox(
         Ok(_) => {}
         Err(e) => logger::log("debug", "sync", format!("Could not prune finished outbox rows: {e}")),
     }
+    // Always emit partial progress before returning any DB error so rows
+    // already sent or failed in this pass are reflected in the UI.
     if !update.is_empty() {
         crate::services::events::emit(OUTBOX_UPDATED_EVENT, &update);
+    }
+    if let Some(err) = loop_err {
+        return Err(err);
     }
     Ok(update)
 }
@@ -394,12 +412,33 @@ pub fn dispatcher_waker() -> &'static tokio::sync::Notify {
     WAKER.get_or_init(tokio::sync::Notify::new)
 }
 
+/// Single active wake timer targeting the earliest upcoming `send_at`, so
+/// rescheduling or scheduling far-future messages never leaks unbounded
+/// sleep tasks.
+struct PendingWake {
+    wake_at: i64,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+fn pending_wake_slot() -> &'static std::sync::Mutex<Option<PendingWake>> {
+    static SLOT: OnceLock<std::sync::Mutex<Option<PendingWake>>> = OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 /// Wake the dispatcher at `send_at`, so an undo window that closes sends the
-/// message right away instead of at the next periodic tick.
+/// message right away instead of at the next periodic tick. Keeps at most one
+/// timer task alive (for the earliest upcoming wake time); far-future sends
+/// beyond the periodic dispatcher cadence are handled by the periodic tick.
 pub fn wake_dispatcher_at(send_at: i64, now: i64) {
-    let delay = u64::try_from(send_at - now).unwrap_or(0);
+    // Cap one-shot wake timers to 1 hour; anything further out is covered by
+    // the periodic outbox dispatcher loop without leaking long-lived tasks.
+    const MAX_WAKE_DELAY_SECS: u64 = 3600;
+    let delay = u64::try_from(send_at.saturating_sub(now)).unwrap_or(0);
     if delay == 0 {
         dispatcher_waker().notify_one();
+        return;
+    }
+    if delay > MAX_WAKE_DELAY_SECS {
         return;
     }
     // Only meaningful inside a runtime (the app); a caller without one (a sync
@@ -407,11 +446,24 @@ pub fn wake_dispatcher_at(send_at: i64, now: i64) {
     if tokio::runtime::Handle::try_current().is_err() {
         return;
     }
-    crate::runtime::spawn::spawn(async move {
+    let wake_at = send_at.saturating_add(1);
+    let mut slot = pending_wake_slot()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(existing) = slot.as_ref() {
+        if !existing.handle.is_finished() && existing.wake_at <= wake_at {
+            return;
+        }
+    }
+    if let Some(existing) = slot.take() {
+        existing.handle.abort();
+    }
+    let handle = tokio::spawn(async move {
         // One extra second so the row is due by the dispatcher's own clock.
         tokio::time::sleep(std::time::Duration::from_secs(delay + 1)).await;
         dispatcher_waker().notify_one();
     });
+    *slot = Some(PendingWake { wake_at, handle });
 }
 
 #[cfg(test)]

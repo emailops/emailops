@@ -549,3 +549,28 @@ describe('composeEditorExtensions — clear formatting', () => {
     editor.destroy();
   });
 });
+
+describe('composeEditorExtensions — security hardening', () => {
+  it('strips target from links and omits remote image URLs', () => {
+    const body = parse(
+      roundTrip(
+        '<p><a href="https://example.com" target="_blank">link</a>' +
+          '<img src="https://tracker.example/pixel.gif" alt="pixel">' +
+          '<img src="data:image/png;base64,AAAA" alt="inline">' +
+          '<img src="cid:logo@example" alt="cid"></p>',
+      ),
+    );
+    expect(body.querySelector('a')?.getAttribute('target')).toBeNull();
+    const imgs = Array.from(body.querySelectorAll('img'));
+    expect(imgs.map((el) => el.getAttribute('src'))).toEqual([null, 'data:image/png;base64,AAAA', 'cid:logo@example']);
+  });
+
+  it('strips remote CSS url() references from inline styles', () => {
+    const html = roundTrip(
+      '<p style="color: rgb(0, 0, 0); background-image: url(https://tracker.example/bg.png);">' +
+        '<span style="color: rgb(255, 0, 0); background: url(\'http://tracker.example/s.png\');">text</span></p>',
+    );
+    expect(html).not.toContain('tracker.example');
+    expect(html).toContain('color: rgb(255, 0, 0)');
+  });
+});

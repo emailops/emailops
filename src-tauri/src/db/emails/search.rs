@@ -620,10 +620,10 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT lower(trim(sender_email)) AS addr FROM emails
              WHERE account_id = ?1 AND trim(sender_email) != ''
-               AND (lower(sender) LIKE ?2 OR lower(sender_email) LIKE ?2)
+               AND (lower(sender) LIKE ?2 ESCAPE '\\' OR lower(sender_email) LIKE ?2 ESCAPE '\\')
              GROUP BY addr ORDER BY COUNT(*) DESC, addr LIMIT ?3",
         )?;
-        let pattern = format!("%{needle}%");
+        let pattern = format!("%{}%", crate::db::escape_like(&needle));
         let rows = stmt.query_map(rusqlite::params![account_id, pattern, limit as i64], |r| {
             r.get::<_, String>(0)
         })?;
@@ -823,7 +823,7 @@ pub(super) fn from_match_sql(
         } else {
             let first = param_idx + range_params + 1;
             let conds: Vec<String> = (0..relaxed_tokens.len())
-                .map(|i| format!("haystack LIKE ?{}", first + i))
+                .map(|i| format!("haystack LIKE ?{} ESCAPE '\\'", first + i))
                 .collect();
             format!(
                 "
@@ -895,7 +895,7 @@ pub(super) fn from_match_sql(
         params_vec.push(Box::new(fts_sender));
         param_idx += range_params + 1;
         for tok in &relaxed_tokens {
-            params_vec.push(Box::new(format!("%{}%", tok)));
+            params_vec.push(Box::new(format!("%{}%", crate::db::escape_like(tok))));
             param_idx += 1;
         }
         if let Some(d) = domain_needle {
@@ -1031,8 +1031,8 @@ fn build_search_sql(args: &SearchSqlArgs<'_>) -> Option<(String, Vec<Box<dyn rus
     // without a separate recipients table.  Run it in the CTE (once) rather than
     // inside a correlated subquery (once per representative email).
     if let Some(to) = to_filter {
-        let to_pattern = format!("%{}%", to);
-        cte_conditions.push(format!("match_e.recipients_json LIKE ?{}", param_idx));
+        let to_pattern = format!("%{}%", crate::db::escape_like(to));
+        cte_conditions.push(format!("match_e.recipients_json LIKE ?{} ESCAPE '\\'", param_idx));
         params_vec.push(Box::new(to_pattern));
         param_idx += 1;
     }
@@ -1043,11 +1043,11 @@ fn build_search_sql(args: &SearchSqlArgs<'_>) -> Option<(String, Vec<Box<dyn rus
         let mut any_term = Vec::with_capacity(participants.len());
         for term in participants {
             any_term.push(format!(
-                "(lower(match_e.sender) LIKE ?{i} OR lower(match_e.sender_email) LIKE ?{i} \
-                 OR lower(match_e.recipients_json) LIKE ?{i} OR lower(match_e.cc_json) LIKE ?{i})",
+                "(lower(match_e.sender) LIKE ?{i} ESCAPE '\\' OR lower(match_e.sender_email) LIKE ?{i} ESCAPE '\\' \
+                 OR lower(match_e.recipients_json) LIKE ?{i} ESCAPE '\\' OR lower(match_e.cc_json) LIKE ?{i} ESCAPE '\\')",
                 i = param_idx
             ));
-            params_vec.push(Box::new(format!("%{term}%")));
+            params_vec.push(Box::new(format!("%{}%", crate::db::escape_like(term))));
             param_idx += 1;
         }
         cte_conditions.push(format!("({})", any_term.join(" OR ")));
@@ -1065,8 +1065,8 @@ fn build_search_sql(args: &SearchSqlArgs<'_>) -> Option<(String, Vec<Box<dyn rus
 
         if fts_subject.is_empty() {
             // Fallback for very short subjects
-            let subj_pattern = format!("%{}%", subj);
-            cte_conditions.push(format!("match_e.subject LIKE ?{}", param_idx));
+            let subj_pattern = format!("%{}%", crate::db::escape_like(subj));
+            cte_conditions.push(format!("match_e.subject LIKE ?{} ESCAPE '\\'", param_idx));
             params_vec.push(Box::new(subj_pattern));
             param_idx += 1;
         } else {

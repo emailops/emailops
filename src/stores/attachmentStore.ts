@@ -157,6 +157,9 @@ let suggestionsLoadId = 0;
 // Same guard for the rules list.
 let rulesLoadId = 0;
 
+// Monotonic id for tag fetches so stale account responses never overwrite newer tags.
+let tagsFetchSeq = 0;
+
 // Suggestions the user accepted or dismissed in this session. A load that was
 // already in flight when they did must not bring them back.
 const resolvedSuggestionIds = new Set<string>();
@@ -417,6 +420,8 @@ export const useAttachmentStore = create<AttachmentStore>((set, get) => ({
         listKey: key,
         listQuery: { accountId, tag },
         isLoading: true,
+        isLoadingMore: false,
+        isSelectingAll: false,
         attachments: [],
         selectedAttachment: null,
         checkedIds: new Set(),
@@ -463,7 +468,9 @@ export const useAttachmentStore = create<AttachmentStore>((set, get) => ({
         return { attachments: next, hasMore: more.length === PAGE_SIZE && next.length < state.totalCount };
       });
     } finally {
-      set({ isLoadingMore: false });
+      if (get().currentFetchId === currentFetchId) {
+        set({ isLoadingMore: false });
+      }
     }
   },
 
@@ -493,7 +500,9 @@ export const useAttachmentStore = create<AttachmentStore>((set, get) => ({
     } catch (error) {
       if (get().listKey === listKey) set({ listError: errorText(error) });
     } finally {
-      set({ isSelectingAll: false });
+      if (get().listKey === listKey) {
+        set({ isSelectingAll: false });
+      }
     }
   },
 
@@ -502,7 +511,9 @@ export const useAttachmentStore = create<AttachmentStore>((set, get) => ({
   setSelectedTag: (tag) => set({ selectedTag: tag }),
 
   fetchTags: async (accountId) => {
+    const seq = ++tagsFetchSeq;
     const tags = await api.getAttachmentTags(accountId);
+    if (seq !== tagsFetchSeq) return;
     // A tag picked on another account, or whose last attachment went with a
     // deleted rule, would keep filtering the list to nothing with no chip lit
     // to show why: fall back to "All". The same tag spelled differently in

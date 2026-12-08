@@ -148,12 +148,18 @@ pub fn read_bundled_source(name: &str) -> Result<&'static str> {
 /// it in the prompt.
 pub fn copy_bundled_skill(db: &Database, name: &str) -> Result<()> {
     let text = read_bundled_source(name)?;
-    let folder = skill_folder(db, name)?;
-    if folder.exists() {
+    let (root, folder) = skill_folder(db, name)?;
+    if std::fs::symlink_metadata(&folder).is_ok() {
         return Err(SkillProblem::AlreadyExists(name.to_string()).into());
     }
     std::fs::create_dir_all(&folder)
         .map_err(|e| AppError::IoError(format!("could not create '{}': {e}", folder.display())))?;
+    if !super::ensure_non_symlink_in_root(&root, &folder, true) {
+        return Err(AppError::IoError(format!(
+            "refusing to write outside skills directory '{}'",
+            folder.display()
+        )));
+    }
     write_atomically(&folder.join(SKILL_FILE), text)?;
     if !bundled_skills_on(db).contains(name) {
         set_skill_enabled(db, name, false)?;

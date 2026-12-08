@@ -77,6 +77,30 @@ struct GraphUser {
     display_name: Option<String>,
 }
 
+const MAX_PAGINATION_PAGES: usize = 500;
+
+/// Verify that a pagination URL (`@odata.nextLink` / `page_token`) shares the
+/// exact scheme, host, and port of `base_url` and carries no embedded
+/// credentials, so an untrusted link can never redirect our `Authorization:
+/// Bearer` header to an attacker origin.
+pub(crate) fn validate_same_origin(base_url: &str, candidate: &str, context: &str) -> Result<String> {
+    let base = reqwest::Url::parse(base_url)
+        .map_err(|e| AppError::SyncError(format!("Invalid Outlook base URL ({context}): {e}")))?;
+    let next = reqwest::Url::parse(candidate)
+        .map_err(|e| AppError::SyncError(format!("Invalid Outlook pagination URL ({context}): {e}")))?;
+    if !next.username().is_empty() || next.password().is_some() {
+        return Err(AppError::SyncError(format!(
+            "Outlook returned a pagination link with embedded credentials ({context})"
+        )));
+    }
+    if next.origin() != base.origin() {
+        return Err(AppError::SyncError(format!(
+            "Outlook returned an off-origin pagination link ({context})"
+        )));
+    }
+    Ok(candidate.to_string())
+}
+
 #[derive(Debug, Deserialize)]
 struct GraphMessageList {
     value: Vec<GraphMessageRef>,
@@ -341,11 +365,10 @@ impl OutlookClient {
         _label_filter: Option<&str>,
     ) -> Result<(Vec<GraphMessageRef>, Option<String>)> {
         // When a page_token is present it IS a full next_link URL returned by
-        // the previous page — use it verbatim so $skiptoken state is preserved.
-        // Otherwise scope to the Inbox folder (excludes Junk/Archive/Sent by
-        // construction) and sort by receivedDateTime — see `build_inbox_list_url`.
+        // the previous page — validate it stays on `self.base_url`'s origin so
+        // Bearer credentials are never sent off-origin.
         let url = match page_token {
-            Some(token) => token.to_string(),
+            Some(token) => validate_same_origin(&self.base_url, token, "list messages")?,
             None => build_inbox_list_url(&self.base_url, max_results, after_timestamp, before_timestamp),
         };
 
@@ -355,7 +378,11 @@ impl OutlookClient {
             return Err(AppError::SyncError(format!("Failed to list messages: {}", error_text)));
         }
         let list: GraphMessageList = response.json().await?;
-        Ok((list.value, list.next_link))
+        let next_link = match list.next_link.filter(|l| !l.is_empty()) {
+            Some(link) => Some(validate_same_origin(&self.base_url, &link, "list messages")?),
+            None => None,
+        };
+        Ok((list.value, next_link))
     }
 
     // ── Get message ──────────────────────────────────────────────────────────
@@ -1107,8 +1134,11 @@ impl OutlookClient {
             let list: GraphMessageDraftList = response.json().await?;
             messages.extend(list.value);
             // `@odata.nextLink` is a complete URL carrying $skiptoken state —
-            // follow it verbatim rather than rebuilding the query.
-            next_url = list.next_link.filter(|link| !link.is_empty());
+            // validate same-origin before following it.
+            next_url = match list.next_link.filter(|link| !link.is_empty()) {
+                Some(link) => Some(validate_same_origin(&self.base_url, &link, "list drafts")?),
+                None => None,
+            };
         }
 
         // The listing carries full bodies, but attachments take a call each,
@@ -1444,7 +1474,15 @@ impl EmailProvider for OutlookClient {
     async fn list_message_ids_with_attachments(&self) -> Result<Option<Vec<String>>> {
         let mut ids = Vec::new();
         let mut url = Some(build_attachments_list_url(&self.base_url));
+        let mut seen_urls = std::collections::HashSet::new();
+        let mut pages = 0usize;
         while let Some(current) = url {
+            pages += 1;
+            if pages > MAX_PAGINATION_PAGES || !seen_urls.insert(current.clone()) {
+                return Err(AppError::SyncError(format!(
+                    "Outlook attachment listing exceeded pagination safety limit ({MAX_PAGINATION_PAGES} pages or repeated cursor)"
+                )));
+            }
             let response = self
                 .send_get_with_retry(&current, "list messages with attachments")
                 .await?;
@@ -1457,7 +1495,14 @@ impl EmailProvider for OutlookClient {
             let list: GraphMessageList = response.json().await?;
             ids.extend(list.value.into_iter().map(|r| r.id));
             // `@odata.nextLink` is a complete URL carrying the $skiptoken.
-            url = list.next_link.filter(|link| !link.is_empty());
+            url = match list.next_link.filter(|link| !link.is_empty()) {
+                Some(link) => Some(validate_same_origin(
+                    &self.base_url,
+                    &link,
+                    "list messages with attachments",
+                )?),
+                None => None,
+            };
         }
         Ok(Some(ids))
     }
@@ -1877,8 +1922,14 @@ impl EmailProvider for OutlookClient {
                     break;
                 }
             }
-            match list.next_link {
-                Some(link) => next_url = Some(link),
+            match list.next_link.filter(|l| !l.is_empty()) {
+                Some(link) => {
+                    let validated = validate_same_origin(&self.base_url, &link, "list mailbox messages")?;
+                    if validated == url {
+                        break;
+                    }
+                    next_url = Some(validated);
+                }
                 None => break,
             }
         }
@@ -4792,5 +4843,15 @@ mod tests {
 
         assert!(matches!(err, AppError::SyncError(_)), "{err}");
         assert_eq!(requests_to(&server, "POST", "/me/sendMail").await.len(), 1);
+    }
+
+    #[test]
+    fn pagination_next_link_requires_same_origin() {
+        let base = "https://graph.microsoft.com/v1.0";
+        assert!(validate_same_origin(base, "https://graph.microsoft.com/v1.0/me/messages?$skip=50", "test").is_ok());
+        assert!(validate_same_origin(base, "https://evil.example/steal", "test").is_err());
+        assert!(validate_same_origin(base, "http://graph.microsoft.com/v1.0/me/messages", "test").is_err());
+        assert!(validate_same_origin(base, "https://graph.microsoft.com:8443/v1.0/me/messages", "test").is_err());
+        assert!(validate_same_origin(base, "/v1.0/me/messages", "test").is_err());
     }
 }

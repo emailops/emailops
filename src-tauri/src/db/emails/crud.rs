@@ -593,24 +593,43 @@ impl Database {
     /// returns (not deleted), so a caller quoting the count never promises
     /// messages that call leaves out.
     pub fn thread_sizes(&self, threads: &[(&str, &str)]) -> Result<std::collections::HashMap<(String, String), i64>> {
-        let thread_ids: std::collections::BTreeSet<&str> = threads.iter().map(|(_, t)| *t).collect();
-        let placeholders = vec!["?"; thread_ids.len()].join(", ");
+        if threads.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let mut by_account: std::collections::BTreeMap<&str, std::collections::BTreeSet<&str>> =
+            std::collections::BTreeMap::new();
+        for &(account_id, thread_id) in threads {
+            by_account.entry(account_id).or_default().insert(thread_id);
+        }
         let conn = self.reader();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT account_id, thread_id, COUNT(*) FROM emails
-             WHERE thread_id IN ({placeholders}) AND is_deleted = 0
-             GROUP BY account_id, thread_id"
-        ))?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(thread_ids), |row| {
-            Ok((
-                (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
         let mut sizes = std::collections::HashMap::new();
-        for row in rows {
-            let (key, n) = row?;
-            sizes.insert(key, n);
+        for (account_id, tids) in by_account {
+            let tid_vec: Vec<&str> = tids.into_iter().collect();
+            for chunk in tid_vec.chunks(500) {
+                let placeholders: Vec<String> = (2..=chunk.len() + 1).map(|i| format!("?{i}")).collect();
+                let sql = format!(
+                    "SELECT account_id, thread_id, COUNT(*) FROM emails
+                     WHERE account_id = ?1 AND thread_id IN ({}) AND is_deleted = 0
+                     GROUP BY account_id, thread_id",
+                    placeholders.join(", ")
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let mut bound: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+                bound.push(&account_id);
+                for tid in chunk {
+                    bound.push(tid);
+                }
+                let rows = stmt.query_map(bound.as_slice(), |row| {
+                    Ok((
+                        (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                        row.get::<_, i64>(2)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (key, n) = row?;
+                    sizes.insert(key, n);
+                }
+            }
         }
         Ok(sizes)
     }
@@ -917,32 +936,23 @@ impl Database {
         }
 
         let conn = self.reader();
-
-        // Build placeholders for IN clause
-        let placeholders: Vec<String> = (1..=email_ids.len()).map(|i| format!("?{}", i)).collect();
-        let sql = format!(
-            "SELECT {}
-             FROM emails WHERE id IN ({}) AND is_deleted = 0",
-            EMAIL_COLUMNS,
-            placeholders.join(", ")
-        );
-
-        let mut stmt = conn.prepare(&sql)?;
-
-        // Convert to ToSql refs
-        let params_vec: Vec<Box<dyn rusqlite::ToSql>> = email_ids
-            .iter()
-            .map(|id| Box::new(id.clone()) as Box<dyn rusqlite::ToSql>)
-            .collect();
-        let params_refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
-
-        let emails = stmt.query_map(params_refs.as_slice(), row_to_email)?;
-
-        // Collect results and preserve order based on input IDs
         let mut email_map: std::collections::HashMap<String, Email> = std::collections::HashMap::new();
-        for email in emails {
-            let e = email?;
-            email_map.insert(e.id.clone(), e);
+
+        for chunk in email_ids.chunks(500) {
+            let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{}", i)).collect();
+            let sql = format!(
+                "SELECT {}
+                 FROM emails WHERE id IN ({}) AND is_deleted = 0",
+                EMAIL_COLUMNS,
+                placeholders.join(", ")
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let params_refs: Vec<&dyn rusqlite::ToSql> = chunk.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+            let emails = stmt.query_map(params_refs.as_slice(), row_to_email)?;
+            for email in emails {
+                let e = email?;
+                email_map.insert(e.id.clone(), e);
+            }
         }
 
         // Return in the order of the input IDs
@@ -1082,9 +1092,10 @@ impl Database {
             return Ok(0);
         }
         let conn = self.connection();
+        let tx = conn.unchecked_transaction()?;
         let mut moved = 0_u32;
         // SQLite's default SQLITE_MAX_VARIABLE_NUMBER is 999; chunk to stay safe.
-        for chunk in ids.chunks(900) {
+        for chunk in ids.chunks(500) {
             let placeholders: Vec<String> = (2..=chunk.len() + 1).map(|i| format!("?{}", i)).collect();
             let sql = format!(
                 "UPDATE emails SET mailbox = ?1 WHERE mailbox != ?1 AND id IN ({})",
@@ -1095,8 +1106,9 @@ impl Database {
             for id in chunk {
                 bound.push(id);
             }
-            moved += conn.execute(&sql, bound.as_slice())? as u32;
+            moved += tx.execute(&sql, bound.as_slice())? as u32;
         }
+        tx.commit()?;
         Ok(moved)
     }
 

@@ -120,6 +120,9 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>,
         for id in account_ids {
             binds.push(id.clone().into());
         }
+    } else {
+        // When unscoped across accounts, skip disabled accounts.
+        where_parts.push("e.account_id IN (SELECT id FROM accounts WHERE enabled = 1)".to_string());
     }
 
     // Mailboxes.

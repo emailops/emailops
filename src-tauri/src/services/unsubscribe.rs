@@ -238,13 +238,33 @@ fn is_public_ip(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_public_ip(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
+            let segs = v6.segments();
+            let first = segs[0];
+            // Block loopback, unspecified, multicast, ULA (fc00::/7),
+            // link-local (fe80::/10), deprecated site-local (fec0::/10),
+            // documentation (2001:db8::/32), NAT64 well-known (64:ff9b::/96)
+            // and local-use (64:ff9b:1::/48), 6to4 (2002::/16), Teredo
+            // (2001::/32), discard (100::/64), and benchmarking (2001:2::/48).
+            let is_nat64 =
+                (first == 0x0064 && segs[1] == 0xff9b && segs[2] == 0 && segs[3] == 0 && segs[4] == 0 && segs[5] == 0)
+                    || (first == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001);
+            let is_6to4 = first == 0x2002;
+            let is_teredo = first == 0x2001 && segs[1] == 0x0000;
+            let is_site_local = (first & 0xffc0) == 0xfec0;
+            let is_discard = first == 0x0100 && segs[1] == 0 && segs[2] == 0 && segs[3] == 0;
+            let is_benchmark = first == 0x2001 && segs[1] == 0x0002 && segs[2] == 0;
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 || (first & 0xfe00) == 0xfc00
                 || (first & 0xffc0) == 0xfe80
-                || (first == 0x2001 && v6.segments()[1] == 0x0db8))
+                || (first == 0x2001 && segs[1] == 0x0db8)
+                || is_nat64
+                || is_6to4
+                || is_teredo
+                || is_site_local
+                || is_discard
+                || is_benchmark)
         }
     }
 }
@@ -331,7 +351,10 @@ const ONE_CLICK_USER_AGENT: &str = "EmailOps";
 /// [`ONE_CLICK_MAX_REDIRECTS`]).
 pub fn one_click_client() -> Result<reqwest::Client> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
-        if redirect_allowed(attempt.url(), attempt.previous().len()) {
+        // `attempt.previous()` includes the initial URL, so the number of
+        // already-followed redirects is `len - 1`.
+        let followed = attempt.previous().len().saturating_sub(1);
+        if redirect_allowed(attempt.url(), followed) {
             attempt.follow()
         } else {
             attempt.stop()
@@ -341,6 +364,7 @@ pub fn one_click_client() -> Result<reqwest::Client> {
         .connect_timeout(ONE_CLICK_CONNECT_TIMEOUT)
         .timeout(ONE_CLICK_TIMEOUT)
         .redirect(policy)
+        .referer(false)
         .dns_resolver(Arc::new(PublicOnlyResolver::default()))
         .user_agent(ONE_CLICK_USER_AGENT)
         .build()
@@ -348,9 +372,14 @@ pub fn one_click_client() -> Result<reqwest::Client> {
 }
 
 /// Whether a one-click POST may follow a redirect to `url` after `followed`
-/// earlier ones: https, not a non-public IP literal, within the limit.
+/// earlier ones: https, no embedded credentials, not a non-public IP literal,
+/// within the limit.
 fn redirect_allowed(url: &Url, followed: usize) -> bool {
-    followed < ONE_CLICK_MAX_REDIRECTS && url.scheme() == "https" && host_may_be_public(url)
+    followed < ONE_CLICK_MAX_REDIRECTS
+        && url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && host_may_be_public(url)
 }
 
 /// Resolves names like the system resolver but keeps only public addresses,
@@ -1021,5 +1050,25 @@ mod address_tests {
         use reqwest::dns::Resolve;
         let name: reqwest::dns::Name = "localhost".parse().unwrap();
         assert!(PublicOnlyResolver::default().resolve(name).await.is_err());
+    }
+
+    #[test]
+    fn ipv6_translation_and_credentialed_redirects_are_refused() {
+        use std::net::IpAddr;
+        for addr in [
+            "64:ff9b::127.0.0.1",
+            "64:ff9b:1::10.0.0.1",
+            "2002:7f00:0001::1",
+            "2001:0000:4136:e378::1",
+            "fec0::1",
+            "100::1",
+        ] {
+            let ip: IpAddr = addr.parse().unwrap();
+            assert!(!is_public_ip(ip), "{addr} must not be treated as public");
+        }
+        assert!(!redirect_allowed(
+            &Url::parse("https://user:pass@lists.example.com/done").unwrap(),
+            0
+        ));
     }
 }

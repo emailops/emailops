@@ -97,10 +97,38 @@ pub fn lockout_secs(failures: u32) -> i64 {
     (FIRST_LOCKOUT_SECS << doublings).min(MAX_LOCKOUT_SECS)
 }
 
+/// Serializes password verification attempts so concurrent IPC calls cannot
+/// race past `FREE_ATTEMPTS` before the failure counter is incremented.
+static VERIFY_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+
+/// IPC commands allowed before the user unlocks the main password lock screen.
+const PRE_UNLOCK_COMMANDS: &[&str] = &[
+    "has_main_password",
+    "verify_main_password",
+    "get_system_locale",
+    "get_system_region",
+    "get_pref",
+];
+
+/// Preference keys readable via `get_pref` while the app is locked (only the
+/// non-sensitive UI bootstrap settings needed to render the lock screen).
+const PRE_UNLOCK_PREF_KEYS: &[&str] = &["ui_language", "ui_theme"];
+
+/// Whether `cmd` may execute before the session is unlocked.
+pub fn is_command_allowed_while_locked(cmd: &str) -> bool {
+    PRE_UNLOCK_COMMANDS.contains(&cmd)
+}
+
+/// Whether `get_pref(key)` may return a value while the session is locked.
+pub fn is_pref_allowed_while_locked(key: &str) -> bool {
+    PRE_UNLOCK_PREF_KEYS.contains(&key)
+}
+
 /// Verify the main password, throttled by consecutive failures. The counter
 /// lives in the DB so restarting the app does not reset it. Attempts made
 /// during a lockout are refused without being checked.
 pub fn verify_main_password(db: &Database, password: &str, now: i64) -> Result<bool> {
+    let _guard = VERIFY_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let failures: u32 = db
         .get_preference(FAILED_ATTEMPTS_KEY)?
         .and_then(|v| v.parse().ok())
@@ -109,7 +137,14 @@ pub fn verify_main_password(db: &Database, password: &str, now: i64) -> Result<b
         .get_preference(LAST_FAILED_AT_KEY)?
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    let wait = lockout_secs(failures) - (now - last_failed_at);
+    // Clamp negative elapsed time (clock rollback) to 0 so a backward clock
+    // jump cannot turn a 30 s lockout into a multi-year lockout.
+    let elapsed = if now >= last_failed_at {
+        now.saturating_sub(last_failed_at)
+    } else {
+        0
+    };
+    let wait = lockout_secs(failures).saturating_sub(elapsed);
     if wait > 0 {
         return Err(AppError::AuthError(format!(
             "Too many incorrect attempts. Try again in {wait} s."
@@ -176,6 +211,41 @@ mod lock_state_tests {
         assert!(!super::app_locked(true, true));
         assert!(!super::app_locked(false, false));
         assert!(!super::app_locked(false, true));
+    }
+
+    #[test]
+    fn pre_unlock_allowlist_only_permits_bootstrap_and_unlock_commands() {
+        assert!(super::is_command_allowed_while_locked("has_main_password"));
+        assert!(super::is_command_allowed_while_locked("verify_main_password"));
+        assert!(super::is_command_allowed_while_locked("get_system_locale"));
+        assert!(super::is_command_allowed_while_locked("get_system_region"));
+        assert!(super::is_command_allowed_while_locked("get_pref"));
+
+        assert!(!super::is_command_allowed_while_locked("get_emails"));
+        assert!(!super::is_command_allowed_while_locked("send_new_email"));
+        assert!(!super::is_command_allowed_while_locked("open_attachment_externally"));
+        assert!(!super::is_command_allowed_while_locked("restore_local_backup"));
+        assert!(!super::is_command_allowed_while_locked("set_pref"));
+
+        assert!(super::is_pref_allowed_while_locked("ui_language"));
+        assert!(super::is_pref_allowed_while_locked("ui_theme"));
+        assert!(!super::is_pref_allowed_while_locked("openai_compatible_base_url"));
+    }
+
+    #[test]
+    fn clock_rollback_does_not_inflate_lockout_duration() {
+        let _guard = super::locked_session_for_testing();
+        let db = crate::db::Database::new_for_testing().unwrap();
+        let hash = super::hash_password("correct-pw").unwrap();
+        db.set_preference(super::MAIN_PASSWORD_KEY, &hash).unwrap();
+        db.set_preference(super::FAILED_ATTEMPTS_KEY, "5").unwrap();
+        db.set_preference(super::LAST_FAILED_AT_KEY, "1000000").unwrap();
+
+        // Clock jumped backward by 100_000 s: wait must stay bounded by lockout_secs(5) == 30 s.
+        let err = super::verify_main_password(&db, "wrong", 900_000)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("30 s"), "unexpected lockout message: {err}");
     }
 }
 

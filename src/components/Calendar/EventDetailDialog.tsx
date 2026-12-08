@@ -1,7 +1,7 @@
-import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { InlineError } from '@/components/common/InlineError';
+import { ExternalLinkDialog } from '@/components/shared/ExternalLinkDialog';
 import { useFormatters } from '@/hooks/useFormatters';
 import * as api from '@/lib/api';
 import {
@@ -153,10 +153,12 @@ export function EventDetailDialog({
   const canNotifyAttendees =
     isMyMeeting(event, selfEmail) && event.attendees.some((a) => attendeeStatusMeta(a.response) !== 'organizer');
 
+  const [confirmExternalUrl, setConfirmExternalUrl] = useState<string | null>(null);
+
   const openLink = (url: string) => {
-    openExternal(url).catch((err) => {
-      addLog('error', 'system', `Failed to open link: ${err}`);
-    });
+    const safe = getSafeExternalUrl(url);
+    if (!safe) return;
+    setConfirmExternalUrl(safe);
   };
 
   const handleDelete = async () => {
@@ -497,6 +499,9 @@ export function EventDetailDialog({
           </div>
         )}
       </div>
+      {confirmExternalUrl && (
+        <ExternalLinkDialog url={confirmExternalUrl} onClose={() => setConfirmExternalUrl(null)} />
+      )}
     </div>
   );
 }

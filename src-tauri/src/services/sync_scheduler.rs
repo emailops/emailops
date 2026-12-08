@@ -267,6 +267,7 @@ impl SyncScheduler {
                 sync_fn,
                 CALENDAR_POLL_INTERVAL,
                 deps.online_flag.clone(),
+                flag.clone(),
             )));
             stop_flags.push(flag);
         }
@@ -555,12 +556,20 @@ pub(crate) fn plan_calendar_enabled_accounts(
 /// Poll the account's calendar every `interval`. The first tick fires
 /// immediately (calendar data should exist soon after startup); offline ticks
 /// are skipped silently, mirroring `gmail_poll_loop`.
-pub(crate) async fn calendar_poll_loop(sync_fn: SyncFn, interval: Duration, online_flag: Arc<AtomicBool>) {
+pub(crate) async fn calendar_poll_loop(
+    sync_fn: SyncFn,
+    interval: Duration,
+    online_flag: Arc<AtomicBool>,
+    stop_flag: Arc<AtomicBool>,
+) {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
         ticker.tick().await;
+        if stop_flag.load(Ordering::Relaxed) {
+            return;
+        }
         if !online_flag.load(Ordering::Relaxed) {
             continue;
         }
@@ -724,6 +733,13 @@ async fn meeting_notification_loop(db: Arc<Database>, app: AppHandle, stop_flag:
         let db_tick = db.clone();
         let now = chrono::Utc::now().timestamp();
         let due_notifications = match tokio::task::spawn_blocking(move || {
+            // Defer meeting notifications while the app lock screen is active so
+            // private event titles and full CalendarEvent payloads are never leaked
+            // to OS notifications or the frontend event bus before unlock.
+            if crate::services::password::is_app_locked(&db_tick).unwrap_or(true) {
+                return Vec::new();
+            }
+
             let lead_secs = match crate::services::calendar::notify::notification_lead_secs(&db_tick) {
                 Ok(Some(lead)) => lead,
                 Ok(None) => return Vec::new(), // notifications disabled
@@ -1506,6 +1522,7 @@ mod tests {
             counter_sync_fn(count.clone()),
             Duration::from_secs(300),
             Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicBool::new(false)),
         ));
 
         tokio::task::yield_now().await;
@@ -1528,6 +1545,7 @@ mod tests {
             counter_sync_fn(count.clone()),
             Duration::from_secs(300),
             online.clone(),
+            Arc::new(AtomicBool::new(false)),
         ));
 
         tokio::task::yield_now().await;

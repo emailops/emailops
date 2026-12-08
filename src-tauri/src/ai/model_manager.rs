@@ -491,15 +491,17 @@ where
         return Ok(dest);
     }
 
-    if !source.is_file() {
-        return Err(AppError::NotFound(format!("File not found: {}", source.display())));
-    }
+    // Validate the `.gguf` extension before probing the filesystem so the IPC
+    // boundary cannot be used as an existence oracle for arbitrary local files.
     let extension = source.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if extension != "gguf" {
         return Err(AppError::InvalidInput(format!(
             "Expected a .gguf file, got: {}",
             source.display()
         )));
+    }
+    if !source.is_file() {
+        return Err(AppError::NotFound(format!("File not found: {}", source.display())));
     }
 
     on_progress(ModelDownloadProgress {
@@ -524,9 +526,11 @@ where
                 "This file matches '{}', not '{}'. Pick the correct file for this model.",
                 other.display_name, entry.display_name
             ),
+            // Do not echo the computed digest back to IPC callers so
+            // `link_local_model` cannot act as an arbitrary file-hash oracle.
             None => format!(
-                "SHA-256 mismatch for '{}': expected {}, got {}",
-                entry.id, entry.sha256, hash
+                "SHA-256 mismatch for '{}': the selected file does not match the expected checksum",
+                entry.id
             ),
         };
         return Err(AppError::AiError(detail));

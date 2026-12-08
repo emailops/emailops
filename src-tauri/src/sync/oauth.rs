@@ -146,6 +146,14 @@ pub async fn start_oauth_flow(config: &OAuthConfig) -> Result<OAuthTokens> {
         .local_addr()
         .map_err(|e| AppError::OAuthError(format!("Failed to read bound port: {}", e)))?
         .port();
+    let mut listeners = vec![listener];
+    // When using `localhost`, also bind `[::1]:port` so IPv6-first browsers
+    // land on our callback listener instead of leaving `[::1]:port` unbound.
+    if config.redirect_host == "localhost" {
+        if let Ok(v6_listener) = TcpListener::bind(format!("[::1]:{port}")) {
+            listeners.push(v6_listener);
+        }
+    }
     let redirect_url = format!("http://{}:{}", config.redirect_host, port);
 
     let client = oauth_client(config, Some(&redirect_url))?;
@@ -164,7 +172,7 @@ pub async fn start_oauth_flow(config: &OAuthConfig) -> Result<OAuthTokens> {
     // Wait for the callback. The accept loop blocks (polling up to 15 min),
     // so it runs on the blocking pool instead of stalling an async worker.
     let expected_state = csrf_token.secret().clone();
-    let code = tokio::task::spawn_blocking(move || wait_for_callback(listener, &expected_state))
+    let code = tokio::task::spawn_blocking(move || wait_for_callback_listeners(listeners, &expected_state))
         .await
         .map_err(|e| AppError::OAuthError(format!("OAuth callback listener failed: {e}")))??;
 
@@ -317,48 +325,69 @@ pub async fn revoke_token(revoke_url: &str, token: &str) -> Result<()> {
 /// ERR_CONNECTION_REFUSED.
 const OAUTH_CALLBACK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn wait_for_callback(listener: TcpListener, expected_state: &str) -> Result<String> {
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| AppError::OAuthError(format!("Failed to configure callback listener: {}", e)))?;
+    wait_for_callback_listeners(vec![listener], expected_state)
+}
+
+fn wait_for_callback_listeners(listeners: Vec<TcpListener>, expected_state: &str) -> Result<String> {
+    for listener in &listeners {
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| AppError::OAuthError(format!("Failed to configure callback listener: {}", e)))?;
+    }
 
     let deadline = std::time::Instant::now() + OAUTH_CALLBACK_TIMEOUT;
 
     while std::time::Instant::now() < deadline {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                prepare_callback_stream(&stream)?;
+        let mut accepted_any = false;
+        for listener in &listeners {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    accepted_any = true;
+                    // A client probe or reset socket must not abort the entire
+                    // OAuth login flow — ignore the bad socket and keep waiting.
+                    if let Err(e) = prepare_callback_stream(&stream) {
+                        crate::services::logger::log(
+                            "debug",
+                            "account",
+                            format!("OAuth callback socket setup failed (ignored): {e}"),
+                        );
+                        continue;
+                    }
 
-                match read_callback_request(&stream, expected_state) {
-                    Ok(Callback::Code(code)) => {
-                        write_callback_response(&mut stream, success_response())?;
-                        return Ok(code);
-                    }
-                    // The user cancelled or the provider refused: waiting on
-                    // cannot produce a code, so fail now instead of at the
-                    // 15-minute deadline.
-                    Ok(Callback::ProviderError(reason)) => {
-                        let message = format!("Authorization was not granted ({reason}). Please try again.");
-                        if let Err(e) = write_callback_response(&mut stream, &error_response(&message)) {
-                            crate::services::logger::log(
-                                "debug",
-                                "account",
-                                format!("OAuth error page not delivered: {e}"),
-                            );
+                    match read_callback_request(&stream, expected_state) {
+                        Ok(Callback::Code(code)) => {
+                            let _ = write_callback_response(&mut stream, &success_response());
+                            return Ok(code);
                         }
-                        return Err(AppError::OAuthError(message));
-                    }
-                    Err(error) => {
-                        let _ = write_callback_response(&mut stream, &error_response(&error.to_string()));
+                        // The user cancelled or the provider refused: waiting on
+                        // cannot produce a code, so fail now instead of at the
+                        // 15-minute deadline.
+                        Ok(Callback::ProviderError(reason)) => {
+                            let message = format!("Authorization was not granted ({reason}). Please try again.");
+                            if let Err(e) = write_callback_response(&mut stream, &error_response(&message)) {
+                                crate::services::logger::log(
+                                    "debug",
+                                    "account",
+                                    format!("OAuth error page not delivered: {e}"),
+                                );
+                            }
+                            return Err(AppError::OAuthError(message));
+                        }
+                        Err(error) => {
+                            let _ = write_callback_response(&mut stream, &error_response(&error.to_string()));
+                        }
                     }
                 }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => {}
+                Err(err) => {
+                    return Err(AppError::OAuthError(format!("Failed to accept connection: {}", err)));
+                }
             }
-            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(100));
-            }
-            Err(err) => {
-                return Err(AppError::OAuthError(format!("Failed to accept connection: {}", err)));
-            }
+        }
+        if !accepted_any {
+            thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -383,9 +412,15 @@ fn prepare_callback_stream(stream: &TcpStream) -> Result<()> {
     Ok(())
 }
 
+/// Cap the callback request line at 8 KiB so a rogue local process cannot OOM
+/// the listener by streaming unbounded bytes without a newline.
+const MAX_CALLBACK_REQUEST_LINE_BYTES: u64 = 8 * 1024;
+
 fn read_callback_request(stream: &TcpStream, expected_state: &str) -> Result<Callback> {
+    use std::io::Read;
+
     let mut request_line = String::new();
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream.take(MAX_CALLBACK_REQUEST_LINE_BYTES));
     reader
         .read_line(&mut request_line)
         .map_err(|e| AppError::OAuthError(format!("Failed to read callback request: {}", e)))?;
@@ -444,25 +479,40 @@ fn extract_callback_code(url_path: &str, expected_state: &str) -> Result<Callbac
     Ok(Callback::Code(code))
 }
 
-fn success_response() -> &'static str {
-    r#"HTTP/1.1 200 OK
-Content-Type: text/html
+fn html_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
 
-<!DOCTYPE html>
-<html>
-<head><title>EmailOps</title></head>
-<body style="font-family: sans-serif; text-align: center; padding-top: 50px;">
-    <h1>Authorization Successful!</h1>
-    <p>You can close this window and return to EmailOps.</p>
-</body>
-</html>
-"#
+fn success_response() -> String {
+    let body = "<!DOCTYPE html><html><head><title>EmailOps</title></head><body style=\"font-family: sans-serif; text-align: center; padding-top: 50px;\"><h1>Authorization Successful!</h1><p>You can close this window and return to EmailOps.</p></body></html>";
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
 }
 
 fn error_response(message: &str) -> String {
+    let escaped = html_escape(message);
+    let body = format!(
+        "<!DOCTYPE html><html><head><title>EmailOps</title></head><body style=\"font-family: sans-serif; text-align: center; padding-top: 50px;\"><h1>Authorization Failed</h1><p>{}</p><p>You can close this window and return to EmailOps.</p></body></html>",
+        escaped
+    );
     format!(
-        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\n\r\n<!DOCTYPE html><html><head><title>EmailOps</title></head><body style=\"font-family: sans-serif; text-align: center; padding-top: 50px;\"><h1>Authorization Failed</h1><p>{}</p><p>You can close this window and return to EmailOps.</p></body></html>",
-        message
+        "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
     )
 }
 

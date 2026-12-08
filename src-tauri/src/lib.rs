@@ -491,6 +491,35 @@ fn report_backups(checked: models::error::Result<services::backup::Checked>) {
     }
 }
 
+/// Wraps Tauri's generated IPC invoke handler to enforce the backend main-password
+/// lock across every command except the minimal unlock/bootstrap allowlist.
+#[cfg(feature = "desktop")]
+fn lock_guarded_handler<R, F>(inner: F) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
+where
+    R: tauri::Runtime,
+    F: Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+{
+    move |invoke| {
+        let cmd = invoke.message.command();
+        if !services::password::is_command_allowed_while_locked(cmd) {
+            let locked = invoke
+                .message
+                .webview()
+                .app_handle()
+                .try_state::<AppState>()
+                .map(|s| services::password::is_app_locked(&s.db).unwrap_or(true))
+                .unwrap_or(false);
+            if locked {
+                invoke.resolver.reject(models::error::AppError::AuthError(
+                    "Application is locked. Unlock with the main password first.".to_string(),
+                ));
+                return true;
+            }
+        }
+        inner(invoke)
+    }
+}
+
 #[allow(clippy::expect_used)]
 #[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -899,7 +928,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(app_commands!(tauri::generate_handler))
+        .invoke_handler(lock_guarded_handler(app_commands!(tauri::generate_handler)))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app_handle, event| {

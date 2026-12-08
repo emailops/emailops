@@ -370,6 +370,13 @@ pub async fn link_local_model(
 
     let app_data_dir = state.app_data_dir.clone();
     let source = std::path::PathBuf::from(source_path);
+    let ext_ok = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("gguf"));
+    if !ext_ok {
+        return Err(AppError::InvalidInput("Expected a .gguf model file.".to_string()));
+    }
     let model_id_clone = model_id.clone();
     let app_clone = app.clone();
     let db_clone = state.db.clone();

@@ -261,7 +261,13 @@ impl CalendarProvider for IcsFeedCalendarProvider {
     ) -> Result<Vec<ProviderCalendarEvent>> {
         let feed = self.feed(calendar_id)?;
         let body = self.fetcher.fetch(&feed.url).await?;
-        Ok(expand_events(&parse_vcalendar(&body), window_start, window_end))
+        let task =
+            tokio::task::spawn_blocking(move || expand_events(&parse_vcalendar(&body), window_start, window_end));
+        match tokio::time::timeout(std::time::Duration::from_secs(15), task).await {
+            Ok(Ok(events)) => Ok(events),
+            Ok(Err(e)) => Err(AppError::IoError(format!("calendar feed expansion failed: {e}"))),
+            Err(_) => Err(AppError::IoError("calendar feed expansion timed out".to_string())),
+        }
     }
 
     async fn create_event(&self, _event: &NewCalendarEvent) -> Result<ProviderCalendarEvent> {
@@ -408,21 +414,25 @@ fn parse_iso_duration(value: &str) -> Option<i64> {
                 let n: i64 = number.parse().ok()?;
                 number.clear();
                 let secs = match (unit, in_time) {
-                    ('W', false) => n * 7 * 86_400,
-                    ('D', false) => n * 86_400,
-                    ('H', true) => n * 3_600,
-                    ('M', true) => n * 60,
+                    ('W', false) => n.checked_mul(7)?.checked_mul(86_400)?,
+                    ('D', false) => n.checked_mul(86_400)?,
+                    ('H', true) => n.checked_mul(3_600)?,
+                    ('M', true) => n.checked_mul(60)?,
                     ('S', true) => n,
                     _ => return None,
                 };
-                total += secs;
+                total = total.checked_add(secs)?;
             }
         }
     }
     if !number.is_empty() {
         return None;
     }
-    Some(if negative { -total } else { total })
+    if negative {
+        total.checked_neg()
+    } else {
+        Some(total)
+    }
 }
 
 fn mailto_address(value: &str) -> String {
@@ -457,7 +467,7 @@ fn event_body(
     let end = match time_of(event, "DTEND", default_tz, fixed_zones) {
         Some((end, _)) => end,
         None => match event.first_value("DURATION").and_then(parse_iso_duration) {
-            Some(secs) => start + secs,
+            Some(secs) => start.saturating_add(secs),
             None if is_all_day => start + 86_400,
             None => start + 3_600,
         },
@@ -615,6 +625,15 @@ fn rrule_value(
         .trim()
         .split(';')
         .map(|part| match part.split_once('=') {
+            // Sub-hourly frequencies (SECONDLY / MINUTELY) can force billions
+            // of RRULE iterations from an old DTSTART, blocking CPU workers.
+            Some((name, value))
+                if name.trim().eq_ignore_ascii_case("FREQ")
+                    && (value.trim().eq_ignore_ascii_case("SECONDLY")
+                        || value.trim().eq_ignore_ascii_case("MINUTELY")) =>
+            {
+                None
+            }
             Some((name, value)) if name.trim().eq_ignore_ascii_case("UNTIL") => {
                 rrule_until(value, &params, floating, fixed_zones, shift).map(|until| format!("UNTIL={until}"))
             }
@@ -623,6 +642,9 @@ fn rrule_value(
         .collect::<Option<Vec<String>>>()?;
     Some(parts.join(";"))
 }
+
+const MAX_EXDATES_PER_EVENT: usize = 2_000;
+const MAX_RDATES_PER_EVENT: usize = 2_000;
 
 /// The `DTSTART`/`RRULE`/`RDATE`/`EXDATE` lines of a master, normalised for
 /// the `rrule` parser: all-day values become UTC midnights (it does not read
@@ -655,25 +677,44 @@ fn rrule_source(
     // DTSTART and EXDATE values the parser cannot take fail the series:
     // skipping an EXDATE would bring back the occurrence it cancels.
     let mut lines = Vec::new();
+    let mut dtstart_line = None;
+    let mut exdate_count = 0usize;
     for name in ["DTSTART", "EXDATE"] {
         for prop in event.all(name) {
             let params = params_with_default_tz(&prop.params, &prop.value, default_tz);
             for value in prop.value.split(',') {
-                lines.push(date_line(name, value, &params)?);
+                if name == "EXDATE" {
+                    exdate_count += 1;
+                    if exdate_count > MAX_EXDATES_PER_EVENT {
+                        return None;
+                    }
+                }
+                let line = date_line(name, value, &params)?;
+                if name == "DTSTART" && dtstart_line.is_none() {
+                    dtstart_line = Some(line.clone());
+                }
+                lines.push(line);
             }
         }
     }
+    let dtstart_line = dtstart_line?;
     let rrule_line = format!(
         "RRULE:{}",
         rrule_value(event, is_all_day, default_tz, fixed_zones, shift)?
     );
     // An RDATE only adds an occurrence: one the parser cannot take is skipped.
-    let base = format!("{}\n{rrule_line}", lines.join("\n"));
+    // Validate each RDATE against DTSTART alone (O(1) per RDATE instead of
+    // re-parsing every EXDATE on each iteration).
+    let mut rdate_count = 0usize;
     for prop in event.all("RDATE") {
         let params = params_with_default_tz(&prop.params, &prop.value, default_tz);
         for value in prop.value.split(',') {
+            rdate_count += 1;
+            if rdate_count > MAX_RDATES_PER_EVENT {
+                break;
+            }
             match date_line("RDATE", value, &params)
-                .filter(|line| rrule::RRuleSet::from_str(&format!("{base}\n{line}")).is_ok())
+                .filter(|line| rrule::RRuleSet::from_str(&format!("{dtstart_line}\n{line}")).is_ok())
             {
                 Some(line) => lines.push(line),
                 None => crate::services::logger::log(
@@ -685,6 +726,9 @@ fn rrule_source(
                     ),
                 ),
             }
+        }
+        if rdate_count > MAX_RDATES_PER_EVENT {
+            break;
         }
     }
     lines.push(rrule_line);
@@ -705,7 +749,7 @@ fn occurrences(
     default_tz: Option<&str>,
     fixed_zones: &HashMap<String, chrono::FixedOffset>,
 ) -> Option<Vec<i64>> {
-    let duration = (body.end - body.start).max(0);
+    let duration = body.end.saturating_sub(body.start).max(0);
     let shift = wall_clock_shift(event, body.is_all_day, default_tz, fixed_zones);
     let source = rrule_source(event, body.is_all_day, default_tz, fixed_zones, shift)?;
     let set = rrule::RRuleSet::from_str(&source).ok()?;
@@ -1723,5 +1767,36 @@ mod tests {
                 .len(),
             4
         );
+    }
+
+    #[test]
+    fn iso_duration_overflow_returns_none_without_panicking() {
+        assert_eq!(parse_iso_duration("P999999999999999999999W"), None);
+        assert_eq!(parse_iso_duration("PT9223372036854775807H"), None);
+        assert_eq!(parse_iso_duration("P1DT2H30M"), Some(86_400 + 7_200 + 1_800));
+    }
+
+    #[test]
+    fn high_frequency_rrule_is_rejected_without_expanding() {
+        // Old DTSTART would force hundreds of millions of SECONDLY/MINUTELY iterations if expanded.
+        let old_secondly =
+            "UID:sec@x\nDTSTART:20000101T000000Z\nDTEND:20000101T000100Z\nRRULE:FREQ=SECONDLY\nSUMMARY:DoS";
+        let old_minutely =
+            "UID:min@x\nDTSTART:20000101T000000Z\nDTEND:20000101T000100Z\nRRULE:FREQ=MINUTELY\nSUMMARY:DoS";
+        let out_old = expand(
+            &[old_secondly, old_minutely],
+            utc(2026, 8, 1, 0, 0),
+            utc(2026, 8, 2, 0, 0),
+        );
+        assert!(
+            out_old.is_empty(),
+            "old SECONDLY/MINUTELY rules must not expand: {out_old:?}"
+        );
+
+        // Even inside the window, a rejected RRULE must not expand into multiple occurrences.
+        let in_window =
+            "UID:sec2@x\nDTSTART:20260801T000000Z\nDTEND:20260801T000100Z\nRRULE:FREQ=SECONDLY\nSUMMARY:DoS";
+        let out_in = expand(&[in_window], utc(2026, 8, 1, 0, 0), utc(2026, 8, 2, 0, 0));
+        assert!(out_in.len() <= 1, "SECONDLY rule must not expand: {out_in:?}");
     }
 }

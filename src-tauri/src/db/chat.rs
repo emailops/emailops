@@ -217,15 +217,17 @@ impl Database {
         let id = uuid::Uuid::new_v4().to_string();
         let now = now_ts();
         let conn = self.connection();
-        conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO chat_messages (id, conversation_id, role, content, model, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![id, conversation_id, role, content, model, now],
         )?;
-        conn.execute(
+        tx.execute(
             "UPDATE chat_conversations SET updated_at = ?2 WHERE id = ?1",
             params![conversation_id, now],
         )?;
+        tx.commit()?;
         Ok(ChatMessage {
             id,
             conversation_id: conversation_id.to_string(),

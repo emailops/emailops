@@ -216,6 +216,7 @@ interface LensStore extends LensState {
 
   // Selection
   selectLens: (lensId: string | null) => Promise<void>;
+  refreshActiveRows: () => Promise<void>;
   setSort: (sort: LensSortSpec | null) => Promise<void>;
 
   // CRUD
@@ -246,6 +247,9 @@ function dispatch(set: (fn: (s: LensState) => Partial<LensState>) => void, actio
   set((s) => lensReducer(s, action));
 }
 
+let selectLensSeq = 0;
+let rowsFetchSeq = 0;
+
 export const useLensStore = create<LensStore>((set, get) => ({
   ...initialLensState,
 
@@ -256,19 +260,14 @@ export const useLensStore = create<LensStore>((set, get) => ({
   startStatusListener: async () => {
     // The backend emits `app-log` events with `source: "lens"` on every step.
     // Whenever we see one we know an active run is mutating state, so refresh
-    // the active lens's status and rows. This is cheap because both queries
-    // hit indexed columns.
+    // the active lens's status and rows without resetting active filters.
     const unlisten = await listen<{ level: string; source: string; message: string }>('app-log', (e) => {
       if (e.payload.source !== 'lens') return;
       const { activeLensId } = get();
       if (!activeLensId) return;
-      // Debounce-ish: fire the refresh; the backend is single-concurrency on
-      // ai_background so we won't pile up too many requests.
       void get().refreshActiveStatus();
       if (e.payload.level === 'success' || e.payload.level === 'error') {
-        // Run finished (success or failure) — reload rows and lens list so the
-        // sidebar badge and "last run" status reflect the final state.
-        void get().selectLens(activeLensId);
+        void get().refreshActiveRows();
         void get().refreshLenses();
       }
     });
@@ -286,6 +285,8 @@ export const useLensStore = create<LensStore>((set, get) => ({
   },
 
   selectLens: async (lensId) => {
+    const seq = ++selectLensSeq;
+    rowsFetchSeq++;
     if (lensId === null) {
       dispatch(set, { type: 'DESELECT_LENS' });
       return;
@@ -297,10 +298,32 @@ export const useLensStore = create<LensStore>((set, get) => ({
         api.getLensRows(lensId, { sort: get().sort ?? undefined, filters: get().columnFilters }),
       ]);
       // Guard against stale fetches if the user clicked another lens mid-flight.
-      if (get().activeLensId !== lensId) return;
+      if (seq !== selectLensSeq || get().activeLensId !== lensId) return;
       dispatch(set, { type: 'SET_ACTIVE_LENS_DATA', lens, rows: page.rows, total: page.total });
       void get().refreshActiveStatus();
     } catch (err) {
+      if (seq !== selectLensSeq || get().activeLensId !== lensId) return;
+      dispatch(set, { type: 'SET_ERROR', error: errorText(err) });
+    }
+  },
+
+  refreshActiveRows: async () => {
+    const id = get().activeLensId;
+    if (!id) return;
+    const seq = ++rowsFetchSeq;
+    const { sort, columnFilters, showExcluded } = get();
+    try {
+      const [lens, page] = await Promise.all([
+        api.getLens(id),
+        showExcluded
+          ? api.getExcludedLensRows(id)
+          : api.getLensRows(id, { sort: sort ?? undefined, filters: columnFilters }),
+      ]);
+      if (seq !== rowsFetchSeq || get().activeLensId !== id) return;
+      dispatch(set, { type: 'UPDATE_ACTIVE_LENS', lens });
+      dispatch(set, { type: 'SET_ROWS', rows: page.rows, total: page.total });
+    } catch (err) {
+      if (seq !== rowsFetchSeq || get().activeLensId !== id) return;
       dispatch(set, { type: 'SET_ERROR', error: errorText(err) });
     }
   },
@@ -309,11 +332,13 @@ export const useLensStore = create<LensStore>((set, get) => ({
     dispatch(set, { type: 'SET_SORT', sort });
     const id = get().activeLensId;
     if (!id) return;
+    const seq = ++rowsFetchSeq;
     try {
       const page = await api.getLensRows(id, { sort: sort ?? undefined, filters: get().columnFilters });
-      if (get().activeLensId !== id) return;
+      if (seq !== rowsFetchSeq || get().activeLensId !== id) return;
       dispatch(set, { type: 'SET_ROWS', rows: page.rows, total: page.total });
     } catch (err) {
+      if (seq !== rowsFetchSeq || get().activeLensId !== id) return;
       dispatch(set, { type: 'SET_ERROR', error: errorText(err) });
     }
   },

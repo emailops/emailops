@@ -492,6 +492,26 @@ pub fn set_skill_enabled(db: &Database, name: &str, enabled: bool) -> crate::mod
 
 /// Read every `<dir>/<folder>/SKILL.md`. A missing folder is an empty catalog,
 /// not an error: most installs have no skills.
+/// Verify that `path` is a real directory or file (not a symlink) and resolves
+/// inside `root`. Used consistently across catalog loading, reading, saving,
+/// and deleting so symlinks can never redirect skill operations outside the
+/// skills directory.
+fn ensure_non_symlink_in_root(root: &Path, path: &Path, expect_dir: bool) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return false;
+    }
+    if expect_dir && !meta.is_dir() || !expect_dir && !meta.is_file() {
+        return false;
+    }
+    let (Ok(canon_root), Ok(canon_path)) = (std::fs::canonicalize(root), std::fs::canonicalize(path)) else {
+        return false;
+    };
+    canon_path.starts_with(&canon_root)
+}
+
 pub fn load_catalog(dir: &Path) -> SkillCatalog {
     let mut catalog = SkillCatalog::default();
     let entries = match std::fs::read_dir(dir) {
@@ -507,11 +527,11 @@ pub fn load_catalog(dir: &Path) -> SkillCatalog {
     };
     for entry in entries.flatten() {
         let folder_path = entry.path();
-        if !folder_path.is_dir() {
+        if !ensure_non_symlink_in_root(dir, &folder_path, true) {
             continue;
         }
         let file = folder_path.join(SKILL_FILE);
-        if !file.is_file() {
+        if !ensure_non_symlink_in_root(dir, &file, false) {
             continue;
         }
         let folder = entry.file_name().to_string_lossy().into_owned();
@@ -625,15 +645,20 @@ fn check_name(name: &str) -> crate::models::error::Result<()> {
 
 /// `<skills dir>/<name>`, once `name` is a valid skill name — so a name from
 /// the frontend can never point outside the skills folder.
-fn skill_folder(db: &Database, name: &str) -> crate::models::error::Result<PathBuf> {
+fn skill_folder(db: &Database, name: &str) -> crate::models::error::Result<(PathBuf, PathBuf)> {
     check_name(name)?;
     let dir = skills_dir(db).ok_or_else(|| AppError::IoError("this install has no data folder".to_string()))?;
-    Ok(dir.join(name))
+    let folder = dir.join(name);
+    Ok((dir, folder))
 }
 
 /// The raw text of a skill's `SKILL.md`, for the editor.
 pub fn read_skill_source(db: &Database, name: &str) -> crate::models::error::Result<String> {
-    let file = skill_folder(db, name)?.join(SKILL_FILE);
+    let (root, folder) = skill_folder(db, name)?;
+    let file = folder.join(SKILL_FILE);
+    if !ensure_non_symlink_in_root(&root, &folder, true) || !ensure_non_symlink_in_root(&root, &file, false) {
+        return Err(AppError::NotFound(format!("skill {name}")));
+    }
     std::fs::read_to_string(&file).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => crate::models::error::AppError::NotFound(format!("skill {name}")),
         _ => crate::models::error::AppError::IoError(format!("could not read '{}': {e}", file.display())),
@@ -651,9 +676,9 @@ pub fn read_skill_source(db: &Database, name: &str) -> crate::models::error::Res
 /// - The file wins on the name: text declaring another `name:` renames the
 ///   folder (and moves its on/off switch), unless a skill by that name exists.
 pub fn save_skill_source(db: &Database, name: &str, text: &str, base: &str) -> crate::models::error::Result<String> {
-    let folder = skill_folder(db, name)?;
+    let (root, folder) = skill_folder(db, name)?;
     let file = folder.join(SKILL_FILE);
-    if !file.is_file() {
+    if !ensure_non_symlink_in_root(&root, &folder, true) || !ensure_non_symlink_in_root(&root, &file, false) {
         return Err(AppError::NotFound(format!("skill {name}")));
     }
     let on_disk = std::fs::read_to_string(&file)
@@ -672,8 +697,8 @@ pub fn save_skill_source(db: &Database, name: &str, text: &str, base: &str) -> c
         write_atomically(&file, text)?;
         return Ok(target);
     }
-    let new_folder = skill_folder(db, &target)?;
-    if new_folder.exists() {
+    let (_, new_folder) = skill_folder(db, &target)?;
+    if new_folder.exists() || std::fs::symlink_metadata(&new_folder).is_ok() {
         return Err(SkillProblem::AlreadyExists(target).into());
     }
     std::fs::rename(&folder, &new_folder).map_err(|e| {
@@ -694,8 +719,8 @@ pub fn save_skill_source(db: &Database, name: &str, text: &str, base: &str) -> c
 /// Create `<skills dir>/<name>/SKILL.md` from a template the catalog accepts,
 /// for the user to fill in from the editor.
 pub fn create_skill(db: &Database, name: &str) -> crate::models::error::Result<()> {
-    let folder = skill_folder(db, name)?;
-    if folder.exists() {
+    let (_, folder) = skill_folder(db, name)?;
+    if folder.exists() || std::fs::symlink_metadata(&folder).is_ok() {
         return Err(SkillProblem::AlreadyExists(name.to_string()).into());
     }
     std::fs::create_dir_all(&folder)
@@ -711,8 +736,9 @@ pub fn create_skill(db: &Database, name: &str) -> crate::models::error::Result<(
 /// (`<name>-2`, `-3`… when that is taken), so it can be restored by hand. Its
 /// on/off switch is forgotten.
 pub fn delete_skill(db: &Database, name: &str) -> crate::models::error::Result<()> {
-    let folder = skill_folder(db, name)?;
-    if !folder.join(SKILL_FILE).is_file() {
+    let (root, folder) = skill_folder(db, name)?;
+    let file = folder.join(SKILL_FILE);
+    if !ensure_non_symlink_in_root(&root, &folder, true) || !ensure_non_symlink_in_root(&root, &file, false) {
         return Err(AppError::NotFound(format!("skill {name}")));
     }
     let bin = folder

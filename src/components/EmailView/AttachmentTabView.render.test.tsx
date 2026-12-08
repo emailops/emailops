@@ -88,13 +88,31 @@ describe('AttachmentTabView', () => {
     expect(container.querySelector('iframe')).toBeNull();
   });
 
-  it.each(['image/svg+xml', 'application/xhtml+xml', 'application/octet-stream', 'image/png'])(
-    'frames %s in a fully restrictive sandbox',
-    (mime) => {
-      act(() => root.render(<AttachmentTabView tab={tab(mime)} onClose={vi.fn()} />));
-      expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('');
+  it.each(['image/svg+xml', 'image/png'])('renders %s through an <img> element instead of an iframe', (mime) => {
+    act(() => root.render(<AttachmentTabView tab={tab(mime)} onClose={vi.fn()} />));
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(`data:${mime};base64,AAAA`);
+    expect(container.querySelector('iframe')).toBeNull();
+  });
+
+  it.each(['text/html; charset=utf-8', 'application/xhtml+xml'])(
+    'routes %s through the sanitized EmailBody renderer with remote content blocked',
+    async (mime) => {
+      const xhtmlTab: AttachmentViewTab = {
+        ...tab(mime),
+        dataUrl: `data:${mime};base64,${btoa(`<p>Invoice</p><img src="${TRACKER}">`)}`,
+      };
+      await act(async () => root.render(<AttachmentTabView tab={xhtmlTab} onClose={vi.fn()} />));
+      expect(frame()?.getAttribute('src')).toBeNull();
+      expect(srcdoc()).toContain('<p>Invoice</p>');
+      expect(srcdoc()).not.toContain(TRACKER);
+      expect(srcdoc()).toContain('Content-Security-Policy');
     },
   );
+
+  it('frames unknown binary types in a fully restrictive sandbox', () => {
+    act(() => root.render(<AttachmentTabView tab={tab('application/octet-stream')} onClose={vi.fn()} />));
+    expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('');
+  });
 
   it('renders html sanitized, with no remote content until the user allows it', async () => {
     await renderHtmlTab();

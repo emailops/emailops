@@ -250,6 +250,23 @@ pub struct Database {
 /// scores say (mirrors `StoredJunkVerdict::is_flagged`).
 ///
 /// `{alias}` is the `emails` alias to correlate against.
+/// Escape SQLite `LIKE` wildcard characters (`\`, `%`, `_`) for use with
+/// `LIKE ? ESCAPE '\'` so literal `%` and `_` in user queries never match
+/// arbitrary substrings.
+pub fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub(crate) fn exclude_junk_sql(alias: &str, hide_graymail: bool) -> String {
     let kinds = if hide_graymail {
         "('spam', 'phishing', 'graymail')"
@@ -462,7 +479,8 @@ impl Database {
         if let Some(pool) = &self.read_pool {
             pool.for_each(|conn| {
                 conn.execute_batch(
-                    "PRAGMA foreign_keys = ON;
+                    "PRAGMA query_only = ON;
+                     PRAGMA foreign_keys = ON;
                      PRAGMA busy_timeout = 5000;
                      PRAGMA cache_size = -32000;
                      PRAGMA mmap_size = 268435456;",

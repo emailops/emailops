@@ -348,12 +348,21 @@ impl OutlookCalendarClient {
 #[async_trait]
 impl CalendarProvider for OutlookCalendarClient {
     async fn list_calendars(&self) -> Result<Vec<ProviderCalendar>> {
+        const MAX_PAGES: usize = 500;
         let mut calendars = Vec::new();
         let mut url = format!(
             "{}/me/calendars?$top=100&$select={}",
             self.base_url, CALENDAR_SELECT_FIELDS
         );
+        let mut seen = std::collections::HashSet::new();
+        let mut pages = 0usize;
         loop {
+            pages += 1;
+            if pages > MAX_PAGES || !seen.insert(url.clone()) {
+                return Err(AppError::SyncError(format!(
+                    "Outlook calendar list exceeded pagination limit ({MAX_PAGES} pages or repeated cursor)"
+                )));
+            }
             let response = self.send_get_with_retry(&url, "list calendars").await?;
             if !response.status().is_success() {
                 let status = response.status().as_u16();
@@ -369,8 +378,14 @@ impl CalendarProvider for OutlookCalendarClient {
             if let Some(items) = page.get("value").and_then(|v| v.as_array()) {
                 calendars.extend(items.iter().filter_map(parse_graph_calendar));
             }
-            match page.get("@odata.nextLink").and_then(|v| v.as_str()) {
-                Some(next) => url = next.to_string(),
+            match page
+                .get("@odata.nextLink")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                Some(next) => {
+                    url = crate::sync::outlook::validate_same_origin(&self.base_url, next, "list calendars")?;
+                }
                 None => break,
             }
         }
@@ -383,6 +398,7 @@ impl CalendarProvider for OutlookCalendarClient {
         window_start: i64,
         window_end: i64,
     ) -> Result<Vec<ProviderCalendarEvent>> {
+        const MAX_PAGES: usize = 500;
         let start = epoch_to_rfc3339(window_start)?;
         let end = epoch_to_rfc3339(window_end)?;
         let mut events = Vec::new();
@@ -394,7 +410,15 @@ impl CalendarProvider for OutlookCalendarClient {
             urlencoding::encode(&end),
             EVENT_SELECT_FIELDS,
         );
+        let mut seen = std::collections::HashSet::new();
+        let mut pages = 0usize;
         loop {
+            pages += 1;
+            if pages > MAX_PAGES || !seen.insert(url.clone()) {
+                return Err(AppError::SyncError(format!(
+                    "Outlook event list exceeded pagination limit ({MAX_PAGES} pages or repeated cursor)"
+                )));
+            }
             let response = self.send_get_with_retry(&url, "list events").await?;
             if !response.status().is_success() {
                 let status = response.status().as_u16();
@@ -414,8 +438,14 @@ impl CalendarProvider for OutlookCalendarClient {
                         .filter_map(|raw| parse_graph_event(raw, self.owner_email.as_deref())),
                 );
             }
-            match page.get("@odata.nextLink").and_then(|v| v.as_str()) {
-                Some(next) => url = next.to_string(),
+            match page
+                .get("@odata.nextLink")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                Some(next) => {
+                    url = crate::sync::outlook::validate_same_origin(&self.base_url, next, "list events")?;
+                }
                 None => break,
             }
         }

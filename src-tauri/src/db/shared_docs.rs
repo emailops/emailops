@@ -451,15 +451,17 @@ impl Database {
     pub fn delete_shared_doc(&self, account_id: &str, doc_id: &str, now: i64) -> Result<()> {
         let conn = self.connection();
         let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT OR REPLACE INTO shared_doc_tombstones (account_id, doc_id, deleted_at) VALUES (?1, ?2, ?3)",
-            params![account_id, doc_id, now],
-        )?;
-        tx.execute("DELETE FROM shared_docs_fts WHERE doc_id = ?1", params![doc_id])?;
-        tx.execute(
+        let affected = tx.execute(
             "DELETE FROM shared_docs WHERE id = ?1 AND account_id = ?2",
             params![doc_id, account_id],
         )?;
+        if affected > 0 {
+            tx.execute("DELETE FROM shared_docs_fts WHERE doc_id = ?1", params![doc_id])?;
+            tx.execute(
+                "INSERT OR REPLACE INTO shared_doc_tombstones (account_id, doc_id, deleted_at) VALUES (?1, ?2, ?3)",
+                params![account_id, doc_id, now],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }

@@ -169,10 +169,22 @@ impl Database {
     }
 
     pub fn update_lens(&self, lens_id: &str, input: &UpdateLensInput) -> Result<Lens> {
-        let existing = self.get_lens(lens_id)?;
+        let mut conn = self.connection();
+        let tx = conn.transaction()?;
+        let existing: Lens = tx
+            .query_row(
+                "SELECT id, name, icon, template_key, account_id, scope_json, schema_json, \
+                        prompt_text, prompt_version, model_provider, model_name, \
+                        is_enabled, sort_order, created_at, updated_at \
+                 FROM lenses WHERE id = ?1",
+                params![lens_id],
+                row_to_lens,
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound(format!("Lens {lens_id} not found")))?;
 
-        // Bump prompt_version when prompt or schema changes — drives the
-        // "N rows need re-extraction" banner.
+        // Bump prompt_version atomically inside the write transaction when prompt
+        // or schema changes — drives the "N rows need re-extraction" banner.
         let new_prompt = input.prompt_text.clone().unwrap_or(existing.prompt_text.clone());
         let new_schema = input.schema.clone().unwrap_or(existing.schema.clone());
         let prompt_changed = new_prompt != existing.prompt_text;
@@ -207,8 +219,7 @@ impl Database {
         let scope_json = serde_json::to_string(&new_scope)?;
         let schema_json = serde_json::to_string(&new_schema)?;
 
-        let conn = self.connection();
-        conn.execute(
+        tx.execute(
             "UPDATE lenses SET name = ?1, icon = ?2, account_id = ?3, scope_json = ?4, \
                                 schema_json = ?5, prompt_text = ?6, prompt_version = ?7, \
                                 model_provider = ?8, model_name = ?9, is_enabled = ?10, \
@@ -230,6 +241,7 @@ impl Database {
                 lens_id,
             ],
         )?;
+        tx.commit()?;
         drop(conn);
         self.get_lens(lens_id)
     }
@@ -313,7 +325,7 @@ impl Database {
                         .columns
                         .iter()
                         .find(|c| c.is_unique_key)
-                        .map(|c| format!("$.{}", c.key));
+                        .map(|c| format!("$.\"{}\"", c.key.replace('"', "\"\"")));
                     let cols = schema.columns.into_iter().map(|c| (c.key, c.column_type)).collect();
                     (ukey, cols)
                 }
@@ -472,15 +484,12 @@ impl Database {
             let value = effective_value_sql(&f.key);
             let mut alternatives: Vec<String> = Vec::new();
             if !f.values.is_empty() {
-                let placeholders: Vec<String> = f
-                    .values
-                    .iter()
-                    .map(|v| {
-                        binds.push(v.clone().into());
-                        format!("?{}", binds.len())
-                    })
-                    .collect();
-                alternatives.push(format!("{value} IN ({})", placeholders.join(", ")));
+                // Pass filter values as a single JSON array parameter via
+                // `json_each` so arbitrarily large column selections never hit
+                // SQLite's parameter limit.
+                let values_json = serde_json::to_string(&f.values)?;
+                binds.push(values_json.into());
+                alternatives.push(format!("{value} IN (SELECT value FROM json_each(?{}))", binds.len()));
             }
             if f.include_empty {
                 alternatives.push(format!("NULLIF({value}, '') IS NULL"));

@@ -836,7 +836,14 @@ fn requested_or_confirmed(user_question: &str, last_assistant: Option<&str>, wan
         "yep", "sure", "oui", "ja",
     ];
     let confirms = words.iter().any(|w| CONFIRMATIONS.contains(w));
-    confirms && last_assistant.map(wants).unwrap_or(false)
+    // Only treat a short confirmation as authorizing a side-effecting tool if
+    // the assistant's previous message actually posed an offer question (not a
+    // plain statement/summary that happened to mention "reply" or "remember"
+    // from untrusted email content).
+    let assistant_offered = last_assistant
+        .filter(|text| text.contains('?') || text.contains('¿'))
+        .is_some_and(wants);
+    confirms && assistant_offered
 }
 
 /// The tool calls with side effects beyond the turn that this turn may run.
