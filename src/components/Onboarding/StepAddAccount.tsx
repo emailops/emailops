@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 import { AddImapAccountModal } from '@/components/AddImapAccountModal';
 import { AccountSettingsDialog } from '@/components/Sidebar/AccountSettingsDialog';
-import { useAccounts } from '@/hooks/useAccounts';
 import { errorText } from '@/lib/errors';
 import { useAccountStore } from '@/stores/accountStore';
 import { useLogStore } from '@/stores/logStore';
@@ -10,7 +10,16 @@ import type { Account } from '@/types';
 
 export function StepAddAccount({ onBack, onComplete }: { onBack: () => void; onComplete: () => Promise<void> | void }) {
   const { t } = useTranslation(['auth', 'common']);
-  const { addAccount, registerImapAccount, syncAccount, setAccountEnabled, removeAccount, refetch } = useAccounts();
+  const { addAccount, registerImapAccount, syncAccount, setAccountEnabled, removeAccount, refetch } = useAccountStore(
+    useShallow((s) => ({
+      addAccount: s.addAccount,
+      registerImapAccount: s.registerImapAccount,
+      syncAccount: s.syncAccount,
+      setAccountEnabled: s.setAccountEnabled,
+      removeAccount: s.removeAccount,
+      refetch: s.fetchAccounts,
+    })),
+  );
   const addLog = useLogStore((s) => s.addLog);
   const [oauthInFlight, setOauthInFlight] = useState<'gmail' | 'outlook' | null>(null);
   const [showImap, setShowImap] = useState(false);

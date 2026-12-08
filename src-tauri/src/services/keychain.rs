@@ -117,9 +117,15 @@ fn utf16_bytes(value: &str) -> usize {
 
 /// Keychain account name of one chunk. `#` cannot appear in the account names
 /// we generate (UUIDs, `"vault"`, fixed key ids), so a chunk can never collide
-/// with a real entry.
-fn chunk_account(account: &str, index: usize) -> String {
-    format!("{account}#c{index}")
+/// with a real entry. Generation `0` is the legacy unversioned layout
+/// (`{account}#c{index}`); generation `>= 1` namespaces each write so a failed
+/// mid-write update never overwrites the live generation's chunks.
+fn chunk_account(account: &str, generation: u64, index: usize) -> String {
+    if generation == 0 {
+        format!("{account}#c{index}")
+    } else {
+        format!("{account}#g{generation}#c{index}")
+    }
 }
 
 /// Placeholder written at the value's own key once it has been split. Its
@@ -135,6 +141,16 @@ struct ChunkManifest {
     /// interrupted partway through leaves chunks that do not add up, and that
     /// must surface as an error rather than as a silently truncated secret.
     len: usize,
+    /// Monotonic write generation (0 = legacy unversioned `#c{i}` layout).
+    /// Writing new chunks to `generation + 1` before updating the manifest
+    /// ensures an interrupted or failing write leaves the previous generation
+    /// completely intact.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    generation: u64,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
 }
 
 fn parse_chunk_manifest(raw: &str) -> Option<ChunkManifest> {
@@ -200,9 +216,21 @@ impl ChunkedKeychain {
     /// Best-effort by design: the value itself is already written, so a failure
     /// here leaves litter rather than losing a secret. It is still logged —
     /// a leftover chunk is how a later, longer write could read back corrupt.
-    fn clear_chunks_from(&self, service: &str, account: &str, start: usize) {
+    /// Inspect the current manifest (if any) without failing on missing items.
+    fn current_manifest(&self, service: &str, account: &str) -> Option<ChunkManifest> {
+        self.inner
+            .get_password(service, account)
+            .ok()
+            .flatten()
+            .and_then(|raw| parse_chunk_manifest(&raw))
+    }
+
+    /// Delete chunk entries of `generation` from `start` upward until one is
+    /// missing. Best-effort by design: the new value is already committed, so a
+    /// failure here leaves unreachable litter rather than losing a secret.
+    fn clear_chunks_from(&self, service: &str, account: &str, generation: u64, start: usize) {
         for index in start..MAX_CHUNKS {
-            let key = chunk_account(account, index);
+            let key = chunk_account(account, generation, index);
             match self.inner.get_password(service, &key) {
                 Ok(Some(_)) => {
                     if let Err(e) = self.inner.delete_password(service, &key) {
@@ -238,7 +266,7 @@ impl Keychain for ChunkedKeychain {
         };
         let mut joined = String::with_capacity(manifest.len);
         for index in 0..manifest.chunks {
-            let key = chunk_account(account, index);
+            let key = chunk_account(account, manifest.generation, index);
             let piece = self.inner.get_password(service, &key)?.ok_or_else(|| {
                 AppError::KeyringError(format!(
                     "stored credential {service}/{account} is missing part {} of {} — sign in again to store it afresh",
@@ -259,12 +287,20 @@ impl Keychain for ChunkedKeychain {
     }
 
     fn set_password(&self, service: &str, account: &str, password: &str) -> Result<()> {
+        let prev_manifest = self.current_manifest(service, account);
         let pieces = split_by_utf16_budget(password, self.budget);
         if pieces.len() == 1 {
             self.inner.set_password(service, account, password)?;
-            // A value that used to be chunked and now fits must not leave its
-            // old pieces behind for a later write to pick up.
-            self.clear_chunks_from(service, account, 0);
+            // Clean up whichever generation was previously active (plus legacy
+            // generation 0 in case a stale unversioned entry existed).
+            if let Some(prev) = prev_manifest {
+                self.clear_chunks_from(service, account, prev.generation, 0);
+                if prev.generation != 0 {
+                    self.clear_chunks_from(service, account, 0, 0);
+                }
+            } else {
+                self.clear_chunks_from(service, account, 0, 0);
+            }
             return Ok(());
         }
         if pieces.len() > MAX_CHUNKS {
@@ -273,27 +309,41 @@ impl Keychain for ChunkedKeychain {
                 password.len()
             )));
         }
+        // Advance the generation so the new chunks are written under fresh
+        // keys. If any chunk write or the manifest update fails, the old
+        // manifest and every chunk of the previous generation stay untouched.
+        let prev_gen = prev_manifest.as_ref().map(|m| m.generation).unwrap_or(0);
+        let next_gen = prev_gen.wrapping_add(1).max(1);
         for (index, piece) in pieces.iter().enumerate() {
             self.inner
-                .set_password(service, &chunk_account(account, index), piece)?;
+                .set_password(service, &chunk_account(account, next_gen, index), piece)?;
         }
-        // Manifest last: it is what makes the pieces readable, so a write that
-        // dies before this point leaves the entry reading as whatever it held
-        // before. If that older value was itself chunked its pieces have now
-        // been overwritten, which the manifest's length check turns into a
-        // clear "sign in again" on the next read rather than a corrupt secret.
         let manifest = serde_json::to_string(&ChunkManifest {
             chunks: pieces.len(),
             len: password.len(),
+            generation: next_gen,
         })?;
         self.inner.set_password(service, account, &manifest)?;
-        self.clear_chunks_from(service, account, pieces.len());
+        // Only after the new manifest is durably written, prune the previous
+        // generation's chunks (and any leftover tail in `next_gen`).
+        if let Some(prev) = prev_manifest {
+            self.clear_chunks_from(service, account, prev.generation, 0);
+        }
+        self.clear_chunks_from(service, account, next_gen, pieces.len());
         Ok(())
     }
 
     fn delete_password(&self, service: &str, account: &str) -> Result<()> {
+        let prev_manifest = self.current_manifest(service, account);
         self.inner.delete_password(service, account)?;
-        self.clear_chunks_from(service, account, 0);
+        if let Some(prev) = prev_manifest {
+            self.clear_chunks_from(service, account, prev.generation, 0);
+            if prev.generation != 0 {
+                self.clear_chunks_from(service, account, 0, 0);
+            }
+        } else {
+            self.clear_chunks_from(service, account, 0, 0);
+        }
         Ok(())
     }
 }
@@ -471,11 +521,12 @@ mod chunking_tests {
         store.set_password("svc", "acct", &value).unwrap();
 
         let manifest = inner.get_password("svc", "acct").unwrap().expect("manifest");
-        let chunks = parse_chunk_manifest(&manifest).expect("value must be chunked").chunks;
+        let parsed = parse_chunk_manifest(&manifest).expect("value must be chunked");
+        let chunks = parsed.chunks;
         assert!(chunks > 1, "a 4000-char value must not fit one 256-byte chunk");
         for i in 0..chunks {
             let piece = inner
-                .get_password("svc", &chunk_account("acct", i))
+                .get_password("svc", &chunk_account("acct", parsed.generation, i))
                 .unwrap()
                 .expect("chunk");
             assert!(
@@ -506,7 +557,7 @@ mod chunking_tests {
 
         assert_eq!(store.get_password("svc", "acct").unwrap(), Some("small".into()));
         assert_eq!(
-            inner.get_password("svc", &chunk_account("acct", 0)).unwrap(),
+            inner.get_password("svc", &chunk_account("acct", 1, 0)).unwrap(),
             None,
             "no chunk may outlive the value it belonged to"
         );
@@ -520,7 +571,7 @@ mod chunking_tests {
 
         assert_eq!(store.get_password("svc", "acct").unwrap(), None);
         for i in 0..8 {
-            assert_eq!(inner.get_password("svc", &chunk_account("acct", i)).unwrap(), None);
+            assert_eq!(inner.get_password("svc", &chunk_account("acct", 1, i)).unwrap(), None);
         }
     }
 
@@ -531,10 +582,75 @@ mod chunking_tests {
         // fails somewhere far away.
         let (store, inner) = chunked(MIN_CHUNK_BUDGET);
         store.set_password("svc", "acct", &"x".repeat(4_000)).unwrap();
-        inner.delete_password("svc", &chunk_account("acct", 1)).unwrap();
+        inner.delete_password("svc", &chunk_account("acct", 1, 1)).unwrap();
 
         let err = store.get_password("svc", "acct").unwrap_err();
         assert!(matches!(err, AppError::KeyringError(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn a_mid_write_failure_leaves_the_previous_chunked_value_intact() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct FailAfterN {
+            inner: InMemoryKeychain,
+            fail_on_write: AtomicUsize,
+            writes: AtomicUsize,
+        }
+        impl Keychain for FailAfterN {
+            fn get_password(&self, s: &str, a: &str) -> Result<Option<String>> {
+                self.inner.get_password(s, a)
+            }
+            fn set_password(&self, s: &str, a: &str, p: &str) -> Result<()> {
+                let n = self.writes.fetch_add(1, Ordering::SeqCst);
+                let target = self.fail_on_write.load(Ordering::SeqCst);
+                if target > 0 && n == target {
+                    return Err(AppError::KeyringError("simulated mid-write failure".into()));
+                }
+                self.inner.set_password(s, a, p)
+            }
+            fn delete_password(&self, s: &str, a: &str) -> Result<()> {
+                self.inner.delete_password(s, a)
+            }
+        }
+
+        let inner = Arc::new(FailAfterN {
+            inner: InMemoryKeychain::new(),
+            fail_on_write: AtomicUsize::new(0),
+            writes: AtomicUsize::new(0),
+        });
+        let store = ChunkedKeychain::new(inner.clone(), MIN_CHUNK_BUDGET);
+
+        let original = "A".repeat(4_000);
+        store.set_password("svc", "vault", &original).unwrap();
+
+        // Fail partway through writing the second generation (after 2 chunks).
+        let base_writes = inner.writes.load(Ordering::SeqCst);
+        inner.fail_on_write.store(base_writes + 2, Ordering::SeqCst);
+        let replacement = "B".repeat(4_500);
+        assert!(store.set_password("svc", "vault", &replacement).is_err());
+
+        // The previous generation must remain 100% readable and uncorrupted.
+        assert_eq!(store.get_password("svc", "vault").unwrap(), Some(original));
+    }
+
+    #[test]
+    fn legacy_unversioned_chunks_remain_readable_and_upgrade_cleanly() {
+        let (store, inner) = chunked(MIN_CHUNK_BUDGET);
+        let p0 = "a".repeat(128);
+        let p1 = "b".repeat(128);
+        inner.set_password("svc", "vault#c0", &p0).unwrap();
+        inner.set_password("svc", "vault#c1", &p1).unwrap();
+        inner
+            .set_password("svc", "vault", r#"{"__emailops_chunked_v1__":2,"len":256}"#)
+            .unwrap();
+        assert_eq!(store.get_password("svc", "vault").unwrap(), Some(format!("{p0}{p1}")));
+
+        let updated = "z".repeat(4_000);
+        store.set_password("svc", "vault", &updated).unwrap();
+        assert_eq!(store.get_password("svc", "vault").unwrap(), Some(updated));
+        assert_eq!(inner.get_password("svc", "vault#c0").unwrap(), None);
+        assert_eq!(inner.get_password("svc", "vault#c1").unwrap(), None);
     }
 
     #[test]

@@ -1,5 +1,7 @@
 {
   "title": "Dashboard",
+  "subtitle": "État par compte de la synchronisation, de la classification et du traitement IA. Actualisé toutes les {{seconds}} s.",
+  "loadError": "Échec du chargement du tableau de bord : {{error}}",
   "loading": "Chargement…",
   "noAccounts": "Aucun compte connecté.",
   "storage": {

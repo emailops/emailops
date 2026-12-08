@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getDashboardStats, getQueueState, getStorageStats } from '@/lib/api';
 import { errorText } from '@/lib/errors';
@@ -10,6 +10,7 @@ import { StorageCard } from './StorageCard';
 
 const DASHBOARD_POLL_MS = 5_000;
 const QUEUE_POLL_MS = 1_500;
+const APP_LOG_THROTTLE_MS = 1_000;
 
 interface DashboardProps {
   accounts: Account[];
@@ -23,14 +24,19 @@ export function Dashboard({ accounts, onOpenAccountSettings }: DashboardProps) {
   const [storage, setStorage] = useState<StorageStats | null>(null);
   const [storageErr, setStorageErr] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const statsInFlightRef = useRef(false);
 
   const refreshStats = useCallback(async () => {
+    if (statsInFlightRef.current) return;
+    statsInFlightRef.current = true;
     try {
       const s = await getDashboardStats();
       setStats(s);
       setErr(null);
     } catch (e) {
       setErr(errorText(e));
+    } finally {
+      statsInFlightRef.current = false;
     }
   }, []);
 
@@ -71,13 +77,51 @@ export function Dashboard({ accounts, onOpenAccountSettings }: DashboardProps) {
     };
   }, [refreshStats, refreshQueues]);
 
-  // Re-fetch when an app-log event fires (sync done, embeddings done, etc.)
+  // Re-fetch when an app-log event fires (sync done, embeddings done, etc.),
+  // throttled so a burst of log lines during sync/classification does not
+  // trigger an IPC + SQLite storm.
   useEffect(() => {
-    const unlisten = listen('app-log', () => {
-      void refreshStats();
-    });
+    let disposed = false;
+    let unlistenFn: (() => void) | null = null;
+    let lastTriggered = 0;
+    let trailingTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleRefresh = () => {
+      if (disposed) return;
+      const now = Date.now();
+      const elapsed = now - lastTriggered;
+      if (elapsed >= APP_LOG_THROTTLE_MS) {
+        lastTriggered = now;
+        void refreshStats();
+        return;
+      }
+      if (trailingTimer === null) {
+        trailingTimer = setTimeout(() => {
+          trailingTimer = null;
+          if (disposed) return;
+          lastTriggered = Date.now();
+          void refreshStats();
+        }, APP_LOG_THROTTLE_MS - elapsed);
+      }
+    };
+
+    listen('app-log', scheduleRefresh)
+      .then((u) => {
+        if (disposed) {
+          u();
+        } else {
+          unlistenFn = u;
+        }
+      })
+      .catch(() => undefined);
+
     return () => {
-      unlisten.then((u) => u()).catch(() => undefined);
+      disposed = true;
+      if (trailingTimer !== null) {
+        clearTimeout(trailingTimer);
+        trailingTimer = null;
+      }
+      unlistenFn?.();
     };
   }, [refreshStats]);
 
@@ -86,14 +130,12 @@ export function Dashboard({ accounts, onOpenAccountSettings }: DashboardProps) {
       <div className="max-w-6xl mx-auto space-y-6">
         <header>
           <h1 className="text-2xl font-semibold text-gray-900">{t('dashboard:title')}</h1>
-          <p className="text-sm text-gray-500">
-            Per-account sync, classification, and AI processing status. Polls every {DASHBOARD_POLL_MS / 1000}s.
-          </p>
+          <p className="text-sm text-gray-500">{t('dashboard:subtitle', { seconds: DASHBOARD_POLL_MS / 1000 })}</p>
         </header>
 
         {err && (
           <div className="border border-red-200 bg-red-50 text-red-700 text-sm rounded p-3">
-            Failed to load dashboard: {err}
+            {t('dashboard:loadError', { error: err })}
           </div>
         )}
 

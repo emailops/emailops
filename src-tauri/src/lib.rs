@@ -589,8 +589,10 @@ pub fn run() {
 
             // Enforce single-instance: if another emailops process already holds the
             // lock file, log a warning and exit immediately so we don't accumulate zombies.
+            // Retry briefly on AlreadyRunning to absorb OS lock release lag during
+            // an in-app relaunch (data move / local backup restore).
             let t = std::time::Instant::now();
-            match util::instance_lock::acquire(&app_data_dir) {
+            match util::instance_lock::acquire_with_retry(&app_data_dir, 10, std::time::Duration::from_millis(50)) {
                 Ok(lock) => {
                     // Keep the lock held for the lifetime of the app. Every
                     // supported OS releases it automatically on process exit,
@@ -949,10 +951,20 @@ fn emit_research_exit_requested() {
 /// `atexit`.
 #[cfg(feature = "desktop")]
 fn on_exit(app: &tauri::AppHandle) {
+    // Stop background schedulers and prevent new backups from starting before
+    // exiting (Cmd+Q arrives at RunEvent::Exit without WindowEvent::Destroyed).
+    services::backup::pause();
+    if let Some(state) = app.try_state::<AppState>() {
+        state.scheduler.stop();
+    }
     if util::relaunch::requested() {
         // Release the model first, so the new copy does not start while this
-        // one still holds its memory; then start it just before exiting.
+        // one still holds its memory; then release the single-instance lock
+        // BEFORE spawning the replacement process so it never races exit.
         services::ai::shutdown_local_ai();
+        if let Some(lock) = app.try_state::<util::instance_lock::InstanceLock>() {
+            lock.release();
+        }
         let spawned = tauri::process::current_binary(&app.env()).and_then(|bin| util::relaunch::spawn(&bin));
         if let Err(e) = spawned {
             eprintln!("[exit] could not start EmailOps again: {e}");

@@ -47,7 +47,10 @@ pub async fn remove_account(state: State<'_, AppState>, account_id: String) -> R
     // Read the Google grant before the tokens are deleted, revoke it after.
     let revocable = services::accounts::revocable_token_for_account(&state.db, &account_id);
     let provider = Some(account.provider);
-    services::accounts::remove_account(&state.db, &account_id, &state.app_data_dir)?;
+    let db = state.db.clone();
+    let remove_id = account_id.clone();
+    let app_data_dir = state.app_data_dir.clone();
+    crate::commands::run_blocking(move || services::accounts::remove_account(&db, &remove_id, &app_data_dir)).await?;
     // Drop the per-account queue/lock/abort-flag entries the sync paths created.
     state.forget_account(&account_id);
     if let Some(token) = revocable {

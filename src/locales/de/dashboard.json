@@ -1,5 +1,7 @@
 {
   "title": "Dashboard",
+  "subtitle": "Synchronisierungs-, Klassifizierungs- und KI-Verarbeitungsstatus pro Konto. Aktualisierung alle {{seconds}} s.",
+  "loadError": "Dashboard konnte nicht geladen werden: {{error}}",
   "loading": "Wird geladen…",
   "noAccounts": "Keine Konten verbunden.",
   "storage": {

@@ -21,7 +21,20 @@ const js = (fn, ...a) => b.execute(fn, ...a);
 const bodyText = () => js(() => document.body.innerText);
 const rows = () => js(() => document.querySelectorAll('main div[role="button"], div[role="button"]').length);
 const exists = async (sel) => (await b.$(sel)).isExisting();
+const existsAny = async (sel) => (await b.$$(sel)).length > 0;
 async function click(sel, t = 5000) { const el = await b.$(sel); await el.waitForClickable({ timeout: t }); await el.click(); }
+async function clickFirst(sel, t = 5000) {
+  const els = await b.$$(sel);
+  if (!els.length) throw new Error(`element not found: ${sel}`);
+  for (const el of els) {
+    if (await el.isDisplayed().catch(() => false)) {
+      await el.waitForClickable({ timeout: t });
+      await el.click();
+      return;
+    }
+  }
+  await els[0].click();
+}
 async function type(sel, text) { const el = await b.$(sel); await el.click(); await el.setValue(text); }
 async function enter() { await b.keys('Enter'); await js(() => { const el = document.activeElement; const f = el && el.closest ? el.closest('form') : null; if (f && el.tagName !== 'TEXTAREA') f.requestSubmit(); }); }
 async function errorsOnScreen() {
@@ -67,8 +80,8 @@ await step('Inbox', 'menú del hilo', 'los botones Reply, Reply All y AI Draft e
 });
 await step('Inbox', 'volver con Back', 'Back devuelve a la lista', async () => { await click('button=Back'); await sleep(1200); return ok(await exists('h2*=Inbox') && !(await exists('h1*=How do I add')), 'lista visible', 'el hilo sigue abierto'); });
 await step('Inbox', 'menú ⋮ de una fila', 'el menú de acciones de la fila abre con opciones', async () => {
-  const btn = await b.$('aria/More actions'); if (!(await btn.isExisting())) return 'FAIL: no hay botón "More actions"';
-  await js(el => el.click(), btn); await sleep(800);
+  const btns = await b.$$('aria/More actions'); if (!btns.length) return 'FAIL: no hay botón "More actions"';
+  await js(el => el.click(), btns[0]); await sleep(800);
   const t = await bodyText(); const items = ['Open in new tab', 'Chat about this thread', 'Block sender'].filter(i => t.includes(i));
   await b.keys('Escape'); await sleep(400);
   return ok(items.length >= 2, `opciones: ${items.join(', ')}`, `opciones visibles: ${items.join(', ') || 'ninguna'}`);
@@ -173,13 +186,13 @@ await step('Organizar', 'quitar la estrella en Starred', 'quitar la estrella sac
   return ok(gone && kept && dbs === 0, 'fuera de Starred; BD is_starred = 0', `fuera=${gone}, fixture=${kept}, BD=${dbs}`);
 });
 await step('Organizar', 'vista Archive', 'una cuenta IMAP no muestra la vista Archive (archiva en su carpeta); con All accounts, Archive lista el correo archivado de la BD demo', async () => {
-  await click('button*=ulises@emailopslabs.dev'); await sleep(1000);
+  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1000);
   const imapHidden = !(await exists('button=Archive'));
   await click('button=All accounts'); await sleep(1500);
-  if (!(await exists('button=Archive'))) { await click('button*=ulises@emailopslabs.dev'); await sleep(800); return 'FAIL: sin entrada Archive con All accounts'; }
+  if (!(await exists('button=Archive'))) { await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(800); return 'FAIL: sin entrada Archive con All accounts'; }
   await click('button=Archive'); await sleep(1500);
   const h2 = await js(() => document.querySelector('h2')?.textContent.trim() || ''); const has = await hasRow('Studio key handover confirmed');
-  await click('button*=ulises@emailopslabs.dev'); await sleep(1000); await click('button=Inbox'); await sleep(1200);
+  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1000); await click('button=Inbox'); await sleep(1200);
   return ok(imapHidden && /^Archive/.test(h2) && has, `IMAP sin Archive; ${h2} con «Studio key handover confirmed»`, `IMAP oculta=${imapHidden}, cabecera «${h2}», fila archivada=${has}`);
 });
 await step('Organizar', 'selección múltiple', 'marcar dos casillas muestra la barra de acciones con «2 selected» y Archive, Snooze, Delete, Mark as unread, Star', async () => {
@@ -464,7 +477,7 @@ await step('Remitentes', 'Ajustes → Junk: lista y desbloqueo', 'Blocked sender
 
 // ---------- Cuentas ----------
 await step('Cuentas', 'cambiar a fastmail', 'la lista cambia a la cuenta personal', async () => {
-  await click('button*=ulises@fastmail.com'); await sleep(1500);
+  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@fastmail.com")]'); await sleep(1500);
   const h2 = await js(() => document.querySelector('h2')?.textContent.trim());
   return ok(/Inbox/.test(h2 || ''), `${h2}, ${await rows()} filas`, `cabecera: ${h2}`);
 });
@@ -472,7 +485,7 @@ await step('Cuentas', 'All accounts', 'la vista unificada muestra más filas que
   const single = await rows(); await click('button=All accounts'); await sleep(1500); const all = await rows();
   return ok(all >= single, `${all} filas (cuenta sola: ${single})`, `${all} < ${single}`);
 });
-await step('Cuentas', 'volver a la cuenta de trabajo', 'la cuenta demo-acct-work vuelve a estar seleccionada', async () => { await click('button*=ulises@emailopslabs.dev'); await sleep(1200); return `${await rows()} filas`; });
+await step('Cuentas', 'volver a la cuenta de trabajo', 'la cuenta demo-acct-work vuelve a estar seleccionada', async () => { await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1200); return `${await rows()} filas`; });
 await step('Cuentas', 'estrella en GitHub', 'el botón de estrella junto a Give feedback abre un diálogo de confirmación; Cancel lo cierra sin abrir el navegador', async () => {
   await click('aria/Star on GitHub'); await sleep(600);
   const dialog = await js(() => document.querySelector('[role="dialog"]')?.innerText || '');
@@ -518,6 +531,37 @@ for (const view of ['Tag Board', 'Attachments', 'Drafts', 'Scheduled', 'Sent', '
   });
 }
 
+// ---------- Contacts detail & Dashboard panels (PERF-02, PERF-04, FE-05) ----------
+await step('Contactos', 'contact detail opens with counts', 'clicking a contact row opens the detail panel with Received, Sent, Total, and Compose email without errors', async () => {
+  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "Contacts")]'); await sleep(1500);
+  const firstRow = await js(() => {
+    const r = document.querySelector('[data-testid="contact-row"]');
+    if (!r) return null;
+    r.click();
+    return r.innerText.replace(/\s+/g, ' ').trim();
+  });
+  if (!firstRow) return 'FAIL: no contact rows rendered in Contacts view';
+  await sleep(1200);
+  const detail = await js(() => {
+    const btn = document.querySelector('button[aria-label="Close contact detail"], button[aria-label*="Close"]');
+    const panel = btn?.closest('div.w-96') || document.querySelector('main');
+    return panel ? panel.innerText.replace(/\s+/g, ' ').trim() : '';
+  });
+  const hasStats = /Received/i.test(detail) && /Sent/i.test(detail) && /Total/i.test(detail) && /Compose email/i.test(detail);
+  await js(() => document.querySelector('div.w-96 button')?.click()); await sleep(400);
+  return ok(hasStats, `opened detail for "${firstRow.slice(0, 60)}"`, `missing expected detail fields in "${detail.slice(0, 160)}"`);
+});
+
+await step('Dashboard', 'localized subtitle and panels load cleanly', 'Dashboard renders localized polling subtitle, queues, disk usage, and demo accounts without load errors', async () => {
+  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "Dashboard")]'); await sleep(1800);
+  const text = (await js(() => (document.querySelector('main') || document.body).innerText)).replace(/\s+/g, ' ').trim();
+  const hasSubtitle = /Polls every \d+s\./.test(text);
+  const hasSections = /Background queues/i.test(text) && /Disk usage/i.test(text) && /Accounts/i.test(text);
+  const hasAccount = /ulises@emailopslabs\.dev/.test(text);
+  const hasError = /Failed to load dashboard/i.test(text);
+  return ok(hasSubtitle && hasSections && hasAccount && !hasError, 'subtitle, queues, storage, and accounts rendered cleanly', `subtitle=${hasSubtitle}, sections=${hasSections}, account=${hasAccount}, error=${hasError}; text="${text.slice(0, 180)}"`);
+});
+
 // ---------- Calendario: día completo ----------
 // Stored as the providers give it: the UTC midnights of the date, the end exclusive. Written here because it needs
 // today's date and the grid, and removed afterwards: the chat evals read the demo calendar.
@@ -529,7 +573,7 @@ await step('Calendario', 'evento de día completo en su fecha', 'un evento de d�
        VALUES ('verify-all-day', 'demo-acct-calendar', 'verify-all-day', 'demo-cal-work', '${ALL_DAY}', '', '', ${start}, ${start + 86400}, 1, NULL, 'ulises.emailopslabs@gmail.com', '[]', 'confirmed', ${now}, ${now})`);
   try {
     await click('button=Inbox'); await sleep(600);
-    await click('button*=ulises.emailopslabs@gmail.com'); await sleep(1500);
+    await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises.emailopslabs@gmail.com")]'); await sleep(1500);
     await click('button*=Calendar'); await sleep(1800);
     await click('button[aria-label="Open full calendar"]'); await sleep(2000);
     await click('button=Week'); await sleep(1200); await click('button=Today'); await sleep(1000);
@@ -551,7 +595,7 @@ await step('Calendario', 'evento de día completo en su fecha', 'un evento de d�
   } finally {
     sql("DELETE FROM calendar_events WHERE id = 'verify-all-day'");
     await js((title) => [...document.querySelectorAll('.fixed')].find((d) => d.innerText.includes(title))?.querySelector('button[title="Close"]')?.click(), ALL_DAY); await sleep(600);
-    await click('button*=ulises@emailopslabs.dev'); await sleep(1200);
+    await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1200);
   }
 });
 
@@ -561,7 +605,7 @@ await step('Calendario', 'evento de día completo en su fecha', 'un evento de d�
 await step('Calendario', 'importar .ics: botón y diálogo vacío', 'la vista completa del calendario de la cuenta Gmail demo ofrece «Import .ics»; su diálogo pide elegir un archivo, no ofrece importar nada y Cancel lo cierra', async () => {
   try {
     await click('button=Inbox'); await sleep(600);
-    await click('button*=ulises.emailopslabs@gmail.com'); await sleep(1500);
+    await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises.emailopslabs@gmail.com")]'); await sleep(1500);
     await click('button*=Calendar'); await sleep(1800);
     await click('button[aria-label="Open full calendar"]'); await sleep(2000);
     if (!(await exists('button=Import .ics'))) return 'FAIL: no hay botón «Import .ics» en la barra del calendario de la cuenta Gmail demo';
@@ -569,12 +613,16 @@ await step('Calendario', 'importar .ics: botón y diálogo vacío', 'la vista co
     const dialog = () => js(() => [...document.querySelectorAll('.fixed')].find((d) => d.innerText.includes('Import calendar file'))?.innerText.replace(/\n+/g, ' | ') || '');
     const text = await dialog();
     const hasChoose = /Choose file/.test(text) && /Choose an \.ics file to see what it contains/.test(text);
+    const hasFreePathInput = await js(() => {
+      const d = [...document.querySelectorAll('.fixed')].find((x) => x.innerText.includes('Import calendar file'));
+      return Boolean(d?.querySelector('input[type="text"], input:not([type])'));
+    });
     const importButton = /Import \d+ events?/.test(text) ? (await js(() => [...document.querySelectorAll('button')].find((x) => /^Import \d+ events?$/.test(x.textContent.trim()))?.disabled)) : null;
     await click('button=Cancel'); await sleep(700);
     const closed = !(await dialog());
-    return ok(hasChoose && importButton !== false && closed, `diálogo «${text.slice(0, 100)}»; Cancel lo cierra`, `elegir=${hasChoose}, importar deshabilitado=${importButton}, cerrado=${closed}, texto «${text.slice(0, 160)}»`);
+    return ok(hasChoose && !hasFreePathInput && importButton !== false && closed, `diálogo «${text.slice(0, 100)}» (sin input de ruta); Cancel lo cierra`, `elegir=${hasChoose}, inputRuta=${hasFreePathInput}, importar deshabilitado=${importButton}, cerrado=${closed}, texto «${text.slice(0, 160)}»`);
   } finally {
-    await click('button*=ulises@emailopslabs.dev'); await sleep(1200);
+    await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1200);
   }
 });
 
@@ -741,6 +789,17 @@ await step('Compose', 'Send deshabilitado sin destinatario', 'Send está deshabi
   const d = (await composeSend())?.disabled;
   return ok(d === true, 'Send deshabilitado', `Send habilitado sin destinatario (disabled=${d})`);
 });
+await step('Compose', 'recipient autocomplete suggests real contacts across keystrokes', 'typing a prefix in To shows matching demo correspondents across repeated keystrokes', async () => {
+  await type('input[placeholder^="Add recipients"]', 'nad'); await sleep(600);
+  await type('input[placeholder^="Add recipients"]', 'nadi'); await sleep(600);
+  const suggestions = await js(() => {
+    const dialog = document.querySelector('input[placeholder^="Add recipients"]')?.closest('.fixed, [role="dialog"]');
+    return dialog ? dialog.innerText : '';
+  });
+  const matched = /nadia/i.test(suggestions);
+  await type('input[placeholder^="Add recipients"]', ''); await sleep(300);
+  return ok(matched, 'Nadia suggestion rendered on repeated keystrokes', `expected Nadia suggestion, got: "${suggestions.replace(/\s+/g, ' ').slice(0, 160)}"`);
+});
 await step('Compose', 'rellenar', 'To, Subject y cuerpo aceptan texto y Send se habilita', async () => {
   await type('input[placeholder^="Add recipients"]', 'someone@example.com'); await sleep(400);
   // Commit the chip with a keydown on the field itself: within one WebDriver session the
@@ -886,6 +945,7 @@ await step('Compose', 'cerrar con un EO Doc pregunta', 'con un EO Doc adjunto, E
   }
 });
 await step('Compose', 'la pestaña conserva texto y archivos', 'un mensaje pasado a pestaña lleva asunto, cuerpo y archivo; al abrir una conversación queda detrás y al volver sigue igual', async () => {
+  sql(`DELETE FROM drafts WHERE subject = '${COMPOSE_TAB}'`);
   await fillCompose(COMPOSE_TAB, 'half a sentence');
   await attachToComposer('verify-notes.txt'); await sleep(1000);
   await js(() => [...document.querySelectorAll('button')].find((x) => x.title === 'Open in tab')?.click()); await sleep(1800);
@@ -901,11 +961,13 @@ await step('Compose', 'cerrar una pestaña con archivos guardados', 'la × de la
   await js(() => document.querySelector('[aria-label="Close tab"]')?.click()); await sleep(1200);
   const gone = await composerState();
   const draft = sql(`SELECT COUNT(*) AS n FROM drafts WHERE subject = '${COMPOSE_TAB}'`)[0]?.n; const files = draftFiles(COMPOSE_TAB);
+  sql(`DELETE FROM drafts WHERE subject = '${COMPOSE_TAB}'`);
   return ok(!gone.confirm && !gone.tabs.includes(COMPOSE_TAB) && draft === 1 && files.includes('verify-notes.txt'), `pestaña cerrada sin preguntar; borrador con ${files.join(', ')}`,
     `${JSON.stringify(gone)}, borradores=${draft}, archivos ${JSON.stringify(files)}`);
 });
 await step('Compose', 'Discard en una pestaña borra el borrador', 'Discard en una pestaña pregunta, cierra la pestaña y quita el borrador que el autoguardado ya había escrito', async () => {
   const subject = 'Verification run discarded in a tab';
+  sql(`DELETE FROM drafts WHERE subject = '${subject}'`);
   await fillCompose(subject, 'hello from the verifier'); await sleep(1200);
   await js(() => [...document.querySelectorAll('button')].find((x) => x.title === 'Open in tab')?.click()); await sleep(1500);
   const saved = sql(`SELECT COUNT(*) AS n FROM drafts WHERE subject = '${subject}'`)[0]?.n;
@@ -928,7 +990,7 @@ await step('Chat', 'enlace del chat pide confirmación', 'un enlace en una respu
   sql(`INSERT OR REPLACE INTO chat_messages (id, conversation_id, role, content, created_at, referenced_draft_ids) VALUES ('verify-chat-msg', '${CHAT_CONV}', 'assistant', 'The reply is ready: [Reply to Nadia](draft://${CHAT_DRAFT}). The [terms](https://example.com/chat-terms) are online.', ${now}, '["${CHAT_DRAFT}"]')`);
   // The conversation list is read when the account changes.
   await click('button=Inbox'); await sleep(600);
-  await click('button*=ulises@fastmail.com'); await sleep(1200); await click('button*=ulises@emailopslabs.dev'); await sleep(1200);
+  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@fastmail.com")]'); await sleep(1200); await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1200);
   await click('button=Chat'); await sleep(1500);
   const opened = await js((t) => { const x = [...document.querySelectorAll('aside button')].find((y) => y.textContent.trim() === t); x?.click(); return !!x; }, CHAT_TITLE);
   if (!opened) return 'FAIL: la conversación sembrada no aparece en la lista';
@@ -1180,22 +1242,22 @@ await step('Chat', 'pregunta y respuesta', 'una pregunta recibe respuesta con fu
 });
 await step('Chat', 'nuevo chat', 'New chat vacía la conversación', async () => { await click('aria/New chat'); await sleep(1200); return ok(!/sources? used|Sources/i.test(await bodyText()), 'conversación nueva', 'la respuesta anterior sigue visible'); });
 await step('Chat', 'cerrar y reabrir', 'Close chat panel oculta el panel y "Open chat panel" en la cabecera del inbox lo vuelve a acoplar', async () => {
-  if (!(await exists('aria/Close chat panel'))) { await click('button=Inbox'); await sleep(1000); }
+  if (!(await existsAny('aria/Close chat panel'))) { await click('button=Inbox'); await sleep(1000); }
   // The docked state is a persisted pref (`chat_panel_open`), so a previous run can leave it closed: dock it first.
-  if (!(await exists('aria/Close chat panel')) && (await exists('aria/Open chat panel'))) { await click('aria/Open chat panel'); await sleep(1200); }
-  if (!(await exists('aria/Close chat panel'))) return 'FAIL: el panel acoplado no está visible desde el inbox ni se puede acoplar desde la cabecera';
-  await click('aria/Close chat panel'); await sleep(1000); const closed = !(await exists('button=Send'));
-  if (!(await exists('aria/Open chat panel'))) return `FAIL: sin botón "Open chat panel" tras cerrar (cerrado=${closed})`;
-  await click('aria/Open chat panel'); await sleep(1200);
+  if (!(await existsAny('aria/Close chat panel')) && (await existsAny('aria/Open chat panel'))) { await clickFirst('aria/Open chat panel'); await sleep(1200); }
+  if (!(await existsAny('aria/Close chat panel'))) return 'FAIL: el panel acoplado no está visible desde el inbox ni se puede acoplar desde la cabecera';
+  await clickFirst('aria/Close chat panel'); await sleep(1000); const closed = !(await exists('button=Send'));
+  if (!(await existsAny('aria/Open chat panel'))) return `FAIL: sin botón "Open chat panel" tras cerrar (cerrado=${closed})`;
+  await clickFirst('aria/Open chat panel'); await sleep(1200);
   return ok(closed && await exists('button=Send'), 'cerrado y reabierto desde la cabecera', closed ? 'no se reabrió' : 'no se cerró');
 });
 
 await step('Chat', 'borrador como contexto', 'una pestaña de redacción con texto muestra el chip «asunto · new email»; desactivado sigue a la vista con su asunto (el texto de restaurar no lo aplasta) y vuelve a activarse; descartar la pestaña lo quita', async () => {
   // The chip lives in the docked panel, beside the inbox's compose tabs: an earlier step can
   // leave the full-screen Chat view instead, where no compose tab is shown.
-  if (!(await exists('aria/Close chat panel'))) { await click('button=Inbox'); await sleep(1000); }
-  if (!(await exists('aria/Close chat panel')) && (await exists('aria/Open chat panel'))) { await click('aria/Open chat panel'); await sleep(1200); }
-  if (!(await exists('aria/Close chat panel'))) return 'FAIL: no hay panel de chat acoplado en el que mirar el chip';
+  if (!(await existsAny('aria/Close chat panel'))) { await click('button=Inbox'); await sleep(1000); }
+  if (!(await existsAny('aria/Close chat panel')) && (await existsAny('aria/Open chat panel'))) { await clickFirst('aria/Open chat panel'); await sleep(1200); }
+  if (!(await existsAny('aria/Close chat panel'))) return 'FAIL: no hay panel de chat acoplado en el que mirar el chip';
   const subject = 'Verifier draft context';
   // The chip of the draft on screen: its state and how wide its subject is drawn.
   const chip = () => js((s) => { const c = [...document.querySelectorAll('button[aria-pressed]')].find((x) => x.innerText.includes('new email') && x.innerText.includes(s)); const t = c?.querySelector('span.font-medium'); return c ? { pressed: c.getAttribute('aria-pressed'), subjectWidth: Math.round(t.getBoundingClientRect().width) } : null; }, subject);
@@ -1220,7 +1282,7 @@ await step('Chat', 'borrador como contexto', 'una pestaña de redacción con tex
 // query planner, el efecto FillForm que abre "Crear Lens" ya relleno, y el contrato de que
 // el panel de chat sigue visible Y utilizable mientras el formulario está abierto.
 await step('Chat/Formularios', 'rellenar Crear Lens desde el chat', 'pedir una lens abre el formulario con nombre y columnas ya puestos en menos de 120 s', async () => {
-  if (!(await exists('button=Send'))) { if (await exists('aria/Open chat panel')) { await click('aria/Open chat panel'); await sleep(1200); } }
+  if (!(await exists('button=Send'))) { if (await existsAny('aria/Open chat panel')) { await clickFirst('aria/Open chat panel'); await sleep(1200); } }
   if (!(await exists('button=Send'))) return 'FAIL: no hay panel de chat desde el que pedirlo';
   await type('textarea[placeholder^="Ask about your emails"]', 'crea una lens para seguir las facturas de mis proveedores con el importe, la fecha y el proveedor');
   await click('button=Send');

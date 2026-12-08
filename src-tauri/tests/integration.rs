@@ -6899,3 +6899,351 @@ fn entitlements_comments_contain_no_double_hyphen() {
         );
     }
 }
+
+// ── audit waves 1–3: security, reliability & 47k+ performance ───────────────
+
+/// SEC-01: Removing an unknown or path-traversal account ID must fail without
+/// touching sibling directories, whereas removing a real account deletes only
+/// its own `attachments/<account_id>/` directory.
+#[test]
+fn account_remove_rejects_traversal_and_unknown_account_without_touching_disk() {
+    let db = test_db();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let victim_dir = dir.path().join("victim");
+    std::fs::create_dir_all(&victim_dir).unwrap();
+    std::fs::write(victim_dir.join("keep.txt"), "do not delete").unwrap();
+
+    // Unknown account ID and path traversal attempts must all fail cleanly.
+    for bad_id in ["nonexistent", "../victim", "/tmp/definitely-not-an-account"] {
+        let err = emailops_lib::services::accounts::remove_account(&db, bad_id, dir.path()).unwrap_err();
+        assert!(
+            matches!(err, AppError::NotFound(_) | AppError::InvalidInput(_)),
+            "expected NotFound/InvalidInput for {bad_id:?}, got {err:?}"
+        );
+        assert!(
+            victim_dir.join("keep.txt").exists(),
+            "victim file must survive rejected remove_account({bad_id:?})"
+        );
+    }
+
+    // Real account removes only its own attachments folder and leaves others untouched.
+    db.insert_account(&make_account("acc-real", "real@example.com"))
+        .unwrap();
+    db.insert_account(&make_account("acc-other", "other@example.com"))
+        .unwrap();
+    let real_att = dir.path().join("attachments").join("acc-real");
+    let other_att = dir.path().join("attachments").join("acc-other");
+    std::fs::create_dir_all(&real_att).unwrap();
+    std::fs::create_dir_all(&other_att).unwrap();
+    std::fs::write(real_att.join("doc.pdf"), "x").unwrap();
+    std::fs::write(other_att.join("keep.pdf"), "y").unwrap();
+
+    emailops_lib::services::accounts::remove_account(&db, "acc-real", dir.path()).unwrap();
+    assert!(!real_att.exists(), "removed account attachments should be deleted");
+    assert!(
+        other_att.join("keep.pdf").exists(),
+        "sibling account attachments must stay intact"
+    );
+    assert!(victim_dir.join("keep.txt").exists());
+}
+
+/// SEC-06: Global Lenses (`account_id = None`) must still isolate row counts
+/// and row data to the active chat account in `ListLensesTool` and
+/// `GetLensDataTool`.
+#[tokio::test]
+async fn lens_chat_tools_isolate_rows_across_accounts_with_global_lens() {
+    use emailops_lib::services::chat::tools::get_lens_data::GetLensDataTool;
+    use emailops_lib::services::chat::tools::list_lenses::ListLensesTool;
+    use emailops_lib::services::chat::tools::{Tool, ToolCtx};
+
+    let db = test_db();
+    db.set_preference("lenses_enabled", "true").unwrap();
+    db.insert_account(&make_account("acc-a", "a@example.com")).unwrap();
+    db.insert_account(&make_account("acc-b", "b@example.com")).unwrap();
+
+    let mut email_a = make_email("e-a", "acc-a", 1_000);
+    email_a.subject = "Invoice Alpha".to_string();
+    let mut email_b = make_email("e-b", "acc-b", 2_000);
+    email_b.subject = "Confidential Beta".to_string();
+    db.insert_emails_batch(&[email_a, email_b]).unwrap();
+
+    let global_lens = db.create_lens(&make_lens_input("Global Invoices")).unwrap();
+    db.upsert_lens_row(
+        &global_lens.id,
+        "e-a",
+        "acc-a",
+        r#"{"amount":100}"#,
+        1,
+        1_000,
+        "ok",
+        None,
+    )
+    .unwrap();
+    db.upsert_lens_row(
+        &global_lens.id,
+        "e-b",
+        "acc-b",
+        r#"{"amount":99999}"#,
+        1,
+        2_000,
+        "ok",
+        None,
+    )
+    .unwrap();
+
+    let ctx_a = ToolCtx {
+        db: &db,
+        account_id: "acc-a",
+        categories: &[],
+        page: None,
+    };
+    let listed = ListLensesTool.execute(&ctx_a, serde_json::json!({})).await.unwrap();
+    assert!(
+        listed.text.contains("rows=1"),
+        "acc-a must see only its own row count, got: {}",
+        listed.text
+    );
+
+    let data = GetLensDataTool
+        .execute(&ctx_a, serde_json::json!({ "lens_id": global_lens.id }))
+        .await
+        .unwrap();
+    assert!(data.text.contains("100"), "acc-a should see its own extracted row");
+    assert!(
+        !data.text.contains("99999") && !data.text.contains("Confidential Beta"),
+        "acc-a must never see acc-b rows in a global Lens: {}",
+        data.text
+    );
+}
+
+/// SEC-05: Draft attachment checks must refuse pulled files belonging to
+/// another account as well as backslash traversal segments.
+#[test]
+fn draft_attachments_reject_cross_account_and_windows_backslash_traversal() {
+    use emailops_lib::models::DraftAttachmentInput;
+    use emailops_lib::services::emails::check_webview_draft_attachments;
+
+    let cross_acct = vec![DraftAttachmentInput {
+        file_path: "attachments/acc-b/drafts/secret.pdf".to_string(),
+        filename: Some("secret.pdf".to_string()),
+        mime_type: Some("application/pdf".to_string()),
+    }];
+    assert!(
+        check_webview_draft_attachments("acc-a", &cross_acct, &[]).is_err(),
+        "acc-a must not attach a pulled draft file belonging to acc-b"
+    );
+
+    let backslash_traversal = vec![DraftAttachmentInput {
+        file_path: "attachments/acc-a/drafts/..\\..\\..\\emailops.db".to_string(),
+        filename: Some("emailops.db".to_string()),
+        mime_type: Some("application/octet-stream".to_string()),
+    }];
+    assert!(
+        check_webview_draft_attachments("acc-a", &backslash_traversal, &[]).is_err(),
+        "backslash traversal out of drafts directory must be rejected"
+    );
+}
+
+/// PERF-01 + BUG-06: Bulk deleting 2,000 emails clears `emails_fts` in O(N log N)
+/// within the latency budget via the synced `rowid` trigger, and IMAP UID rekeying
+/// keeps `outbox.reply_to_email_id` and `payload.replyToEmailId` in sync.
+#[test]
+fn fts_rowid_bulk_delete_performance_and_outbox_rekey_consistency() {
+    let db = test_db();
+    db.insert_account(&make_account("acc-bulk", "bulk@example.com"))
+        .unwrap();
+    db.insert_account(&make_account("acc-rekey", "rekey@example.com"))
+        .unwrap();
+
+    // 1. Bulk insert + bulk delete 2,000 emails (O(N^2) would stall for seconds).
+    let batch: Vec<Email> = (0..2_000)
+        .map(|i| {
+            let mut e = make_email(&format!("bulk-{i}"), "acc-bulk", 1_700_000_000 + i);
+            e.subject = format!("Invoice batch item {i}");
+            e.body = format!("<p>Bulk searchable token_{i}</p>");
+            e
+        })
+        .collect();
+    db.insert_emails_batch(&batch).unwrap();
+
+    let started = std::time::Instant::now();
+    db.connection()
+        .execute("DELETE FROM emails WHERE account_id = 'acc-bulk'", [])
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "bulk deleting 2,000 emails with rowid FTS trigger took {elapsed:?} (budget 500ms)"
+    );
+    let remaining_fts: i64 = db
+        .reader()
+        .query_row(
+            "SELECT COUNT(*) FROM emails_fts WHERE emails_fts MATCH 'searchable'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_fts, 0, "all deleted emails must be cleared from emails_fts");
+
+    // 2. IMAP UID rekeying rewrites outbox.reply_to_email_id and JSON payload.
+    let mut parent = make_email("acc-rekey::10", "acc-rekey", 1_700_100_000);
+    parent.message_id = Some("<parent-10@example.com>".to_string());
+    db.insert_emails_batch(&[parent]).unwrap();
+    db.connection()
+        .execute(
+            "INSERT INTO outbox (id, account_id, kind, reply_to_email_id, origin, payload, send_at, status, created_at, updated_at)
+             VALUES ('ob-1', 'acc-rekey', 'reply', 'acc-rekey::10', 'scheduled',
+                     '{\"replyToEmailId\":\"acc-rekey::10\",\"body\":\"ok\"}',
+                     9999999999, 'scheduled', 1700100000, 1700100000)",
+            [],
+        )
+        .unwrap();
+
+    db.apply_uid_rekey(
+        "acc-rekey",
+        "acc-rekey::",
+        &[("acc-rekey::10".to_string(), "acc-rekey::99".to_string())],
+        &[],
+    )
+    .unwrap();
+
+    let (reply_to, payload): (String, String) = db
+        .reader()
+        .query_row(
+            "SELECT reply_to_email_id, payload FROM outbox WHERE id = 'ob-1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(reply_to, "acc-rekey::99");
+    let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(parsed["replyToEmailId"], "acc-rekey::99");
+}
+
+/// REL-01 + PERF-01: Local backup restore rebuilds `memory_facts_fts` with
+/// `rowid = memory_facts.rowid` so subsequent deletes clean up FTS, and
+/// `backup::pause_and_wait()` blocks any further scheduled backup runs.
+#[test]
+fn backup_pause_and_wait_and_local_restore_keeps_memory_fts_rowid() {
+    use emailops_lib::models::MemoryFact;
+    use emailops_lib::services::backup;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = Arc::new(Database::new(dir.path().to_path_buf()).expect("disk db"));
+    db.insert_account(&make_account("acc-bk", "bk@example.com")).unwrap();
+
+    let fact = MemoryFact {
+        id: "fact-bk-1".to_string(),
+        account_id: "acc-bk".to_string(),
+        subject_kind: "user".to_string(),
+        subject_key: "ulises".to_string(),
+        fact: "Prefers weekly status updates on Thursdays".to_string(),
+        source: "user".to_string(),
+        source_email_id: None,
+        confidence: 1.0,
+        score: 1.0,
+        status: "promoted".to_string(),
+        last_used_at: None,
+        domain: Some("professional".to_string()),
+        vigency: Some("atemporal".to_string()),
+        company: None,
+        created_at: 1_000,
+        updated_at: 1_000,
+    };
+    db.insert_memory_fact(&fact).unwrap();
+
+    let backup_dir = dir.path().join("local-backups");
+    let copy_path = backup::local::write_copy(&db, &backup_dir, chrono::Utc::now()).unwrap();
+
+    // Delete the fact from the live DB, then restore from the local backup.
+    db.connection()
+        .execute("DELETE FROM memory_facts WHERE id = 'fact-bk-1'", [])
+        .unwrap();
+    let restored = backup::local::restore(&db, &copy_path).unwrap();
+    assert!(restored >= 1);
+
+    let (fact_rid, fts_rid): (i64, i64) = db
+        .reader()
+        .query_row(
+            "SELECT m.rowid, f.rowid FROM memory_facts m JOIN memory_facts_fts f ON f.fact_id = m.id WHERE m.id = 'fact-bk-1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(fact_rid, fts_rid, "restore must keep memory_facts_fts.rowid aligned");
+
+    // Deleting the restored fact must clear memory_facts_fts via the rowid trigger.
+    db.connection()
+        .execute("DELETE FROM memory_facts WHERE id = 'fact-bk-1'", [])
+        .unwrap();
+    let fts_left: i64 = db
+        .reader()
+        .query_row(
+            "SELECT COUNT(*) FROM memory_facts_fts WHERE memory_facts_fts MATCH 'Thursdays'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fts_left, 0);
+
+    // Pausing backups drains in-flight work and skips subsequent runs.
+    backup::pause_and_wait();
+    let checked = backup::run_due(&db, dir.path(), &chrono::Local::now()).unwrap();
+    assert_eq!(checked.local.unwrap(), backup::Ran::NotDue);
+    assert_eq!(checked.full.unwrap(), backup::Ran::NotDue);
+}
+
+/// PERF-04: Direct `get_contact_detail` and cached `autocomplete_recipients` /
+/// `autocomplete_senders` stay fast across repeated queries and invalidate
+/// immediately when a message is moved to spam or soft-deleted.
+#[test]
+fn contacts_detail_and_autocomplete_cache_stay_consistent_under_load() {
+    let db = test_db();
+    db.insert_account(&make_account("acc-perf", "me@company.test")).unwrap();
+
+    let batch: Vec<Email> = (0..1_000)
+        .map(|i| {
+            let mut e = make_email(&format!("c-{i}"), "acc-perf", 1_700_000_000 + i);
+            e.sender = format!("Contact {i}");
+            e.sender_email = format!("contact{i}@partner{}.test", i % 25);
+            e.recipients = vec![format!("Teammate {} <team{}@company.test>", i % 40, i % 40)];
+            e.mailbox = if i % 4 == 0 { "sent" } else { "inbox" }.to_string();
+            e.is_sent = i % 4 == 0;
+            e
+        })
+        .collect();
+    db.insert_emails_batch(&batch).unwrap();
+
+    // Warm the autocomplete cache, then assert cached repeat lookup < 5ms.
+    let warm = db.autocomplete_recipients("acc-perf", "contact999", None, 10).unwrap();
+    assert_eq!(warm.len(), 1);
+    assert_eq!(warm[0].0, "contact999@partner24.test");
+
+    let t0 = std::time::Instant::now();
+    let cached = db
+        .autocomplete_recipients("acc-perf", "team1", Some("company.test"), 10)
+        .unwrap();
+    let cached_elapsed = t0.elapsed();
+    assert!(!cached.is_empty());
+    assert!(
+        cached_elapsed < std::time::Duration::from_millis(5),
+        "cached autocomplete_recipients took {cached_elapsed:?} (budget 5ms)"
+    );
+
+    // Direct contact detail matches without scanning/truncating the full book.
+    let detail = db
+        .get_contact_detail("acc-perf", "contact999@partner24.test")
+        .unwrap()
+        .expect("contact999 detail");
+    assert_eq!(detail.contact.received_count, 1);
+
+    // Moving c-999 to spam must invalidate the cache immediately on next query.
+    db.connection()
+        .execute("UPDATE emails SET mailbox = 'spam' WHERE id = 'c-999'", [])
+        .unwrap();
+    let after_spam = db.autocomplete_recipients("acc-perf", "contact999", None, 10).unwrap();
+    assert!(
+        after_spam.is_empty(),
+        "spam-moved sender must disappear immediately after write_epoch bump"
+    );
+}
