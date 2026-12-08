@@ -171,6 +171,8 @@ export function VirtualEmailList({
   const onVisibleRef = useRef(onVisible);
   onVisibleRef.current = onVisible;
 
+  const resyncingRef = useRef(false);
+
   // Put the virtualizer back in step with the container whenever the two have
   // drifted apart. Restoring scrollTop is not enough on its own: the write only
   // resyncs the virtualizer through the scroll event it happens to fire, and it
@@ -178,6 +180,7 @@ export function VirtualEmailList({
   // clamps the write against content that is momentarily shorter.
   const resyncVirtualizer = useCallback(
     (el: HTMLDivElement) => {
+      if (resyncingRef.current) return;
       const shouldResync = planOffsetResync({
         hidden: el.clientHeight === 0,
         scrollTop: el.scrollTop,
@@ -188,7 +191,15 @@ export function VirtualEmailList({
       // through. Writing scrollTop or calling scrollToOffset cannot stand in for
       // it: both are no-ops once the DOM already holds the value, which is
       // exactly the situation that strands the offset.
-      el.dispatchEvent(new Event('scroll'));
+      // Guard against re-entrancy: dispatching `scroll` synchronously invokes
+      // our own `observe` listener on `el`, and virtual-core can hold a layout
+      // offset delta so `virtualizer.scrollOffset` still differs from `scrollTop`.
+      resyncingRef.current = true;
+      try {
+        el.dispatchEvent(new Event('scroll'));
+      } finally {
+        resyncingRef.current = false;
+      }
     },
     [virtualizer],
   );
@@ -199,6 +210,7 @@ export function VirtualEmailList({
     let rafId: number | null = null;
 
     const observe = () => {
+      if (resyncingRef.current) return;
       const hidden = el.clientHeight === 0;
       if (wasHiddenRef.current && !hidden) {
         setShownCount((count) => count + 1);
