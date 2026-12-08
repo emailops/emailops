@@ -1302,11 +1302,13 @@ export interface ServerSettingsInput {
 }
 
 /** Models an OpenAI-compatible server lists at `GET {baseUrl}/models`. The
- *  server may not be saved yet; `apiKey` is the key typed with it. */
+ *  server may not be saved yet; `apiKey` is the key typed with it. The
+ *  returned `baseUrl` is the one that answered: the URL typed, or that URL
+ *  with `/v1` when the API was only there. */
 export async function listOpenAiCompatibleModels(
   baseUrl: string,
   apiKey?: string | null,
-): Promise<{ id: string; name: string }[]> {
+): Promise<{ baseUrl: string; models: { id: string; name: string }[] }> {
   return invoke('list_openai_compatible_models', { baseUrl, apiKey });
 }
 

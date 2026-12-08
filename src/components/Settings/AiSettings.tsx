@@ -688,8 +688,13 @@ export function AiSettings() {
     setLoadingServerModels(true);
     setError(null);
     try {
-      const models = await api.listOpenAiCompatibleModels(config.server.baseUrl.trim(), serverApiKey.trim() || null);
-      setServerModels(models.map((m) => m.id));
+      const typed = config.server.baseUrl.trim();
+      const listed = await api.listOpenAiCompatibleModels(typed, serverApiKey.trim() || null);
+      setServerModels(listed.models.map((m) => m.id));
+      if (listed.baseUrl !== typed) {
+        const baseUrl = listed.baseUrl;
+        setConfig((prev) => (prev?.server ? { ...prev, server: { ...prev.server, baseUrl } } : prev));
+      }
     } catch (err) {
       setError(t('settings:server.modelListFailed', { error: errorText(err) }));
     } finally {

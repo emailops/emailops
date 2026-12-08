@@ -76,11 +76,14 @@ const api = vi.hoisted(() => ({
     ]),
   ),
   validateOpenRouterEmbeddingModel: vi.fn(() => Promise.resolve()),
-  listOpenAiCompatibleModels: vi.fn(() =>
-    Promise.resolve([
-      { id: 'served-chat', name: 'served-chat' },
-      { id: 'served-embed', name: 'served-embed' },
-    ]),
+  listOpenAiCompatibleModels: vi.fn((baseUrl: string) =>
+    Promise.resolve({
+      baseUrl,
+      models: [
+        { id: 'served-chat', name: 'served-chat' },
+        { id: 'served-embed', name: 'served-embed' },
+      ],
+    }),
   ),
   testAiProvider: vi.fn(() => Promise.resolve('OK')),
   checkOpenAiCompatibleContext: vi.fn(() =>
@@ -357,6 +360,19 @@ describe('AiSettings — OpenAI-compatible server', () => {
 
     expect(container.textContent).toContain('settings:confirmReindex.title');
     expect(container.textContent).toContain('settings:confirmReindex.openRouter');
+  });
+
+  it('takes the URL that listed the models when the server answered under /v1', async () => {
+    api.listOpenAiCompatibleModels.mockResolvedValueOnce({
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      models: [{ id: 'served-chat', name: 'served-chat' }],
+    });
+    await mount();
+    await type('settings:server.baseUrl', 'http://127.0.0.1:8080');
+    await click('settings:server.loadModels');
+
+    expect(api.listOpenAiCompatibleModels).toHaveBeenCalledWith('http://127.0.0.1:8080', null);
+    expect(field('settings:server.baseUrl').value).toBe('http://127.0.0.1:8080/v1');
   });
 
   it('tests the server typed in, with the key typed in', async () => {
