@@ -439,6 +439,22 @@ describe('AiSettings — OpenAI-compatible server', () => {
     expect(container.textContent).toContain('settings:server.contextBelowRecommended');
   });
 
+  it('keeps the context warning in view above the scrolling form', async () => {
+    await mount({ contextWindow: 32768 });
+    await click('settings:ai.test');
+
+    const pinned = container.querySelector('[data-testid="settings-panel-warning"]');
+    expect(pinned?.textContent).toContain('settings:server.contextBelowRecommended');
+  });
+
+  it('pins no context warning once the report is out of date', async () => {
+    await mount({ contextWindow: 32768 });
+    await click('settings:ai.test');
+    await type('settings:server.contextWindow', '16384');
+
+    expect(container.querySelector('[data-testid="settings-panel-warning"]')).toBeNull();
+  });
+
   it('drops the context report once the window it was measured for changes', async () => {
     await mount({ contextWindow: 32768 });
     await click('settings:ai.test');

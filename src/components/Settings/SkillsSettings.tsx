@@ -98,9 +98,7 @@ export function SkillsSettings() {
   }
 
   return (
-    <SettingsPanel>
-      {error && <div className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>}
-
+    <SettingsPanel error={error}>
       <section>
         <div className="flex items-center justify-between py-2">
           <div>

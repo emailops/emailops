@@ -212,6 +212,8 @@ export function MemorySettings({
 
   return (
     <SettingsPanel
+      error={error}
+      success={success}
       footer={
         experimentalEnabled && (
           <div className="px-6 py-4 border-t border-gray-200 flex justify-end flex-shrink-0">
@@ -226,11 +228,6 @@ export function MemorySettings({
         )
       }
     >
-      {error && <div className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>}
-      {success && (
-        <div className="p-3 bg-green-50 border border-green-200 rounded text-green-700 text-sm">{success}</div>
-      )}
-
       {/* Experimental header */}
       <section className="p-3 rounded-lg border border-amber-200 bg-amber-50">
         <div className="flex items-start justify-between gap-4">

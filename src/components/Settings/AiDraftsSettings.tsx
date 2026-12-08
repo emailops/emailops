@@ -84,6 +84,8 @@ export function AiDraftsSettings() {
 
   return (
     <SettingsPanel
+      error={error}
+      success={success}
       footer={
         <div className="px-6 py-4 border-t border-gray-200 flex justify-end flex-shrink-0">
           <button
@@ -96,11 +98,6 @@ export function AiDraftsSettings() {
         </div>
       }
     >
-      {error && <div className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>}
-      {success && (
-        <div className="p-3 bg-green-50 border border-green-200 rounded text-green-700 text-sm">{success}</div>
-      )}
-
       <section>
         <div className="flex items-center justify-between py-2">
           <div>

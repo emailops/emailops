@@ -177,7 +177,7 @@ export function ClassificationSettings({ activeAccountId, prefill }: Classificat
   if (!config) return null;
 
   return (
-    <SettingsPanel>
+    <SettingsPanel error={error} success={success}>
       {/* Tabs */}
       <div className="flex gap-1 mb-4 border-b border-gray-200">
         <button
@@ -201,11 +201,6 @@ export function ClassificationSettings({ activeAccountId, prefill }: Classificat
           {t('settings:classification.tabRules')}
         </button>
       </div>
-
-      {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>}
-      {success && (
-        <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded text-green-700 text-sm">{success}</div>
-      )}
 
       {tab === 'settings' && (
         <div className="space-y-4">

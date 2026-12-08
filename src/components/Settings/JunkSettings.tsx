@@ -159,12 +159,7 @@ export function JunkSettings() {
   }, [runningKey]);
 
   return (
-    <SettingsPanel>
-      {/* Errors sit above everything, never at the bottom of a scroll container. */}
-      {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</div>
-      )}
-
+    <SettingsPanel error={error}>
       <ToggleSwitch
         checked={config.enabled}
         onChange={(v) => void save({ ...config, enabled: v })}
