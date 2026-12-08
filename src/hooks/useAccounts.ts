@@ -1,5 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   isUnifiedMode,
   type SyncProgress,
@@ -34,7 +35,32 @@ export function useAccounts() {
     setAccountEnabled,
     updateAccountSyncFrom,
     clearError,
-  } = useAccountStore();
+  } = useAccountStore(
+    useShallow((s) => ({
+      accounts: s.accounts,
+      activeAccountId: s.activeAccountId,
+      isLoading: s.isLoading,
+      syncingAccountIds: s.syncingAccountIds,
+      syncProgress: s.syncProgress,
+      error: s.error,
+      errorAccountId: s.errorAccountId,
+      failedAdd: s.failedAdd,
+      setActiveAccount: s.setActiveAccount,
+      fetchAccounts: s.fetchAccounts,
+      addAccount: s.addAccount,
+      registerImapAccount: s.registerImapAccount,
+      removeAccount: s.removeAccount,
+      reauthenticateAccount: s.reauthenticateAccount,
+      syncAccount: s.syncAccount,
+      syncAllAccounts: s.syncAllAccounts,
+      setSyncProgress: s.setSyncProgress,
+      moveAccountUp: s.moveAccountUp,
+      moveAccountDown: s.moveAccountDown,
+      setAccountEnabled: s.setAccountEnabled,
+      updateAccountSyncFrom: s.updateAccountSyncFrom,
+      clearError: s.clearError,
+    })),
+  );
   const addLog = useLogStore((s) => s.addLog);
 
   useEffect(() => {
@@ -48,7 +74,10 @@ export function useAccounts() {
   // each line belongs to. Account email is resolved from the current
   // accounts list at emit time.
   useEffect(() => {
-    const unlisten = listen<SyncProgress>('sync-progress', (event) => {
+    let disposed = false;
+    let unlistenFn: (() => void) | null = null;
+
+    listen<SyncProgress>('sync-progress', (event) => {
       setSyncProgress(event.payload);
 
       const { accountId, status, message } = event.payload;
@@ -63,10 +92,19 @@ export function useAccounts() {
       } else if (status === 'fetching') {
         addLog('info', 'sync', prefixed);
       }
-    });
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlistenFn = fn;
+        }
+      })
+      .catch(() => undefined);
 
     return () => {
-      unlisten.then((fn) => fn());
+      disposed = true;
+      unlistenFn?.();
     };
   }, [setSyncProgress, addLog]);
 

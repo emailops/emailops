@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::OptionalExtension;
 
 impl Database {
     /// Insert or refresh multiple emails in a single transaction.
@@ -38,15 +39,15 @@ impl Database {
             let sender_domain = extract_sender_domain(&email.sender_email);
             let mailbox = normalize_mailbox(&email.mailbox);
             // The FTS table is not a child of `emails` (no FK), so its stale row
-            // is cleared by hand. `email_id` is UNINDEXED and this delete scans
-            // the whole index, so a new email, with nothing to clear, skips it.
-            let stored: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM emails WHERE id = ?1)",
-                params![email.id],
-                |row| row.get(0),
-            )?;
-            if stored {
-                tx.execute("DELETE FROM emails_fts WHERE email_id = ?1", params![email.id])?;
+            // is cleared by hand using its synced rowid (O(log N) instead of a
+            // full FTS scan). A new email has nothing to clear and skips it.
+            let existing_rowid: Option<i64> = tx
+                .query_row("SELECT rowid FROM emails WHERE id = ?1", params![email.id], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            if let Some(rid) = existing_rowid {
+                tx.execute("DELETE FROM emails_fts WHERE rowid = ?1", params![rid])?;
             }
             // UPSERT, deliberately **not** `INSERT OR REPLACE`.
             //
@@ -136,11 +137,18 @@ impl Database {
             if let Some(headers) = &email.headers {
                 super::headers::insert_email_headers_tx(&tx, &email.id, &email.account_id, headers, now)?;
             }
-            // Manual FTS insert with stripped HTML (triggers removed)
+            // Manual FTS insert with stripped HTML and rowid synced to emails.rowid
+            // so emails_fts_delete runs in O(log N).
+            let email_rowid = match existing_rowid {
+                Some(rid) => rid,
+                None => tx.query_row("SELECT rowid FROM emails WHERE id = ?1", params![email.id], |row| {
+                    row.get(0)
+                })?,
+            };
             let body_text = strip_html_for_fts(&email.body);
             tx.execute(
-                "INSERT INTO emails_fts(email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4)",
-                params![email.id, email.subject, email.sender, body_text],
+                "INSERT INTO emails_fts(rowid, email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![email_rowid, email.id, email.subject, email.sender, body_text],
             )?;
         }
         let released = super::snoozes::release_snoozes_for_new_mail(&tx, &first_seen)?;

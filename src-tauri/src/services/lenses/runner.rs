@@ -58,6 +58,10 @@ pub async fn backfill_lens(
     let mut succeeded = 0i64;
     let mut failed = 0i64;
 
+    // Batch-load already-completed and excluded email IDs once instead of
+    // issuing up to 5,000 per-row lookups inside the extraction loop.
+    let already_done = db.completed_or_excluded_lens_email_ids(&lens_id).unwrap_or_default();
+
     let mut cancelled = false;
     for email_id in candidates {
         if is_cancelled(cancel.as_ref()) {
@@ -67,7 +71,7 @@ pub async fn backfill_lens(
         // Skip emails that already have a current non-failed row OR are
         // excluded. Failed and stale rows are retried, so a prompt fix or a
         // new column reaches emails a previous run already extracted.
-        if db.lens_row_completed_or_excluded(&lens_id, &email_id).unwrap_or(false) {
+        if already_done.contains(&email_id) {
             continue;
         }
 
@@ -262,7 +266,24 @@ pub async fn on_emails_synced(
             }
         };
 
-        for email_id in email_ids {
+        // Batch-evaluate scope and existing rows once per lens instead of
+        // O(emails) SQL queries per lens on every sync batch.
+        let matched = match scope::matching_emails(&db, &lens.scope, email_ids) {
+            Ok(m) => m,
+            Err(e) => {
+                // One broken Lens must not stop incremental extraction for
+                // the others; skip the rest of its emails this sync.
+                emit_log(app, "error", format!("Lens '{}': scope check failed: {e}", lens.name));
+                continue;
+            }
+        };
+        if matched.is_empty() {
+            continue;
+        }
+        let matched_ids: Vec<String> = email_ids.iter().filter(|id| matched.contains(*id)).cloned().collect();
+        let existing = db.existing_lens_email_ids(&lens.id, &matched_ids).unwrap_or_default();
+
+        for email_id in &matched_ids {
             if is_cancelled(None) {
                 emit_log(
                     app,
@@ -271,29 +292,18 @@ pub async fn on_emails_synced(
                 );
                 return Ok(total);
             }
-            let matches = match scope::email_matches(&db, &lens.scope, email_id) {
-                Ok(m) => m,
-                Err(e) => {
-                    // One broken Lens must not stop incremental extraction for
-                    // the others; skip the rest of its emails this sync.
-                    emit_log(app, "error", format!("Lens '{}': scope check failed: {e}", lens.name));
-                    break;
-                }
-            };
-            if matches {
-                if db.lens_row_exists(&lens.id, email_id).unwrap_or(false) {
-                    continue;
-                }
-                if let Err(e) = extract_one(&db, provider.clone(), &lens, email_id, app).await {
-                    emit_log(
-                        app,
-                        "error",
-                        format!("Lens '{}': incremental extract failed: {e}", lens.name),
-                    );
-                    continue;
-                }
-                total += 1;
+            if existing.contains(email_id) {
+                continue;
             }
+            if let Err(e) = extract_one(&db, provider.clone(), &lens, email_id, app).await {
+                emit_log(
+                    app,
+                    "error",
+                    format!("Lens '{}': incremental extract failed: {e}", lens.name),
+                );
+                continue;
+            }
+            total += 1;
         }
     }
     Ok(total)

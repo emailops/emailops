@@ -43,6 +43,13 @@ export function TranslateComposeControl({
   const [showInput, setShowInput] = useState(false);
   const [target, setTarget] = useState('');
   const requestIdRef = useRef<string | null>(null);
+  const awaitingRequestIdRef = useRef(false);
+  const earlyOutcomesRef = useRef(
+    new Map<
+      string,
+      { kind: 'translated'; event: ComposeTranslatedEvent } | { kind: 'failed'; event: TranslationFailedEvent }
+    >(),
+  );
   const targetInputRef = useRef<HTMLInputElement>(null);
   // The parent re-creates `onApply` per render; the long-lived listener below
   // must call the latest one, not the closure it mounted with.
@@ -56,29 +63,50 @@ export function TranslateComposeControl({
   }, [showInput]);
 
   useEffect(() => {
+    let disposed = false;
     let unTranslated: UnlistenFn | undefined;
     let unFailed: UnlistenFn | undefined;
     void (async () => {
       try {
-        unTranslated = await listen<ComposeTranslatedEvent>('compose-translated', (event) => {
+        const fnTranslated = await listen<ComposeTranslatedEvent>('compose-translated', (event) => {
+          if (awaitingRequestIdRef.current && requestIdRef.current === null) {
+            earlyOutcomesRef.current.set(event.payload.requestId, { kind: 'translated', event: event.payload });
+            return;
+          }
           if (event.payload.requestId !== requestIdRef.current) return;
           requestIdRef.current = null;
           setIsTranslating(false);
           setShowInput(false);
           onApplyRef.current(plainTextToHtml(event.payload.text));
         });
-        unFailed = await listen<TranslationFailedEvent>('translation-failed', (event) => {
+        if (disposed) {
+          fnTranslated();
+          return;
+        }
+        unTranslated = fnTranslated;
+
+        const fnFailed = await listen<TranslationFailedEvent>('translation-failed', (event) => {
+          if (awaitingRequestIdRef.current && requestIdRef.current === null) {
+            earlyOutcomesRef.current.set(event.payload.requestId, { kind: 'failed', event: event.payload });
+            return;
+          }
           if (event.payload.requestId !== requestIdRef.current) return;
           requestIdRef.current = null;
           setIsTranslating(false);
           setUndoHtml(null);
           setError(event.payload.error);
         });
+        if (disposed) {
+          fnFailed();
+          return;
+        }
+        unFailed = fnFailed;
       } catch (err) {
-        setError(errorText(err));
+        if (!disposed) setError(errorText(err));
       }
     })();
     return () => {
+      disposed = true;
       unTranslated?.();
       unFailed?.();
     };
@@ -93,9 +121,30 @@ export function TranslateComposeControl({
     setError(null);
     setUndoHtml(bodyHtml);
     setIsTranslating(true);
+    requestIdRef.current = null;
+    earlyOutcomesRef.current.clear();
+    awaitingRequestIdRef.current = true;
     try {
-      requestIdRef.current = await api.translateComposeText(plain, trimmed);
+      const requestId = await api.translateComposeText(plain, trimmed);
+      awaitingRequestIdRef.current = false;
+      const early = earlyOutcomesRef.current.get(requestId);
+      earlyOutcomesRef.current.clear();
+      if (early) {
+        setIsTranslating(false);
+        if (early.kind === 'translated') {
+          setShowInput(false);
+          onApplyRef.current(plainTextToHtml(early.event.text));
+        } else {
+          setUndoHtml(null);
+          setError(early.event.error);
+        }
+      } else {
+        requestIdRef.current = requestId;
+      }
     } catch (err) {
+      awaitingRequestIdRef.current = false;
+      earlyOutcomesRef.current.clear();
+      requestIdRef.current = null;
       setIsTranslating(false);
       setUndoHtml(null);
       setError(errorText(err));

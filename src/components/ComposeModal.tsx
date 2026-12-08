@@ -145,8 +145,12 @@ export function ComposeModal({
     createDebouncedDraftSaver((state) => autosaverRef.current?.save(state) ?? Promise.resolve(), 800),
   );
   if (autosaverRef.current === null) {
-    autosaverRef.current = createDraftAutosaver(api.saveDraft, (err) =>
-      addLog('debug', 'system', `Draft auto-save failed: ${errorText(err)}`),
+    autosaverRef.current = createDraftAutosaver(
+      api.saveDraft,
+      (err) => addLog('debug', 'system', `Draft auto-save failed: ${errorText(err)}`),
+      undefined,
+      undefined,
+      (id, accountId) => api.deleteDraft?.(id, accountId) ?? Promise.resolve(),
     );
   }
 
@@ -192,23 +196,36 @@ export function ComposeModal({
   // them to this composer's request, so a stale event (or one meant for the
   // reply-side AI Draft) doesn't overwrite this composer's body.
   useEffect(() => {
+    let disposed = false;
     let unlistenGen: UnlistenFn | undefined;
     let unlistenFail: UnlistenFn | undefined;
     void (async () => {
-      unlistenGen = await listen<DraftGeneratedEvent>('draft-generated', (event) => {
+      const fnGen = await listen<DraftGeneratedEvent>('draft-generated', (event) => {
         const outcome = draftTrackerRef.current.accept({ kind: 'generated', event: event.payload });
         if (outcome) applyDraftOutcomeRef.current(outcome);
       });
-      unlistenFail = await listen<DraftFailedEvent>('draft-failed', (event) => {
+      if (disposed) {
+        fnGen();
+        return;
+      }
+      unlistenGen = fnGen;
+
+      const fnFail = await listen<DraftFailedEvent>('draft-failed', (event) => {
         const outcome = draftTrackerRef.current.accept({ kind: 'failed', event: event.payload });
         if (outcome) applyDraftOutcomeRef.current(outcome);
       });
+      if (disposed) {
+        fnFail();
+        return;
+      }
+      unlistenFail = fnFail;
     })();
     return () => {
+      disposed = true;
       unlistenGen?.();
       unlistenFail?.();
     };
-  }, [addLog]);
+  }, []);
 
   const allRecipients = [...toRecipients, ...ccRecipients, ...bccRecipients];
   const unusualRecipients = detectUnusualRecipients(allRecipients, selfEmails);
@@ -387,7 +404,9 @@ export function ComposeModal({
     // Save an edit still in the debounce window now and wait for every save,
     // so the tab gets the final draft id and upserts that row.
     debouncedRef.current.flushPending();
-    const draftId = await autosaverRef.current?.flush();
+    const rawDraftId = await autosaverRef.current?.flush();
+    const draftOwner = autosaverRef.current?.currentAccountId();
+    const draftId = !draftOwner || draftOwner === fromAccountId ? rawDraftId : undefined;
     onMaximize({
       accountId: fromAccountId,
       toAddresses: mergePendingRecipient(toRecipients, toInput),
@@ -429,7 +448,15 @@ export function ComposeModal({
       // Save an edit still in the quiet period and wait for every save, so
       // the draft id is final; auto-save stops while sending.
       debouncedRef.current.flushPending();
-      const draftId = await autosaverRef.current?.flush();
+      const rawDraftId = await autosaverRef.current?.flush();
+      const draftOwner = autosaverRef.current?.currentAccountId();
+      // If the From account changed and saving a new draft under the new
+      // account failed, the old draft still belongs to the previous account
+      // and cannot be claimed by `queue_outgoing` for `fromAccountId`.
+      const draftOwnedBySender = !draftOwner || draftOwner === fromAccountId;
+      const draftId = draftOwnedBySender ? rawDraftId : undefined;
+      const staleDraft =
+        !draftOwnedBySender && rawDraftId && draftOwner ? { id: rawDraftId, accountId: draftOwner } : null;
       // The files go out from the draft, which queueing reads.
       const draftHoldsFiles = draftFiles.files.length > 0;
       if (draftHoldsFiles && !draftId) {
@@ -452,6 +479,7 @@ export function ComposeModal({
       if (scheduleAt) {
         // The queued copy owns the content now; the draft leaves Drafts.
         await outbox.schedule(message, scheduleAt, draftId);
+        if (staleDraft) api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
         setSent(true);
         onClose();
         return;
@@ -476,12 +504,15 @@ export function ComposeModal({
           // Drop the auto-saved draft (local + provider copy) now that it's
           // sent, so it doesn't linger in Drafts or get re-pulled on the next sync.
           if (draftId) {
-            api.deleteDraft(draftId, fromAccountId).catch(() => {});
+            api.deleteDraft?.(draftId, fromAccountId).catch(() => {});
+          } else if (staleDraft) {
+            api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
           }
           setTimeout(onClose, 1200);
         },
       });
       if (outcome === 'queued') {
+        if (staleDraft) api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
         setSent(true);
         onClose();
       }

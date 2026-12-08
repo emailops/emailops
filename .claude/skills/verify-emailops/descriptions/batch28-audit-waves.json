@@ -1,0 +1,24 @@
+{
+  "rust": {
+    "src-tauri/src/db/mod.rs::fts_delete_triggers_use_synced_rowid_and_clean_up_rows": "Deleting an email or memory fact removes its FTS5 row in O(log N) via the synced rowid trigger.",
+    "src-tauri/src/db/mod.rs::read_pool_wakes_on_any_returned_connection_without_head_of_line_blocking": "A waiting reader wakes immediately when any pooled connection is returned, even while the first connection stays busy.",
+    "src-tauri/src/db/emails/autocomplete.rs::autocomplete_cache_hits_on_repeat_and_invalidates_on_write": "Repeated autocomplete queries reuse the cached correspondent snapshot and invalidate it on the next DB write.",
+    "src-tauri/src/db/emails/contacts.rs::get_contact_detail_computes_single_contact_directly_and_excludes_self": "Contact detail queries only the requested address directly, matches inbound/outbound/company/alias data, and excludes the account's own address.",
+    "src-tauri/src/util/instance_lock.rs::explicit_release_frees_lock_before_drop": "Explicitly releasing the single-instance lock frees the OS lock file before drop so a relaunched copy can acquire it.",
+    "src-tauri/src/util/instance_lock.rs::acquire_with_retry_waits_for_releasing_holder": "Startup lock acquisition retries briefly on AlreadyRunning so an in-app relaunch survives OS handle teardown lag.",
+    "src-tauri/tests/integration.rs::account_remove_rejects_traversal_and_unknown_account_without_touching_disk": "Removing an unknown or path-traversal account ID fails without deleting sibling directories, while removing a real account deletes only its attachments directory.",
+    "src-tauri/tests/integration.rs::lens_chat_tools_isolate_rows_across_accounts_with_global_lens": "Global Lenses expose only the active account's row count and rows to ListLensesTool and GetLensDataTool.",
+    "src-tauri/tests/integration.rs::draft_attachments_reject_cross_account_and_windows_backslash_traversal": "Draft attachment validation rejects cross-account pulled files and Windows backslash traversal paths.",
+    "src-tauri/tests/integration.rs::fts_rowid_bulk_delete_performance_and_outbox_rekey_consistency": "Bulk deleting 2,000 emails clears emails_fts via rowid triggers within the latency budget, and IMAP UID rekeying updates outbox reply links.",
+    "src-tauri/tests/integration.rs::backup_pause_and_wait_and_local_restore_keeps_memory_fts_rowid": "Pausing backups waits for in-flight runs to drain, and restoring a local backup keeps memory_facts_fts rowids aligned with memory_facts.",
+    "src-tauri/tests/integration.rs::contacts_detail_and_autocomplete_cache_stay_consistent_under_load": "Contact detail lookup and cached recipient/sender autocomplete stay within latency budgets and immediately reflect deletions or spam moves."
+  },
+  "vitest": {
+    "src/components/Dashboard/Dashboard.test.tsx::throttles rapid app-log bursts instead of firing an IPC query per event": "A rapid burst of app-log events triggers at most one leading and one trailing dashboard stats refresh per second.",
+    "src/components/Dashboard/Dashboard.test.tsx::unsubscribes immediately when unmounted before listen() resolves": "Unmounting Dashboard before the async listen() promise settles unsubscribes immediately without leaking a listener.",
+    "src/components/shared/TranslateComposeControl.test.tsx::applies compose-translated even when the event arrives before translateComposeText resolves": "Buffering early compose-translated events prevents the translate button from getting stuck when the event lands before invoke resolves.",
+    "src/components/shared/TranslateComposeControl.test.tsx::unsubscribes immediately when unmounted before listen() resolves": "Unmounting TranslateComposeControl before listen() resolves immediately detaches the Tauri listener.",
+    "src/lib/apiContract/ajustes.api.test.ts::every setPref key called from the frontend is writable in commands/preferences.rs": "Every literal preference key passed to setPref in the frontend is permitted by the Rust write allowlist.",
+    "src/lib/apiContract/ajustes.api.test.ts::every getPref key called from the frontend is readable in commands/preferences.rs": "Every literal preference key passed to getPref in the frontend is permitted by the Rust read allowlist."
+  }
+}

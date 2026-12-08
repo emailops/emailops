@@ -522,10 +522,10 @@ impl Database {
         }
     }
 
-    /// Rebuild FTS index from existing emails, stripping HTML from bodies.
+    /// Rebuild FTS index from existing emails atomically inside one transaction,
+    /// stripping HTML from bodies.
     pub fn rebuild_fts_index(&self) -> Result<u32> {
-        self.connection().execute("DELETE FROM emails_fts", [])?;
-        self.populate_fts_from_emails()
+        self.rebuild_fts_from_emails_atomic()
     }
 }
 

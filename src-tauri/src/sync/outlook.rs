@@ -229,7 +229,7 @@ struct GraphError {
 pub struct OutlookClient {
     client: Client,
     access_token: std::sync::Mutex<String>,
-    refresh_token: Option<String>,
+    refresh_token: std::sync::Mutex<Option<String>>,
     app: Option<AppHandle>,
     account_id: Option<String>,
     /// Base URL for the Microsoft Graph API. Defaults to [`GRAPH_API_BASE`];
@@ -248,7 +248,7 @@ impl OutlookClient {
         Self {
             client: crate::sync::http_client::provider_http_client(crate::sync::http_client::MAIL_REQUEST_TIMEOUT),
             access_token: std::sync::Mutex::new(access_token),
-            refresh_token,
+            refresh_token: std::sync::Mutex::new(refresh_token),
             app,
             account_id,
             base_url: GRAPH_API_BASE.to_string(),
@@ -263,28 +263,46 @@ impl OutlookClient {
         self
     }
 
-    /// Refresh access token on a transparent mid-sync 401. No user-visible log
-    /// is emitted so normal token rotation doesn't pollute the output panel.
+    /// Refresh access token on a transparent mid-sync 401 via per-account
+    /// singleflight, updating both access and rotated refresh tokens in place.
     async fn refresh_access_token(&self) -> Result<()> {
-        let Some(refresh_token) = &self.refresh_token else {
-            return Err(AppError::AuthError(
-                "Outlook session expired and no refresh token is stored. Please re-authenticate.".to_string(),
-            ));
-        };
         let Some(account_id) = &self.account_id else {
             return Err(AppError::AuthError(
                 "Outlook token refresh failed: account ID unknown.".to_string(),
             ));
         };
-        let config = crate::sync::oauth::OAuthConfig::for_provider("outlook");
-        let mut new_tokens = crate::sync::oauth::refresh_oauth_token(&config, refresh_token).await?;
-        crate::services::accounts::store_tokens(account_id, &new_tokens)?;
-        // Recover from mutex poisoning rather than panicking — the protected
-        // value is a single String, no invariant to violate.
+        let failed_access = self
+            .access_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let fallback_refresh = self
+            .refresh_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if fallback_refresh.is_none() {
+            return Err(AppError::AuthError(
+                "Outlook session expired and no refresh token is stored. Please re-authenticate.".to_string(),
+            ));
+        }
+        let mut new_tokens = crate::services::accounts::refresh_oauth_tokens_singleflight(
+            account_id,
+            "outlook",
+            Some(&failed_access),
+            fallback_refresh.as_deref(),
+        )
+        .await?;
         *self
             .access_token
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = std::mem::take(&mut new_tokens.access_token);
+        if let Some(rotated) = new_tokens.refresh_token.take() {
+            *self
+                .refresh_token
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(rotated);
+        }
         Ok(())
     }
 
@@ -385,11 +403,13 @@ impl OutlookClient {
             Some(false) => GraphAttachments::default(),
             _ => match self.list_attachments(&msg.id).await {
                 Ok(found) => found,
-                // The connection, not the message: it must come back for its
-                // attachments, and a stored id is never downloaded again.
-                Err(e @ AppError::HttpError(_)) => return Err(e),
-                // Non-fatal for the message, but never silent: an error here
-                // stores the email with no attachment rows at all.
+                // Transient failures (transport, auth expiry, 429 throttling,
+                // 5xx server outages) MUST propagate so the message is retried
+                // on the next sync pass instead of being persisted permanently
+                // without its attachments or inline `cid:` images. Item-level
+                // permanent refusals (e.g. 403/404) still fall back to empty
+                // so the message itself is not lost.
+                Err(e) if is_transient_attachment_error(&e) => return Err(e),
                 Err(e) => {
                     self.log(&format!("Graph: could not list attachments for {}: {e}", msg.id));
                     GraphAttachments::default()
@@ -694,8 +714,13 @@ impl OutlookClient {
             })
             .await?;
         let msg: GraphMessage = response.json().await?;
-        self.remove_attachments(&msg.id).await?;
+        // Snapshot the existing server attachment IDs, upload all replacement
+        // attachments first, and only remove the old IDs once every upload
+        // succeeds — so a failed upload never leaves the server draft stripped
+        // of its previous files.
+        let existing_ids = self.list_draft_attachment_ids(&msg.id).await?;
         self.add_attachments(&msg.id, &outgoing, &plan).await?;
+        self.delete_attachment_ids(&msg.id, &existing_ids).await?;
         Ok(msg.id)
     }
 
@@ -806,21 +831,43 @@ impl OutlookClient {
         Ok(())
     }
 
-    /// Delete every attachment a draft has at the provider.
-    async fn remove_attachments(&self, draft_id: &str) -> Result<()> {
-        let list_url = format!(
+    /// List every attachment ID currently on a draft, following `@odata.nextLink`
+    /// pagination while staying on `self.base_url`'s origin.
+    async fn list_draft_attachment_ids(&self, draft_id: &str) -> Result<Vec<String>> {
+        const MAX_ATTACHMENT_PAGES: usize = 50;
+        let mut ids = Vec::new();
+        let mut next_url = Some(format!(
             "{}/me/messages/{}/attachments?$select=id",
             self.base_url,
             urlencoding::encode(draft_id)
-        );
-        let response = self.send_get_with_retry(&list_url, "list draft attachments").await?;
-        let listed: GraphAttachmentIds = response.json().await?;
-        for attachment in listed.value {
+        ));
+        let expected_origin = reqwest::Url::parse(&self.base_url).ok().map(|u| u.origin());
+        for _ in 0..MAX_ATTACHMENT_PAGES {
+            let Some(url) = next_url.take() else { break };
+            let response = self.send_get_with_retry(&url, "list draft attachments").await?;
+            let listed: GraphAttachmentIds = response.json().await?;
+            ids.extend(listed.value.into_iter().map(|a| a.id));
+            if let Some(link) = listed.next_link {
+                let link_origin = reqwest::Url::parse(&link).ok().map(|u| u.origin());
+                if expected_origin.is_some() && link_origin != expected_origin {
+                    return Err(AppError::SyncError(
+                        "Outlook returned an off-origin attachment pagination link".to_string(),
+                    ));
+                }
+                next_url = Some(link);
+            }
+        }
+        Ok(ids)
+    }
+
+    /// Delete the given attachment IDs from a draft at the provider.
+    async fn delete_attachment_ids(&self, draft_id: &str, attachment_ids: &[String]) -> Result<()> {
+        for attachment_id in attachment_ids {
             let url = format!(
                 "{}/me/messages/{}/attachments/{}",
                 self.base_url,
                 urlencoding::encode(draft_id),
-                urlencoding::encode(&attachment.id)
+                urlencoding::encode(attachment_id)
             );
             match self
                 .send_request_with_retry("delete draft attachment", |client, token| {
@@ -2256,6 +2303,21 @@ fn retry_after_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {
         .map(|secs| secs.saturating_mul(1000))
 }
 
+fn is_transient_attachment_error(err: &AppError) -> bool {
+    match err {
+        AppError::HttpError(_) | AppError::AuthError(_) | AppError::NeedsReauth { .. } => true,
+        AppError::SyncError(msg) => {
+            msg.contains("HTTP 429")
+                || msg.contains("HTTP 500")
+                || msg.contains("HTTP 502")
+                || msg.contains("HTTP 503")
+                || msg.contains("HTTP 504")
+                || msg.contains("after retries exhausted")
+        }
+        _ => false,
+    }
+}
+
 fn format_graph_error(status: StatusCode, body: &str) -> String {
     let parsed: Option<GraphErrorEnvelope> = serde_json::from_str(body).ok();
     let message = parsed
@@ -2292,6 +2354,8 @@ struct GraphUploadProgress {
 struct GraphAttachmentIds {
     #[serde(default)]
     value: Vec<GraphAttachmentId>,
+    #[serde(rename = "@odata.nextLink", default)]
+    next_link: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4418,11 +4482,11 @@ mod tests {
                 vec![
                     "PATCH /me/messages/d1",
                     "GET /me/messages/d1/attachments",
-                    "DELETE /me/messages/d1/attachments/old-1",
-                    "DELETE /me/messages/d1/attachments/old-2",
                     "POST /me/messages/d1/attachments/createUploadSession",
                     "PUT /upload/d1",
                     "PUT /upload/d1",
+                    "DELETE /me/messages/d1/attachments/old-1",
+                    "DELETE /me/messages/d1/attachments/old-2",
                 ]
             );
             let patch: serde_json::Value =
@@ -4485,13 +4549,103 @@ mod tests {
                 vec![
                     "PATCH /me/messages/d1",
                     "GET /me/messages/d1/attachments",
-                    "DELETE /me/messages/d1/attachments/old-1",
                     "POST /me/messages/d1/attachments",
+                    "DELETE /me/messages/d1/attachments/old-1",
                 ]
             );
             let patch: serde_json::Value =
                 serde_json::from_slice(&requests_to(&server, "PATCH", "/me/messages/d1").await[0].body).unwrap();
             assert!(patch.get("attachments").is_none(), "{patch}");
+        });
+    }
+
+    #[test]
+    fn failed_attachment_upload_during_update_draft_preserves_existing_attachments() {
+        with_log_seam(async {
+            let server = MockServer::start().await;
+            mount_json(
+                &server,
+                "PATCH",
+                "/me/messages/d1",
+                200,
+                serde_json::json!({ "id": "d1" }),
+            )
+            .await;
+            mount_json(
+                &server,
+                "GET",
+                "/me/messages/d1/attachments",
+                200,
+                serde_json::json!({ "value": [{ "id": "old-1" }] }),
+            )
+            .await;
+            mount_json(
+                &server,
+                "POST",
+                "/me/messages/d1/attachments",
+                400,
+                serde_json::json!({ "error": { "message": "upload rejected" } }),
+            )
+            .await;
+
+            let err = client_for(&server)
+                .update_draft(
+                    "d1",
+                    &["them@example.com".to_string()],
+                    &[],
+                    &[],
+                    "Files",
+                    &EmailBody::plain("draft").without_footer(),
+                    &[file("note.txt", 1024)],
+                )
+                .await
+                .expect_err("upload failure must propagate");
+            assert!(matches!(err, AppError::SyncError(_)), "got {err:?}");
+            // Existing attachment must NOT be deleted when replacement upload fails.
+            assert_eq!(
+                requests(&server).await,
+                vec![
+                    "PATCH /me/messages/d1",
+                    "GET /me/messages/d1/attachments",
+                    "POST /me/messages/d1/attachments",
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn get_message_propagates_rate_limit_from_list_attachments_instead_of_dropping_them() {
+        with_log_seam(async {
+            let server = MockServer::start().await;
+            mount_json(
+                &server,
+                "GET",
+                "/me/messages/m1",
+                200,
+                serde_json::json!({
+                    "id": "m1",
+                    "conversationId": "c1",
+                    "subject": "With invoice",
+                    "from": { "emailAddress": { "name": "Billing", "address": "billing@example.com" } },
+                    "toRecipients": [],
+                    "receivedDateTime": "2026-01-01T00:00:00Z",
+                    "body": { "contentType": "html", "content": "<p>See file</p>" },
+                    "hasAttachments": true,
+                    "isRead": false
+                }),
+            )
+            .await;
+            Mock::given(method("GET"))
+                .and(path("/me/messages/m1/attachments"))
+                .respond_with(ResponseTemplate::new(500).set_body_string("server busy"))
+                .mount(&server)
+                .await;
+
+            let err = client_for(&server)
+                .get_message("m1")
+                .await
+                .expect_err("attachment listing failure must fail get_message so sync retries");
+            assert!(matches!(err, AppError::SyncError(_)), "got {err:?}");
         });
     }
 

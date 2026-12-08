@@ -95,14 +95,15 @@ pub(super) fn insert_search_email(
         ],
     )
     .unwrap();
+    let email_rowid = conn.last_insert_rowid();
     conn.execute(
         "INSERT INTO email_bodies (email_id, body) VALUES (?1, ?2)",
         rusqlite::params![id, body],
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO emails_fts(email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![id, subject, sender, body_text],
+        "INSERT INTO emails_fts(rowid, email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![email_rowid, id, subject, sender, body_text],
     )
     .unwrap();
 }
@@ -147,14 +148,15 @@ pub(super) fn insert_search_email_in_mailbox(
         ],
     )
     .unwrap();
+    let email_rowid = conn.last_insert_rowid();
     conn.execute(
         "INSERT INTO email_bodies (email_id, body) VALUES (?1, ?2)",
         rusqlite::params![id, body],
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO emails_fts(email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![id, subject, sender, body_text],
+        "INSERT INTO emails_fts(rowid, email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![email_rowid, id, subject, sender, body_text],
     )
     .unwrap();
 }

@@ -619,6 +619,63 @@ impl Database {
         Ok(exists)
     }
 
+    /// Batch version of [`Self::lens_row_exists`] for a slice of candidate
+    /// email IDs, avoiding N+1 queries during incremental sync.
+    pub fn existing_lens_email_ids(
+        &self,
+        lens_id: &str,
+        email_ids: &[String],
+    ) -> Result<std::collections::HashSet<String>> {
+        let mut out = std::collections::HashSet::new();
+        if email_ids.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.reader();
+        for chunk in email_ids.chunks(500) {
+            let placeholders = (0..chunk.len())
+                .map(|i| format!("?{}", i + 2))
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT email_id FROM lens_rows WHERE lens_id = ?1 AND email_id IN ({placeholders})
+                 UNION
+                 SELECT email_id FROM lens_exclusions WHERE lens_id = ?1 AND email_id IN ({placeholders})"
+            );
+            let mut binds: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+            binds.push(&lens_id);
+            for id in chunk {
+                binds.push(id);
+            }
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(binds.as_slice(), |row| row.get::<_, String>(0))?;
+            for row in rows {
+                out.insert(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Batch version of [`Self::lens_row_completed_or_excluded`] returning every
+    /// email ID already completed (non-failed, current `prompt_version`) or
+    /// excluded for `lens_id`, eliminating up to 5,000 per-row checks during
+    /// backfill.
+    pub fn completed_or_excluded_lens_email_ids(&self, lens_id: &str) -> Result<std::collections::HashSet<String>> {
+        let conn = self.reader();
+        let mut stmt = conn.prepare(
+            "SELECT r.email_id FROM lens_rows r JOIN lenses l ON l.id = r.lens_id
+               WHERE r.lens_id = ?1 AND r.status != 'failed'
+                 AND r.prompt_version >= l.prompt_version
+             UNION
+             SELECT email_id FROM lens_exclusions WHERE lens_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![lens_id], |row| row.get::<_, String>(0))?;
+        let mut out = std::collections::HashSet::new();
+        for row in rows {
+            out.insert(row?);
+        }
+        Ok(out)
+    }
+
     /// Like `lens_row_exists` but ignores rows with `status = 'failed'` and
     /// rows extracted under an older `prompt_version` (a prompt or column
     /// edit since), so a subsequent backfill picks them back up. Returns

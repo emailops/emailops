@@ -1,6 +1,8 @@
 use rusqlite::Connection;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::models::error::{AppError, Result};
 
@@ -102,15 +104,140 @@ pub fn set_db_init_timing(enabled: bool) {
     let _ = enabled;
 }
 
+/// Pool of idle read connections guarded by a `Condvar` so any reader that
+/// arrives while all connections are busy receives whichever connection finishes
+/// first, instead of head-of-line blocking behind `read_conns[0]`.
+struct ReadPool {
+    idle: Mutex<Vec<Connection>>,
+    available: Condvar,
+}
+
+impl ReadPool {
+    fn new(conns: Vec<Connection>) -> Self {
+        Self {
+            idle: Mutex::new(conns),
+            available: Condvar::new(),
+        }
+    }
+
+    fn checkout(&self) -> Connection {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(conn) = idle.pop() {
+                return conn;
+            }
+            idle = self.available.wait(idle).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn checkin(&self, conn: Connection) {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        idle.push(conn);
+        self.available.notify_one();
+    }
+
+    fn for_each<F>(&self, mut f: F) -> Result<()>
+    where
+        F: FnMut(&Connection) -> Result<()>,
+    {
+        let idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        for conn in idle.iter() {
+            f(conn)?;
+        }
+        Ok(())
+    }
+}
+
+/// RAII guard for the write connection. Advances `Database::write_epoch` on
+/// acquire (to an odd number) and on drop (to the next even number), allowing
+/// read-side caches to detect in-flight or completed writes without extra SQL.
+pub struct WriteConnGuard<'a> {
+    guard: MutexGuard<'a, Connection>,
+    write_epoch: &'a AtomicU64,
+}
+
+impl Deref for WriteConnGuard<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+impl DerefMut for WriteConnGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.guard
+    }
+}
+
+impl Drop for WriteConnGuard<'_> {
+    fn drop(&mut self) {
+        self.write_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// RAII guard for a read connection checked out from [`ReadPool`] (or the
+/// single connection in test mode where in-memory DBs cannot share connections).
+pub struct DbConnGuard<'a> {
+    inner: DbConnGuardInner<'a>,
+}
+
+enum DbConnGuardInner<'a> {
+    Pooled {
+        conn: Option<Connection>,
+        pool: &'a ReadPool,
+    },
+    Single(MutexGuard<'a, Connection>),
+}
+
+impl Deref for DbConnGuard<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        match &self.inner {
+            DbConnGuardInner::Pooled { conn: Some(conn), .. } => conn,
+            DbConnGuardInner::Pooled { conn: None, .. } => {
+                unreachable!("pooled connection is only taken in Drop")
+            }
+            DbConnGuardInner::Single(guard) => guard,
+        }
+    }
+}
+
+impl DerefMut for DbConnGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match &mut self.inner {
+            DbConnGuardInner::Pooled { conn: Some(conn), .. } => conn,
+            DbConnGuardInner::Pooled { conn: None, .. } => {
+                unreachable!("pooled connection is only taken in Drop")
+            }
+            DbConnGuardInner::Single(guard) => guard,
+        }
+    }
+}
+
+impl Drop for DbConnGuard<'_> {
+    fn drop(&mut self) {
+        if let DbConnGuardInner::Pooled { conn, pool } = &mut self.inner {
+            if let Some(conn) = conn.take() {
+                pool.checkin(conn);
+            }
+        }
+    }
+}
+
 pub struct Database {
     db_path: PathBuf,
     write_conn: Mutex<Connection>,
-    /// Pool of read connections so concurrent reads don't serialize behind a
-    /// single Mutex. Each connection is independently locked; `reader()` picks
-    /// the first idle one via `try_lock`, falling back to a blocking lock on
-    /// the first connection if the entire pool is busy.
-    /// Empty in test mode (in-memory DBs can't share connections).
-    read_conns: Vec<Mutex<Connection>>,
+    /// True checkout/return pool of read connections so concurrent reads wake
+    /// as soon as *any* reader finishes. `None` in test mode (in-memory DBs
+    /// cannot share connections across handles).
+    read_pool: Option<ReadPool>,
+    /// Monotonic counter incremented on write-connection acquire (odd) and drop
+    /// (even), used to invalidate per-account read caches cleanly.
+    pub(crate) write_epoch: AtomicU64,
+    /// Per-account correspondent cache backing compose/search autocomplete.
+    pub(crate) autocomplete_cache: Mutex<emails::autocomplete::AutocompleteCache>,
 }
 
 /// Excludes mail the junk detector called spam or phishing, unless the user
@@ -200,13 +327,15 @@ impl Database {
 
         let mut read_conns = Vec::with_capacity(READ_POOL_SIZE);
         for _ in 0..READ_POOL_SIZE {
-            read_conns.push(Mutex::new(Connection::open(&db_path)?));
+            read_conns.push(Connection::open(&db_path)?);
         }
 
         let db = Self {
             db_path: db_path.clone(),
             write_conn: Mutex::new(write_conn),
-            read_conns,
+            read_pool: Some(ReadPool::new(read_conns)),
+            write_epoch: AtomicU64::new(0),
+            autocomplete_cache: Mutex::new(emails::autocomplete::AutocompleteCache::default()),
         };
 
         macro_rules! timed {
@@ -330,14 +459,16 @@ impl Database {
     fn configure_read_connection(&self) -> Result<()> {
         // WAL mode is persistent at the file level; set FK enforcement defensively in case
         // a future code path accidentally routes a write through the read connection.
-        for rc in &self.read_conns {
-            let conn = rc.lock().unwrap_or_else(PoisonError::into_inner);
-            conn.execute_batch(
-                "PRAGMA foreign_keys = ON;
-                 PRAGMA busy_timeout = 5000;
-                 PRAGMA cache_size = -32000;
-                 PRAGMA mmap_size = 268435456;",
-            )?;
+        if let Some(pool) = &self.read_pool {
+            pool.for_each(|conn| {
+                conn.execute_batch(
+                    "PRAGMA foreign_keys = ON;
+                     PRAGMA busy_timeout = 5000;
+                     PRAGMA cache_size = -32000;
+                     PRAGMA mmap_size = 268435456;",
+                )?;
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -383,25 +514,30 @@ impl Database {
     }
 
     /// Returns the write connection. Use for all INSERT / UPDATE / DELETE / DDL.
-    pub fn connection(&self) -> MutexGuard<'_, Connection> {
-        self.write_conn.lock().unwrap_or_else(PoisonError::into_inner)
+    pub fn connection(&self) -> WriteConnGuard<'_> {
+        let guard = self.write_conn.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write_epoch.fetch_add(1, Ordering::AcqRel);
+        WriteConnGuard {
+            guard,
+            write_epoch: &self.write_epoch,
+        }
     }
 
-    /// Returns an idle read connection from the pool. Tries each connection
-    /// without blocking (`try_lock`); if all are busy, blocks on the first one.
-    /// Falls back to the write connection in test mode (empty pool).
-    pub fn reader(&self) -> MutexGuard<'_, Connection> {
-        // Fast path: grab the first idle connection without blocking
-        for rc in &self.read_conns {
-            if let Ok(guard) = rc.try_lock() {
-                return guard;
+    /// Checks out an idle read connection from the pool, blocking on a `Condvar`
+    /// until *any* connection becomes available if the pool is full.
+    /// Falls back to the single connection in test mode (`read_pool == None`).
+    pub fn reader(&self) -> DbConnGuard<'_> {
+        if let Some(pool) = &self.read_pool {
+            DbConnGuard {
+                inner: DbConnGuardInner::Pooled {
+                    conn: Some(pool.checkout()),
+                    pool,
+                },
             }
-        }
-        // All busy — block on the first read connection (or write conn in tests)
-        if let Some(first) = self.read_conns.first() {
-            first.lock().unwrap_or_else(PoisonError::into_inner)
         } else {
-            self.write_conn.lock().unwrap_or_else(PoisonError::into_inner)
+            DbConnGuard {
+                inner: DbConnGuardInner::Single(self.write_conn.lock().unwrap_or_else(PoisonError::into_inner)),
+            }
         }
     }
 
@@ -412,24 +548,40 @@ impl Database {
     ///
     /// Assumes emails_fts has already been cleared (or is empty) by the caller.
     pub(crate) fn populate_fts_from_emails(&self) -> Result<u32> {
+        self.populate_fts_from_emails_inner(false)
+    }
+
+    /// Clear `emails_fts` and repopulate it from `emails` in a single atomic
+    /// write transaction so concurrent readers never observe an empty index and
+    /// an interrupted rebuild cannot leave `emails_fts` permanently empty.
+    pub(crate) fn rebuild_fts_from_emails_atomic(&self) -> Result<u32> {
+        self.populate_fts_from_emails_inner(true)
+    }
+
+    fn populate_fts_from_emails_inner(&self, clear_first: bool) -> Result<u32> {
         let mut conn = self.connection();
         let tx = conn.transaction()?;
+        if clear_first {
+            tx.execute("DELETE FROM emails_fts", [])?;
+        }
         let mut count: u32 = 0;
         {
             let mut read_stmt = tx.prepare(
-                "SELECT e.id, e.subject, e.sender, COALESCE(b.body, '')
+                "SELECT e.rowid, e.id, e.subject, e.sender, COALESCE(b.body, '')
                  FROM emails e LEFT JOIN email_bodies b ON b.email_id = e.id",
             )?;
-            let mut insert_stmt =
-                tx.prepare("INSERT INTO emails_fts(email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4)")?;
+            let mut insert_stmt = tx.prepare(
+                "INSERT INTO emails_fts(rowid, email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
             let mut rows = read_stmt.query([])?;
             while let Some(row) = rows.next()? {
-                let id: String = row.get(0)?;
-                let subject: String = row.get(1)?;
-                let sender: String = row.get(2)?;
-                let body: String = row.get(3)?;
+                let rowid: i64 = row.get(0)?;
+                let id: String = row.get(1)?;
+                let subject: String = row.get(2)?;
+                let sender: String = row.get(3)?;
+                let body: String = row.get(4)?;
                 let body_text = crate::util::html::strip_html_for_fts(&body);
-                insert_stmt.execute(rusqlite::params![id, subject, sender, body_text])?;
+                insert_stmt.execute(rusqlite::params![rowid, id, subject, sender, body_text])?;
                 count += 1;
             }
         }
@@ -466,20 +618,22 @@ impl Database {
         let mut count: u32 = 0;
         {
             let mut read_stmt = tx.prepare(
-                "SELECT e.id, e.subject, e.sender, COALESCE(b.body, '')
+                "SELECT e.rowid, e.id, e.subject, e.sender, COALESCE(b.body, '')
                  FROM emails e LEFT JOIN email_bodies b ON b.email_id = e.id
-                 WHERE e.id NOT IN (SELECT email_id FROM emails_fts)",
+                 WHERE e.rowid NOT IN (SELECT rowid FROM emails_fts)",
             )?;
-            let mut insert_stmt =
-                tx.prepare("INSERT INTO emails_fts(email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4)")?;
+            let mut insert_stmt = tx.prepare(
+                "INSERT INTO emails_fts(rowid, email_id, subject, sender, body) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
             let mut rows = read_stmt.query([])?;
             while let Some(row) = rows.next()? {
-                let id: String = row.get(0)?;
-                let subject: String = row.get(1)?;
-                let sender: String = row.get(2)?;
-                let body: String = row.get(3)?;
+                let rowid: i64 = row.get(0)?;
+                let id: String = row.get(1)?;
+                let subject: String = row.get(2)?;
+                let sender: String = row.get(3)?;
+                let body: String = row.get(4)?;
                 let body_text = crate::util::html::strip_html_for_fts(&body);
-                insert_stmt.execute(rusqlite::params![id, subject, sender, body_text])?;
+                insert_stmt.execute(rusqlite::params![rowid, id, subject, sender, body_text])?;
                 count += 1;
             }
         }
@@ -535,7 +689,9 @@ impl Database {
         let copy = (|| -> Result<()> {
             // Open a fresh source connection — avoids holding either mutex during backup.
             let src = Connection::open(&self.db_path)?;
+            src.execute_batch("PRAGMA busy_timeout = 5000;")?;
             let mut dst = Connection::open(&tmp_path)?;
+            dst.execute_batch("PRAGMA busy_timeout = 5000;")?;
             let backup = rusqlite::backup::Backup::new(&src, &mut dst)?;
             // One step, so one read snapshot: between steps SQLite restarts the
             // copy whenever another connection has committed, which a stepped
@@ -569,7 +725,9 @@ impl Database {
         const PAGES_PER_STEP: std::os::raw::c_int = 4096;
         // Open a fresh source connection — avoids holding either mutex during the copy.
         let src = Connection::open(&self.db_path)?;
+        src.execute_batch("PRAGMA busy_timeout = 5000;")?;
         let mut dst = Connection::open(dest)?;
+        dst.execute_batch("PRAGMA busy_timeout = 5000;")?;
         let backup = rusqlite::backup::Backup::new(&src, &mut dst)?;
         loop {
             let step = backup.step(PAGES_PER_STEP)?;
@@ -791,7 +949,9 @@ impl Database {
         let db = Self {
             db_path: PathBuf::new(),
             write_conn: Mutex::new(conn),
-            read_conns: Vec::new(),
+            read_pool: None,
+            write_epoch: AtomicU64::new(0),
+            autocomplete_cache: Mutex::new(emails::autocomplete::AutocompleteCache::default()),
         };
         // FK enforcement is per-connection and must be set before any DDL that
         // declares foreign-key constraints. WAL / mmap / cache pragmas from
@@ -844,12 +1004,14 @@ impl Database {
         for _ in 0..READ_POOL_SIZE {
             let rc = Connection::open_with_flags(&db_path, flags)?;
             rc.execute_batch("PRAGMA cache_size = -32000; PRAGMA mmap_size = 268435456;")?;
-            read_conns.push(Mutex::new(rc));
+            read_conns.push(rc);
         }
         Ok(Self {
             db_path,
             write_conn: Mutex::new(write_conn),
-            read_conns,
+            read_pool: Some(ReadPool::new(read_conns)),
+            write_epoch: AtomicU64::new(0),
+            autocomplete_cache: Mutex::new(emails::autocomplete::AutocompleteCache::default()),
         })
     }
 }
@@ -1577,5 +1739,128 @@ mod schema_parity_tests {
         // The guides index (V023) is a vec0 table too: a demo DB that lacks
         // it fails every help lookup with "no such table: vec_help_docs".
         assert!(after.iter().any(|t| t == "vec_help_docs"));
+    }
+
+    #[test]
+    fn fts_delete_triggers_use_synced_rowid_and_clean_up_rows() {
+        let db = Database::new_for_testing().expect("create test db");
+        db.seed_test_account("acc1");
+
+        // Verify trigger SQL keys on rowid instead of UNINDEXED email_id / fact_id.
+        let emails_trig: String = db
+            .reader()
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'emails_fts_delete'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("emails_fts_delete trigger");
+        assert!(
+            emails_trig.contains("rowid = old.rowid"),
+            "emails_fts_delete must delete by rowid, got: {emails_trig}"
+        );
+
+        let facts_trig: String = db
+            .reader()
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'memory_facts_fts_delete'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("memory_facts_fts_delete trigger");
+        assert!(
+            facts_trig.contains("rowid = old.rowid"),
+            "memory_facts_fts_delete must delete by rowid, got: {facts_trig}"
+        );
+
+        // Insert via batch ingest and confirm rowids match and DELETE clears FTS.
+        let email = crate::models::Email {
+            id: "e-fts-1".into(),
+            account_id: "acc1".into(),
+            thread_id: "t-1".into(),
+            message_id: Some("<m-fts-1@example.test>".into()),
+            subject: "Quarterly invoice".into(),
+            sender: "Alice".into(),
+            sender_email: "alice@example.test".into(),
+            recipients: vec!["me@example.test".into()],
+            cc: vec![],
+            body: "<p>unique_fts_token_123</p>".into(),
+            snippet: "unique_fts_token_123".into(),
+            timestamp: 1_700_000_000,
+            is_read: false,
+            triage_status: Some("inbox".into()),
+            category: "primary".into(),
+            mailbox: "inbox".into(),
+            is_sent: false,
+            references: None,
+            is_starred: false,
+            size_bytes: None,
+            has_attachments: None,
+            headers: None,
+        };
+        db.insert_emails_batch(&[email]).expect("insert email");
+
+        let (email_rid, fts_rid): (i64, i64) = db
+            .reader()
+            .query_row(
+                "SELECT e.rowid, f.rowid FROM emails e JOIN emails_fts f ON f.email_id = e.id WHERE e.id = 'e-fts-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("aligned rowids");
+        assert_eq!(email_rid, fts_rid);
+
+        db.connection()
+            .execute("DELETE FROM emails WHERE id = 'e-fts-1'", [])
+            .expect("delete email");
+        let remaining: i64 = db
+            .reader()
+            .query_row(
+                "SELECT COUNT(*) FROM emails_fts WHERE emails_fts MATCH 'unique_fts_token_123'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count fts");
+        assert_eq!(
+            remaining, 0,
+            "deleting email must remove its emails_fts row via rowid trigger"
+        );
+    }
+
+    #[test]
+    fn read_pool_wakes_on_any_returned_connection_without_head_of_line_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = std::sync::Arc::new(Database::new(dir.path().to_path_buf()).expect("disk db"));
+
+        // Exhaust all READ_POOL_SIZE reader slots.
+        let r0 = db.reader();
+        let r1 = db.reader();
+        let r2 = db.reader();
+        let r3 = db.reader();
+
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let db_bg = db.clone();
+        let handle = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let guard = db_bg.reader();
+            let ok: i64 = guard.query_row("SELECT 1", [], |r| r.get(0)).expect("select 1");
+            done_tx.send(ok).unwrap();
+        });
+
+        started_rx.recv().unwrap();
+        // Give the background thread a brief moment to block on the pool condvar.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        // Release r3 while keeping r0 held: a pool that fell back to blocking on
+        // read_conns[0] would remain stuck forever here.
+        drop(r3);
+
+        let val = done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("waiting reader must wake immediately when r3 is returned even while r0 stays held");
+        assert_eq!(val, 1);
+
+        drop((r0, r1, r2));
+        handle.join().unwrap();
     }
 }

@@ -1,5 +1,7 @@
 {
   "title": "Dashboard",
+  "subtitle": "Estado por cuenta de sincronización, clasificación y procesamiento de IA. Se actualiza cada {{seconds}} s.",
+  "loadError": "Error al cargar el panel: {{error}}",
   "loading": "Cargando…",
   "noAccounts": "No hay cuentas conectadas.",
   "storage": {
