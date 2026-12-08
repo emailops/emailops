@@ -22,6 +22,7 @@ import { ChatStarters } from './ChatStarters';
 import { DraftContextChip } from './DraftContextChip';
 import { MessageList } from './MessageList';
 import { OtherAccountContextNotice } from './OtherAccountContextNotice';
+import { pickerConversations } from './recentConversations';
 import { ThreadContextChip } from './ThreadContextChip';
 
 interface ChatPanelProps {
@@ -230,7 +231,7 @@ export function ChatPanel({
         value={activeConversationId ?? ''}
         options={[
           { value: '', label: t('chat:conversations.newChat') },
-          ...conversations.map((c) => ({ value: c.id, label: c.title })),
+          ...pickerConversations(conversations, activeConversationId).map((c) => ({ value: c.id, label: c.title })),
         ]}
         onChange={(id) => void selectConversation(id || null)}
         ariaLabel={t('chat:panel.conversationPicker')}
