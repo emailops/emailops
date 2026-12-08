@@ -230,15 +230,30 @@ pub struct Checked {
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static EXCLUSION_TRIED: AtomicBool = AtomicBool::new(false);
+/// Serializes backup runs so [`pause_and_wait`] can drain an in-flight backup
+/// before a data-folder move or local backup restore touches the files.
+static BACKUP_RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Start no copy from now on. For a data move or a restore, which restart the
-/// app when they finish.
+/// Start no copy from now on. Non-blocking; use [`pause_and_wait`] when the
+/// caller is about to copy or overwrite the data directory.
 pub fn pause() {
     PAUSED.store(true, Ordering::SeqCst);
 }
 
+/// Start no new copy from now on AND wait for any in-flight [`run_due`] call
+/// to finish before returning.
+pub fn pause_and_wait() {
+    PAUSED.store(true, Ordering::SeqCst);
+    let _guard = BACKUP_RUN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+}
+
 /// Make each copy that is due at `now`, the small local one first.
 pub fn run_due<Tz: TimeZone>(db: &Database, data_dir: &Path, now: &DateTime<Tz>) -> Result<Checked> {
+    let _run_guard = BACKUP_RUN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if PAUSED.load(Ordering::SeqCst) {
         return Ok(Checked {
             local: Ok(Ran::NotDue),

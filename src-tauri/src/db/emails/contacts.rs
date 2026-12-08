@@ -226,17 +226,23 @@ impl Database {
         // Gmail accounts often store user-sent emails with mailbox='inbox',
         // so we also detect them by matching sender_email to the account's
         // own address (mirrors the pattern in services/dashboard.rs).
+        // Split into a UNION of two index-backed queries (`idx_emails_account_mailbox`
+        // + `idx_emails_sender_email_nocase`) keyed by `id` so SQLite does not
+        // fall back to scanning the entire account on an `OR` predicate.
         let mut stmt = conn.prepare(
-            "SELECT recipients_json, cc_json, timestamp
+            "SELECT id, recipients_json, cc_json, timestamp
              FROM emails
-             WHERE account_id = ?1 AND is_deleted = 0
-               AND (mailbox = 'sent' OR lower(sender_email) = ?2)",
+             WHERE account_id = ?1 AND is_deleted = 0 AND mailbox = 'sent'
+             UNION
+             SELECT id, recipients_json, cc_json, timestamp
+             FROM emails
+             WHERE account_id = ?1 AND is_deleted = 0 AND ?2 <> '' AND sender_email = ?2 COLLATE NOCASE",
         )?;
         let rows = stmt.query_map(params![account_id, self_email], |row| {
             Ok((
-                row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
             ))
         })?;
         for r in rows {
@@ -417,38 +423,141 @@ impl Database {
         })
     }
 
-    /// Detail payload for the contact drawer header (Phase 3.1). Reuses
-    /// `list_contacts` to compute the contact, then derives aliases by
-    /// finding other addresses that share the same lower-cased display name.
+    /// Detail payload for the contact drawer header (Phase 3.1). Queries only
+    /// the requested address via `idx_emails_sender_email_nocase` and the
+    /// account's sent mail instead of scanning/sorting the whole contact book
+    /// (which also silently truncated accounts with >5,000 contacts).
     pub fn get_contact_detail(&self, account_id: &str, address: &str) -> Result<Option<ContactDetail>> {
         let addr_lc = address.trim().to_lowercase();
         if addr_lc.is_empty() {
             return Ok(None);
         }
 
-        // Pull a generous page (5000 covers every realistic mailbox) so we
-        // find the address in a single pass without paging.
-        let page = self.list_contacts(
-            account_id,
-            &ContactsQuery {
-                limit: Some(5000),
-                ..Default::default()
+        let conn = self.reader();
+        let self_email: String = conn
+            .query_row(
+                "SELECT lower(email) FROM accounts WHERE id = ?1",
+                params![account_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap_or_default();
+        if addr_lc == self_email {
+            return Ok(None);
+        }
+
+        let mut accum = ContactAccum::default();
+
+        // ── Inbound from this address (index-backed via idx_emails_sender_email_nocase) ──
+        {
+            let mut stmt = conn.prepare(
+                "SELECT sender, timestamp
+                 FROM emails
+                 WHERE account_id = ?1 AND is_deleted = 0
+                   AND sender_email = ?2 COLLATE NOCASE",
+            )?;
+            let rows = stmt.query_map(params![account_id, addr_lc], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for r in rows {
+                let (name, ts) = r?;
+                accum.received += 1;
+                accum.bump_ts(ts);
+                if accum.name.is_empty() && !name.trim().is_empty() {
+                    accum.name = name;
+                }
+            }
+        }
+
+        // ── Outbound to this address (index-backed UNION on sent / self-sent) ──
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, recipients_json, cc_json, timestamp FROM (
+                     SELECT id, recipients_json, cc_json, timestamp
+                     FROM emails
+                     WHERE account_id = ?1 AND is_deleted = 0 AND mailbox = 'sent'
+                     UNION
+                     SELECT id, recipients_json, cc_json, timestamp
+                     FROM emails
+                     WHERE account_id = ?1 AND is_deleted = 0 AND ?2 <> '' AND sender_email = ?2 COLLATE NOCASE
+                 )
+                 WHERE INSTR(lower(recipients_json), ?3) > 0 OR INSTR(lower(cc_json), ?3) > 0",
+            )?;
+            let rows = stmt.query_map(params![account_id, self_email, addr_lc], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?;
+            for r in rows {
+                let (to_json, cc_json, ts) = r?;
+                for raw in parse_addr_list(&to_json).into_iter().chain(parse_addr_list(&cc_json)) {
+                    let (display, addr) = split_name_addr(&raw);
+                    if addr != addr_lc {
+                        continue;
+                    }
+                    accum.sent += 1;
+                    accum.bump_ts(ts);
+                    if accum.name.is_empty() && !display.is_empty() {
+                        accum.name = display;
+                    }
+                }
+            }
+        }
+
+        if accum.received == 0 && accum.sent == 0 {
+            return Ok(None);
+        }
+
+        // ── Company enrichment for this address only ─────────────────────
+        let company: Option<String> = conn
+            .query_row(
+                "SELECT t.tag_value
+                 FROM emails e
+                 JOIN email_tags t ON t.email_id = e.id AND t.tag_type = 'company'
+                 WHERE e.account_id = ?1 AND e.is_deleted = 0
+                   AND e.sender_email = ?2 COLLATE NOCASE
+                 GROUP BY t.tag_value
+                 ORDER BY COUNT(*) DESC, t.tag_value ASC
+                 LIMIT 1",
+                params![account_id, addr_lc],
+                |row| row.get::<_, String>(0),
+            )
+            .ok();
+
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let domain = crate::util::email_addr::extract_domain(&addr_lc).unwrap_or_default();
+        let kind = classify_kind(&addr_lc).to_string();
+        let score = relationship_score(&accum, now_secs);
+        let contact = Contact {
+            name: if accum.name.is_empty() {
+                addr_lc.clone()
+            } else {
+                accum.name
             },
-        )?;
-        let contact = match page.items.into_iter().find(|c| c.email == addr_lc) {
-            Some(c) => c,
-            None => return Ok(None),
+            email: addr_lc,
+            email_count: accum.received + accum.sent,
+            received_count: accum.received,
+            sent_count: accum.sent,
+            last_timestamp: accum.last_ts,
+            first_timestamp: accum.first_ts,
+            company,
+            kind,
+            domain,
+            relationship_score: score,
         };
 
         let aliases = if contact.name.is_empty() || contact.name == contact.email {
             Vec::new()
         } else {
-            let conn = self.reader();
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT lower(sender_email) FROM emails
                  WHERE account_id = ?1 AND is_deleted = 0
                    AND lower(sender) = lower(?2)
-                   AND lower(sender_email) != ?3
+                   AND sender_email != ?3 COLLATE NOCASE
                  LIMIT 10",
             )?;
             let rows = stmt.query_map(params![account_id, contact.name, contact.email], |row| {
@@ -1230,5 +1339,62 @@ mod tests {
         println!("plan:\n{}", db.explain_sender_names().join("\n"));
         assert_eq!(names.len(), SENDERS);
         assert!(elapsed < std::time::Duration::from_millis(250), "{elapsed:?}");
+    }
+
+    #[test]
+    fn get_contact_detail_computes_single_contact_directly_and_excludes_self() {
+        let db = Database::new_for_testing().unwrap();
+        insert_account(&db, "acc1", "me@company.test");
+
+        insert_contact_email(
+            &db,
+            "e1",
+            "acc1",
+            "t1",
+            "Elena Vance",
+            "Elena@Acme.Test",
+            "[\"me@company.test\"]",
+            "inbox",
+            1_000,
+        );
+        insert_contact_email(
+            &db,
+            "e2",
+            "acc1",
+            "t2",
+            "Me",
+            "me@company.test",
+            "[\"Elena Vance <elena@acme.test>\"]",
+            "sent",
+            2_000,
+        );
+        insert_contact_email(
+            &db,
+            "e3",
+            "acc1",
+            "t3",
+            "Elena Vance",
+            "elena.alt@acme.test",
+            "[\"me@company.test\"]",
+            "inbox",
+            1_500,
+        );
+        tag_email(&db, "e1", "company", "Acme Corp");
+
+        // Self address returns None just like list_contacts excludes self.
+        assert!(db.get_contact_detail("acc1", "me@company.test").unwrap().is_none());
+
+        let detail = db
+            .get_contact_detail("acc1", "ELENA@acme.test")
+            .unwrap()
+            .expect("elena detail");
+        assert_eq!(detail.contact.email, "elena@acme.test");
+        assert_eq!(detail.contact.received_count, 1);
+        assert_eq!(detail.contact.sent_count, 1);
+        assert_eq!(detail.contact.email_count, 2);
+        assert_eq!(detail.contact.first_timestamp, Some(1_000));
+        assert_eq!(detail.contact.last_timestamp, Some(2_000));
+        assert_eq!(detail.contact.company.as_deref(), Some("Acme Corp"));
+        assert_eq!(detail.aliases, vec!["elena.alt@acme.test"]);
     }
 }

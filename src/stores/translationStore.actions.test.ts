@@ -155,4 +155,56 @@ describe('initTranslationListeners', () => {
     expect(s.errorByEmail.e2).toBe('too long');
     expect(s.pendingTranslate).toEqual({});
   });
+
+  it('applies email-translated and language-detected even when the event arrives before invoke resolves', async () => {
+    initTranslationListeners();
+
+    api.detectEmailLanguage.mockImplementationOnce(async () => {
+      listeners.byName['language-detected']({
+        payload: {
+          requestId: 'd-early',
+          emailId: 'e-early',
+          language: 'de',
+          preferredLanguage: 'en',
+          needsTranslation: true,
+        },
+      });
+      return 'd-early';
+    });
+    await useTranslationStore.getState().detect('acct-1', 'e-early');
+    expect(useTranslationStore.getState().detectedByEmail['e-early']).toEqual({
+      language: 'de',
+      needsTranslation: true,
+    });
+    expect(useTranslationStore.getState().pendingDetect).toEqual({});
+
+    api.translateEmail.mockImplementationOnce(async () => {
+      listeners.byName['email-translated']({
+        payload: {
+          requestId: 't-early',
+          emailId: 'e-early',
+          text: 'Fast reply',
+          targetLanguage: 'English',
+          truncated: false,
+        },
+      });
+      return 't-early';
+    });
+    await useTranslationStore.getState().translate('acct-1', 'e-early');
+    const afterOk = useTranslationStore.getState();
+    expect(afterOk.translations['e-early']?.text).toBe('Fast reply');
+    expect(afterOk.showTranslated['e-early']).toBe(true);
+    expect(afterOk.pendingTranslate).toEqual({});
+
+    api.translateEmail.mockImplementationOnce(async () => {
+      listeners.byName['translation-failed']({
+        payload: { requestId: 't-fail-early', emailId: 'e-fail', error: 'quota exceeded' },
+      });
+      return 't-fail-early';
+    });
+    await useTranslationStore.getState().translate('acct-1', 'e-fail');
+    const afterErr = useTranslationStore.getState();
+    expect(afterErr.errorByEmail['e-fail']).toBe('quota exceeded');
+    expect(afterErr.pendingTranslate).toEqual({});
+  });
 });

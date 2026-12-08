@@ -52,13 +52,25 @@ pub(super) struct WireFunction {
     pub arguments: String,
 }
 
+/// Synthetic tool-call id for the `index`-th call in message `position`.
+///
+/// Mistral (including Scaleway and vLLM with Mistral templates) strictly
+/// validates `^[a-zA-Z0-9]{9}$` — exact length 9, ASCII alphanumeric, no
+/// underscores. Every other OpenAI-compatible provider accepts 9-char
+/// alphanumeric ids too, so generating them in this form works everywhere
+/// (including for preseeded/shortcut and salvaged tool calls that never
+/// carried a server-issued id).
+fn synthetic_tool_call_id(position: usize, index: usize) -> String {
+    format!("c{:05x}{:03x}", position & 0xf_ffff, index & 0xfff)
+}
+
 /// The conversation in chat-completions form.
 ///
 /// `AiMessage` carries no tool-call ids, and the format requires each `tool`
 /// result to name the call it answers. Ids are therefore assigned here, by
-/// position (`call_<message>_<call>`), and each `tool` message takes the
-/// oldest unanswered one. A `tool` message with no call left to answer is
-/// sent as a `user` message, which every model accepts.
+/// position (9-char alphanumeric via [`synthetic_tool_call_id`]), and each
+/// `tool` message takes the oldest unanswered one. A `tool` message with no
+/// call left to answer is sent as a `user` message, which every model accepts.
 pub(super) fn wire_messages(messages: &[AiMessage]) -> Vec<WireMessage> {
     let guard = crate::ai::prompt_guard::known_control_token_guard();
     // Ids of the latest assistant turn's calls that no result has answered.
@@ -85,7 +97,7 @@ pub(super) fn wire_messages(messages: &[AiMessage]) -> Vec<WireMessage> {
                 .flatten()
                 .enumerate()
                 .map(|(n, call)| WireToolCall {
-                    id: format!("call_{position}_{n}"),
+                    id: synthetic_tool_call_id(position, n),
                     kind: "function",
                     // Rendered into the prompt like the content is.
                     function: WireFunction {
@@ -753,13 +765,13 @@ mod tests {
             json!([
                 {"role": "user", "content": "Find the invoice"},
                 {"role": "assistant", "content": "", "tool_calls": [
-                    {"id": "call_1_0", "type": "function",
+                    {"id": "c00001000", "type": "function",
                      "function": {"name": "search_emails", "arguments": "{\"query\":\"invoice\"}"}},
-                    {"id": "call_1_1", "type": "function",
+                    {"id": "c00001001", "type": "function",
                      "function": {"name": "list_contacts", "arguments": "{}"}},
                 ]},
-                {"role": "tool", "content": "1 email", "tool_call_id": "call_1_0"},
-                {"role": "tool", "content": "2 contacts", "tool_call_id": "call_1_1"},
+                {"role": "tool", "content": "1 email", "tool_call_id": "c00001000"},
+                {"role": "tool", "content": "2 contacts", "tool_call_id": "c00001001"},
             ])
         );
     }
@@ -772,8 +784,26 @@ mod tests {
             calling(&[("search_emails", json!({"query": "b"}))]),
             msg("tool", "r2"),
         ]);
-        assert_eq!(wire[1].tool_call_id.as_deref(), Some("call_0_0"));
-        assert_eq!(wire[3].tool_call_id.as_deref(), Some("call_2_0"));
+        assert_eq!(wire[1].tool_call_id.as_deref(), Some("c00000000"));
+        assert_eq!(wire[3].tool_call_id.as_deref(), Some("c00002000"));
+    }
+
+    /// Mistral / Scaleway rejects any id that is not 9 ASCII alphanumerics
+    /// (for instance the old `call_2_0` form with underscores and length 8).
+    #[test]
+    fn tool_call_ids_are_nine_ascii_alphanumerics_for_mistral_compatibility() {
+        let mut seen = std::collections::HashSet::new();
+        for pos in [0usize, 1, 2, 15, 255, 4096] {
+            for idx in [0usize, 1, 7, 63] {
+                let id = synthetic_tool_call_id(pos, idx);
+                assert_eq!(id.len(), 9, "expected length 9 for ({pos}, {idx}), got {id}");
+                assert!(
+                    id.chars().all(|c| c.is_ascii_alphanumeric()),
+                    "expected ASCII alphanumeric for ({pos}, {idx}), got {id}"
+                );
+                assert!(seen.insert(id), "duplicate id for ({pos}, {idx})");
+            }
+        }
     }
 
     /// The format rejects a `tool` message that answers no call.
@@ -793,7 +823,7 @@ mod tests {
             msg("assistant", "Done."),
             msg("tool", "stray"),
         ]);
-        assert_eq!(wire[1].tool_call_id.as_deref(), Some("call_0_0"));
+        assert_eq!(wire[1].tool_call_id.as_deref(), Some("c00000000"));
         assert_eq!(wire[3].role, "user");
     }
 

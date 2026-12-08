@@ -147,11 +147,12 @@ impl Database {
                 fact.updated_at,
             ],
         )?;
-        // Keep FTS in sync. Errors here would leave FTS divergent from the
-        // table, so propagate them rather than swallowing.
+        // Keep FTS in sync with rowid = memory_facts.rowid so the delete
+        // trigger runs in O(log N). Errors propagate to keep FTS consistent.
+        let fact_rowid = tx.last_insert_rowid();
         tx.execute(
-            "INSERT INTO memory_facts_fts (fact_id, fact, subject_key) VALUES (?1, ?2, ?3)",
-            params![fact.id, fact.fact, fact.subject_key],
+            "INSERT INTO memory_facts_fts (rowid, fact_id, fact, subject_key) VALUES (?1, ?2, ?3, ?4)",
+            params![fact_rowid, fact.id, fact.fact, fact.subject_key],
         )?;
         tx.commit()?;
         Ok(())
@@ -168,13 +169,22 @@ impl Database {
             params![new_fact, updated_at, fact_id],
         )?;
         // FTS row must be replaced — FTS5 doesn't support in-place UPDATE without
-        // external-content mode, which we explicitly avoided.
-        tx.execute("DELETE FROM memory_facts_fts WHERE fact_id = ?1", params![fact_id])?;
-        tx.execute(
-            "INSERT INTO memory_facts_fts (fact_id, fact, subject_key)
-             SELECT id, fact, subject_key FROM memory_facts WHERE id = ?1",
-            params![fact_id],
-        )?;
+        // external-content mode, which we explicitly avoided. Delete and insert by
+        // synced rowid so the operation stays O(log N).
+        if let Some((fact_rowid, subject_key)) = tx
+            .query_row(
+                "SELECT rowid, subject_key FROM memory_facts WHERE id = ?1",
+                params![fact_id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?
+        {
+            tx.execute("DELETE FROM memory_facts_fts WHERE rowid = ?1", params![fact_rowid])?;
+            tx.execute(
+                "INSERT INTO memory_facts_fts (rowid, fact_id, fact, subject_key) VALUES (?1, ?2, ?3, ?4)",
+                params![fact_rowid, fact_id, new_fact, subject_key],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }

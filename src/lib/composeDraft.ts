@@ -118,6 +118,8 @@ export function findThreadReplyDraft(drafts: Draft[], threadEmailIds: string[]):
 
 /** Persist a draft and return at least its id (structurally compatible with `api.saveDraft`). */
 type SaveDraftFn = (req: SaveDraftRequest) => Promise<{ id: string }>;
+/** Delete a draft from an account (structurally compatible with `api.deleteDraft`). */
+type DeleteDraftFn = (draftId: string, accountId: string) => Promise<unknown>;
 
 export interface DraftAutosaver {
   /**
@@ -127,8 +129,10 @@ export interface DraftAutosaver {
   save: (state: ComposeDraftState) => Promise<void>;
   /** The id of the draft row this composer is backing, or undefined if none saved yet. */
   currentId: () => string | undefined;
+  /** The account that owns `currentId`, or undefined if none saved yet. */
+  currentAccountId: () => string | undefined;
   /** Back an existing draft from now on: one the chat saved for this reply. */
-  adopt: (id: string) => void;
+  adopt: (id: string, accountId?: string) => void;
   /** Await any in-flight/queued save and return the final draft id. */
   flush: () => Promise<string | undefined>;
 }
@@ -144,6 +148,13 @@ export interface DraftAutosaver {
  * saves so only one runs at a time and (b) inject the freshest id at execution
  * time, so the second save always upserts the row the first created.
  *
+ * When the composer switches to a different `accountId` after a draft was
+ * already saved under an earlier account, the backend rejects upserting one
+ * account's draft under another account (and `queue_outgoing` refuses to claim
+ * another account's draft on send). In that case this creates a fresh draft
+ * under the new account and, once saved, removes the previous account's draft
+ * best-effort via `deleteDraft`.
+ *
  * It also saves only content the row does not hold yet (`savedDraftContent`):
  * `opened` is the draft a composer opened, and each save after that. Every
  * save marks the draft as edited here, and on Gmail and Outlook pushes it, so
@@ -154,10 +165,12 @@ export function createDraftAutosaver(
   onError?: (err: unknown) => void,
   initialId?: string,
   opened?: ComposeDraftState,
+  deleteDraft?: DeleteDraftFn,
 ): DraftAutosaver {
   // Seed with an existing draft id when editing (e.g. opened from the Drafts
   // view) so the first save upserts that row instead of creating a duplicate.
   let currentId: string | undefined = initialId;
+  let currentAccountId: string | undefined = initialId ? opened?.accountId : undefined;
   // What the row holds, as far as this composer knows.
   let stored: string | undefined = opened ? savedDraftContent(opened) : undefined;
   let chain: Promise<void> = Promise.resolve();
@@ -166,11 +179,23 @@ export function createDraftAutosaver(
     chain = chain.then(async () => {
       const content = savedDraftContent(state);
       if (content === stored) return;
+      const accountChanged =
+        currentId !== undefined && currentAccountId !== undefined && state.accountId !== currentAccountId;
+      const previousId = accountChanged ? currentId : undefined;
+      const previousAccountId = accountChanged ? currentAccountId : undefined;
       try {
         // Read the id produced by any prior save, not the stale snapshot.
-        const saved = await saveDraft(buildSaveDraftRequest({ ...state, draftId: currentId }));
+        // Drop the id when moving to another account so a fresh draft is
+        // created under the new owner instead of failing ownership checks.
+        const saved = await saveDraft(
+          buildSaveDraftRequest({ ...state, draftId: accountChanged ? undefined : currentId }),
+        );
         currentId = saved.id;
+        currentAccountId = state.accountId;
         stored = content;
+        if (previousId && previousAccountId && deleteDraft) {
+          await Promise.resolve(deleteDraft(previousId, previousAccountId)).catch(() => {});
+        }
       } catch (err) {
         onError?.(err);
       }
@@ -183,13 +208,20 @@ export function createDraftAutosaver(
     return currentId;
   };
 
-  const adopt = (id: string) => {
+  const adopt = (id: string, accountId?: string) => {
     currentId = id;
+    if (accountId !== undefined) currentAccountId = accountId;
     // Someone else wrote that row: its content is not known here.
     stored = undefined;
   };
 
-  return { save, currentId: () => currentId, adopt, flush };
+  return {
+    save,
+    currentId: () => currentId,
+    currentAccountId: () => currentAccountId,
+    adopt,
+    flush,
+  };
 }
 
 /** Debounced front for a draft saver: one save per quiet period, and the

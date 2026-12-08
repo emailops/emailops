@@ -42,6 +42,104 @@ const KEYRING_SERVICE: &str = "emailops";
 static TOKEN_CACHE: std::sync::LazyLock<RwLock<HashMap<String, OAuthTokens>>> =
     std::sync::LazyLock::new(|| RwLock::new(HashMap::new()));
 static TOKEN_DB: std::sync::LazyLock<RwLock<Option<Arc<Database>>>> = std::sync::LazyLock::new(|| RwLock::new(None));
+/// Per-account singleflight locks serialising OAuth token refreshes across
+/// mail sync, calendar sync, UI commands, and concurrent 401 retries so
+/// rotating refresh tokens (Azure AD / Microsoft) are never redeemed twice
+/// concurrently or overwritten out of order.
+static OAUTH_REFRESH_LOCKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+fn refresh_lock_for(account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let mut map = OAUTH_REFRESH_LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(
+        map.entry(account_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+    )
+}
+
+/// Serialise OAuth token refresh per account.
+///
+/// - When `stale_access_token` is `Some(failed)` (a 401 retry): if another
+///   caller already rotated the stored access token while we waited on the
+///   lock, return the fresh stored tokens without hitting the token endpoint
+///   a second time.
+/// - When `stale_access_token` is `None` (proactive pre-sync refresh): skip
+///   the HTTP exchange if the stored token is still valid for at least 5 min.
+/// - Always prefers the latest stored `refresh_token` over `fallback_refresh`
+///   so a rotated refresh token from another client is never clobbered.
+pub async fn refresh_oauth_tokens_singleflight(
+    account_id: &str,
+    provider: &str,
+    stale_access_token: Option<&str>,
+    fallback_refresh: Option<&str>,
+) -> Result<OAuthTokens> {
+    refresh_oauth_tokens_singleflight_with(
+        account_id,
+        provider,
+        stale_access_token,
+        fallback_refresh,
+        |refresh_token| async move {
+            let config = OAuthConfig::for_provider(provider);
+            oauth::refresh_oauth_token(&config, &refresh_token).await
+        },
+    )
+    .await
+}
+
+async fn refresh_oauth_tokens_singleflight_with<F, Fut>(
+    account_id: &str,
+    provider: &str,
+    stale_access_token: Option<&str>,
+    fallback_refresh: Option<&str>,
+    exchange: F,
+) -> Result<OAuthTokens>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<OAuthTokens>>,
+{
+    let lock = refresh_lock_for(account_id);
+    let _guard = lock.lock().await;
+
+    let stored = get_tokens(account_id).ok();
+    if let Some(current) = &stored {
+        match stale_access_token {
+            Some(failed) if !current.access_token.is_empty() && current.access_token != failed => {
+                return Ok(current.clone());
+            }
+            None => {
+                let still_fresh = current
+                    .expires_at
+                    .is_some_and(|exp| exp >= chrono::Utc::now().timestamp() + 300);
+                if still_fresh && !current.access_token.is_empty() {
+                    return Ok(current.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let refresh_token = stored
+        .as_ref()
+        .and_then(|t| t.refresh_token.clone())
+        .filter(|rt| !rt.is_empty())
+        .or_else(|| fallback_refresh.filter(|rt| !rt.is_empty()).map(str::to_string))
+        .ok_or_else(|| {
+            let label = match provider {
+                "outlook" => "Outlook",
+                _ => "Gmail",
+            };
+            AppError::AuthError(format!(
+                "{label} session expired and no refresh token is stored. Please re-authenticate."
+            ))
+        })?;
+
+    let mut new_tokens = exchange(refresh_token.clone()).await?;
+    if new_tokens.refresh_token.as_deref().unwrap_or("").is_empty() {
+        new_tokens.refresh_token = Some(refresh_token);
+    }
+    store_tokens(account_id, &new_tokens)?;
+    Ok(new_tokens)
+}
 
 /// Forces the keychain-backed credential path in a debug build. Set only by
 /// tests: `remove_account`'s ordering guarantee (credentials are torn down
@@ -2171,6 +2269,94 @@ mod tests {
             "non-account vault entry must survive"
         );
         force_keychain_creds_for_testing(false);
+    }
+
+    #[test]
+    fn singleflight_oauth_refresh_coalesces_concurrent_401s_and_keeps_rotated_refresh_token() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // Hold both test locks synchronously around a local runtime so another
+        // parallel test cannot rebind `TOKEN_DB` mid-await.
+        let _seam = seam_test_lock();
+        let _guard = CRED_STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        let account_id = "acct-sf-1";
+        db.seed_test_account(account_id);
+        bind_credential_db(&db);
+        store_tokens(
+            account_id,
+            &OAuthTokens {
+                access_token: "old-access".to_string(),
+                refresh_token: Some("rt-v1".to_string()),
+                expires_at: Some(0),
+            },
+        )
+        .expect("seed tokens");
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build test runtime");
+
+        rt.block_on(async {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let seen_rts = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+
+            let make_exchange = |calls: Arc<AtomicUsize>, seen: Arc<std::sync::Mutex<Vec<String>>>| {
+                move |rt: String| async move {
+                    let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                    seen.lock().unwrap_or_else(PoisonError::into_inner).push(rt);
+                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                    Ok(OAuthTokens {
+                        access_token: format!("access-v{n}"),
+                        refresh_token: Some(format!("rt-v{}", n + 1)),
+                        expires_at: Some(chrono::Utc::now().timestamp() + 3600),
+                    })
+                }
+            };
+
+            // Two concurrent callers fail with `old-access`: only ONE exchange runs.
+            let (r1, r2) = tokio::join!(
+                refresh_oauth_tokens_singleflight_with(
+                    account_id,
+                    "outlook",
+                    Some("old-access"),
+                    Some("rt-v1"),
+                    make_exchange(Arc::clone(&calls), Arc::clone(&seen_rts)),
+                ),
+                refresh_oauth_tokens_singleflight_with(
+                    account_id,
+                    "outlook",
+                    Some("old-access"),
+                    Some("rt-v1"),
+                    make_exchange(Arc::clone(&calls), Arc::clone(&seen_rts)),
+                ),
+            );
+            let t1 = r1.expect("first caller");
+            let t2 = r2.expect("second caller");
+            assert_eq!(calls.load(Ordering::SeqCst), 1, "concurrent 401s must coalesce");
+            assert_eq!(t1.access_token, "access-v1");
+            assert_eq!(t2.access_token, "access-v1");
+            assert_eq!(t2.refresh_token.as_deref(), Some("rt-v2"));
+
+            // A later refresh when `access-v1` expires MUST use rotated `rt-v2`,
+            // even if the caller passes stale fallback `rt-v1`.
+            let t3 = refresh_oauth_tokens_singleflight_with(
+                account_id,
+                "outlook",
+                Some("access-v1"),
+                Some("rt-v1"),
+                make_exchange(Arc::clone(&calls), Arc::clone(&seen_rts)),
+            )
+            .await
+            .expect("second refresh");
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            assert_eq!(t3.access_token, "access-v2");
+            assert_eq!(
+                *seen_rts.lock().unwrap_or_else(PoisonError::into_inner),
+                vec!["rt-v1".to_string(), "rt-v2".to_string()]
+            );
+        });
     }
 
     #[test]

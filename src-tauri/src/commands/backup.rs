@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use tauri::{AppHandle, State};
 
+use crate::commands::run_blocking;
 use crate::models::error::{AppError, Result};
 use crate::services::backup::{self, BackupFrequency, BackupSettings, BackupStatus};
 use crate::AppState;
@@ -16,7 +17,9 @@ const BACKGROUND_STOP_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[tauri::command]
 pub async fn get_backups(state: State<'_, AppState>) -> Result<BackupStatus> {
-    backup::status(&state.db, &state.app_data_dir)
+    let db = state.db.clone();
+    let data_dir = state.app_data_dir.clone();
+    run_blocking(move || backup::status(&db, &data_dir)).await
 }
 
 /// Store the backup hour, how often each copy is made and how many full copies
@@ -29,23 +32,33 @@ pub async fn set_backup_settings(
     full: BackupFrequency,
     keep: usize,
 ) -> Result<BackupStatus> {
-    backup::save_settings(
-        &state.db,
-        &state.app_data_dir,
-        BackupSettings {
-            hour,
-            local,
-            full,
-            keep,
-        },
-    )?;
-    backup::status(&state.db, &state.app_data_dir)
+    let db = state.db.clone();
+    let data_dir = state.app_data_dir.clone();
+    run_blocking(move || {
+        backup::save_settings(
+            &db,
+            &data_dir,
+            BackupSettings {
+                hour,
+                local,
+                full,
+                keep,
+            },
+        )?;
+        backup::status(&db, &data_dir)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn delete_full_backups(state: State<'_, AppState>) -> Result<BackupStatus> {
-    backup::delete_full(&state.db, &state.app_data_dir, chrono::Utc::now())?;
-    backup::status(&state.db, &state.app_data_dir)
+    let db = state.db.clone();
+    let data_dir = state.app_data_dir.clone();
+    run_blocking(move || {
+        backup::delete_full(&db, &data_dir, chrono::Utc::now())?;
+        backup::status(&db, &data_dir)
+    })
+    .await
 }
 
 /// Restore the local data copy `name` and restart the app, so every cache and
@@ -53,8 +66,13 @@ pub async fn delete_full_backups(state: State<'_, AppState>) -> Result<BackupSta
 #[tauri::command]
 pub async fn restore_local_backup(app: AppHandle, state: State<'_, AppState>, name: String) -> Result<()> {
     crate::services::logger::log("info", "system", format!("Restoring local data from {name}"));
-    // Sync and AI jobs write to the tables a restore replaces.
-    backup::pause();
+    // Sync and AI jobs write to the tables a restore replaces; also drain any
+    // in-flight backup before replacing rows.
+    run_blocking(|| {
+        backup::pause_and_wait();
+        Ok(())
+    })
+    .await?;
     state.scheduler.stop();
     if !state.stop_background_work(BACKGROUND_STOP_TIMEOUT).await {
         let message = "Restoring local data failed: background work did not stop. Restart EmailOps and try again.";

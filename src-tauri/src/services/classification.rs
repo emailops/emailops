@@ -853,15 +853,18 @@ pub(crate) async fn classify_with_provider(
     config: &ClassificationConfig,
     prompt: &str,
 ) -> std::result::Result<ClassifyRun, ReplyError> {
-    // Classification is a one-shot JSON extraction. With thinking suppressed
-    // at the runtime layer (llama_cpp/runtime.rs primes Qwen 3 with a closed
-    // `<think>` block before generation; Ollama honours `think: None` on the
-    // wire), the payload is just the ~30-token JSON object — 256 leaves
-    // comfortable headroom without inviting the model to ramble.
+    // Classification is a one-shot JSON extraction (~30 tokens of JSON).
+    // Ask backends to suppress chain-of-thought (`think: Some(false)`):
+    // llama.cpp primes Qwen 3 with a closed `<think>` block, Ollama sends
+    // `think: false`, and OpenAI-compatible servers receive
+    // `chat_template_kwargs: { enable_thinking: false }` (falling back cleanly
+    // if a strict server rejects that field). 1024 tokens still ends right
+    // after the JSON for non-thinking models, while giving reasoning models
+    // that ignore the flag enough headroom not to truncate mid-object.
     let opts = CompletionOptions {
         temperature: Some(0.0),
-        max_tokens: Some(256),
-        think: None,
+        max_tokens: Some(1024),
+        think: Some(false),
         json_shape: None,
     };
 

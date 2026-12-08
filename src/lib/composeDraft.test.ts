@@ -311,6 +311,43 @@ describe('createDraftAutosaver opened on an existing draft', () => {
     await autosaver.save(opened);
     expect(saveDraft).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-chat' }));
   });
+
+  it('creates a new draft and removes the old one when the From account changes', async () => {
+    let next = 0;
+    const saveDraft = vi.fn(async (req) => ({ id: req.id ?? `d-${++next}` }));
+    const deleteDraft = vi.fn(async () => {});
+    const autosaver = createDraftAutosaver(saveDraft, undefined, undefined, undefined, deleteDraft);
+
+    await autosaver.save({ ...opened, accountId: 'acct-1' });
+    expect(autosaver.currentId()).toBe('d-1');
+    expect(autosaver.currentAccountId()).toBe('acct-1');
+
+    await autosaver.save({ ...opened, accountId: 'acct-2' });
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+    expect(saveDraft.mock.calls[1][0]).toMatchObject({ id: undefined, accountId: 'acct-2' });
+    expect(deleteDraft).toHaveBeenCalledWith('d-1', 'acct-1');
+    expect(autosaver.currentId()).toBe('d-2');
+    expect(autosaver.currentAccountId()).toBe('acct-2');
+  });
+
+  it('migrates an opened draft when the From account changes and keeps the old one if saving fails', async () => {
+    const saveDraft = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ id: 'd-moved' });
+    const deleteDraft = vi.fn(async () => {});
+    const onError = vi.fn();
+    const autosaver = createDraftAutosaver(saveDraft, onError, 'd1', opened, deleteDraft);
+
+    await autosaver.save({ ...opened, accountId: 'acct-2' });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(deleteDraft).not.toHaveBeenCalled();
+    expect(autosaver.currentId()).toBe('d1');
+    expect(autosaver.currentAccountId()).toBe('acct-1');
+
+    await autosaver.save({ ...opened, accountId: 'acct-2' });
+    expect(saveDraft.mock.calls[1][0]).toMatchObject({ id: undefined, accountId: 'acct-2' });
+    expect(deleteDraft).toHaveBeenCalledWith('d1', 'acct-1');
+    expect(autosaver.currentId()).toBe('d-moved');
+    expect(autosaver.currentAccountId()).toBe('acct-2');
+  });
 });
 
 describe('createDebouncedDraftSaver', () => {

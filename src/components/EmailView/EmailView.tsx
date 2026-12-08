@@ -190,8 +190,17 @@ export function EmailView({
       .catch(() => setAiDraftsEnabled(true));
   }, []);
 
+  const draftTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearDraftTimeout = () => {
+    if (draftTimeoutRef.current !== null) {
+      clearTimeout(draftTimeoutRef.current);
+      draftTimeoutRef.current = null;
+    }
+  };
+
   const applyDraftOutcomeRef = useRef<(outcome: DraftOutcome) => void>(() => {});
   applyDraftOutcomeRef.current = (outcome) => {
+    clearDraftTimeout();
     setIsGeneratingDraft(false);
     // A failure or a timeout leaves the reply as the user left it.
     if (outcome.kind === 'failed') {
@@ -216,23 +225,37 @@ export function EmailView({
   // to the current request, so an event from a previous click that landed
   // after the user dismissed the compose doesn't mutate the textarea.
   useEffect(() => {
+    let disposed = false;
     let unlistenGen: UnlistenFn | undefined;
     let unlistenFail: UnlistenFn | undefined;
     void (async () => {
-      unlistenGen = await listen<DraftGeneratedEvent>('draft-generated', (event) => {
+      const fnGen = await listen<DraftGeneratedEvent>('draft-generated', (event) => {
         const outcome = draftTrackerRef.current.accept({ kind: 'generated', event: event.payload });
         if (outcome) applyDraftOutcomeRef.current(outcome);
       });
-      unlistenFail = await listen<DraftFailedEvent>('draft-failed', (event) => {
+      if (disposed) {
+        fnGen();
+        return;
+      }
+      unlistenGen = fnGen;
+
+      const fnFail = await listen<DraftFailedEvent>('draft-failed', (event) => {
         const outcome = draftTrackerRef.current.accept({ kind: 'failed', event: event.payload });
         if (outcome) applyDraftOutcomeRef.current(outcome);
       });
+      if (disposed) {
+        fnFail();
+        return;
+      }
+      unlistenFail = fnFail;
     })();
     return () => {
+      disposed = true;
+      clearDraftTimeout();
       unlistenGen?.();
       unlistenFail?.();
     };
-  }, [addLog]);
+  }, []);
 
   /** Start an AI request for the reply (`start` returns its id) and wait for
    *  its outcome, at most `AI_DRAFT_TIMEOUT_MS`. The reply keeps its text
@@ -242,7 +265,9 @@ export function EmailView({
     setIsGeneratingDraft(true);
     addLog('info', 'ai', `Requesting ${what}…`);
     const token = draftTrackerRef.current.begin();
-    setTimeout(() => {
+    clearDraftTimeout();
+    draftTimeoutRef.current = setTimeout(() => {
+      draftTimeoutRef.current = null;
       const expired = draftTrackerRef.current.expire(token);
       if (expired) applyDraftOutcomeRef.current(expired);
     }, AI_DRAFT_TIMEOUT_MS);
@@ -251,6 +276,7 @@ export function EmailView({
       const early = draftTrackerRef.current.resolve(requestId);
       if (early) applyDraftOutcomeRef.current(early);
     } catch (err) {
+      clearDraftTimeout();
       setIsGeneratingDraft(false);
       draftTrackerRef.current.cancel();
       setDraftError(t('compose:aiDraft.failed', { error: errorText(err) }));

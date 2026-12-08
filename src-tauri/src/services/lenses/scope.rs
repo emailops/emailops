@@ -6,6 +6,8 @@
 //! on indexed columns. FTS5 queries are pre-sanitised with `escape_fts_query`
 //! to neutralise user-supplied operator syntax.
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::params_from_iter;
 
 use crate::db::Database;
@@ -28,22 +30,45 @@ pub fn evaluate_with_limit(db: &Database, scope: &LensScope, limit: i64) -> Resu
 }
 
 /// Whether one email falls inside the scope. Shares the SQL definition with
-/// [`evaluate`] (plus an `e.id = ?` predicate), so the sync hook and the
+/// [`evaluate`] (plus an `e.id IN (...)` predicate), so the sync hook and the
 /// backfill can never disagree about which emails a Lens covers.
 pub fn email_matches(db: &Database, scope: &LensScope, email_id: &str) -> Result<bool> {
-    Ok(!run_scope_query(db, scope, Some(email_id), 1)?.is_empty())
+    Ok(!run_scope_query(db, scope, Some(&[email_id]), 1)?.is_empty())
+}
+
+/// Batch version of [`email_matches`]: returns the subset of `email_ids` that
+/// fall inside `scope`, chunked so large sync batches stay well under SQLite's
+/// parameter limit without N+1 queries per lens.
+pub fn matching_emails(db: &Database, scope: &LensScope, email_ids: &[String]) -> Result<HashSet<String>> {
+    let mut matched = HashSet::new();
+    if email_ids.is_empty() {
+        return Ok(matched);
+    }
+    for chunk in email_ids.chunks(500) {
+        let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
+        for id in run_scope_query(db, scope, Some(&refs), chunk.len() as i64)? {
+            matched.insert(id);
+        }
+    }
+    Ok(matched)
 }
 
 /// Count what `scope` matches and return its `recent` most recent emails.
 pub fn sample(db: &Database, scope: &LensScope, recent: usize) -> Result<ScopeSample> {
     let ids = evaluate(db, scope)?;
-    let mut emails = Vec::with_capacity(recent);
-    for id in ids.iter().take(recent) {
-        if let Some(e) = db.get_email_by_id(id)? {
+    let recent_ids: Vec<String> = ids.iter().take(recent).cloned().collect();
+    let by_id: HashMap<String, _> = db
+        .get_emails_by_ids(&recent_ids)?
+        .into_iter()
+        .map(|e| (e.id.clone(), e))
+        .collect();
+    let mut emails = Vec::with_capacity(recent_ids.len());
+    for id in &recent_ids {
+        if let Some(e) = by_id.get(id) {
             emails.push(ScopeSampleEmail {
-                email_id: e.id,
-                subject: e.subject,
-                sender: e.sender,
+                email_id: e.id.clone(),
+                subject: e.subject.clone(),
+                sender: e.sender.clone(),
                 timestamp: e.timestamp,
             });
         }
@@ -55,7 +80,7 @@ pub fn sample(db: &Database, scope: &LensScope, recent: usize) -> Result<ScopeSa
     })
 }
 
-fn run_scope_query(db: &Database, scope: &LensScope, email_id: Option<&str>, limit: i64) -> Result<Vec<String>> {
+fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>, limit: i64) -> Result<Vec<String>> {
     let conn = db.reader();
 
     // SAFETY: every fragment below either uses a literal SQL constant or a
@@ -63,9 +88,23 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_id: Option<&str>, lim
     let mut where_parts: Vec<String> = vec!["e.is_deleted = 0".to_string()];
     let mut binds: Vec<rusqlite::types::Value> = Vec::new();
 
-    if let Some(id) = email_id {
-        where_parts.push("e.id = ?1".to_string());
-        binds.push(id.to_string().into());
+    if let Some(ids) = email_ids {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if ids.len() == 1 {
+            where_parts.push(format!("e.id = ?{}", binds.len() + 1));
+            binds.push(ids[0].to_string().into());
+        } else {
+            let placeholders = (1..=ids.len())
+                .map(|i| format!("?{}", binds.len() + i))
+                .collect::<Vec<_>>()
+                .join(",");
+            where_parts.push(format!("e.id IN ({placeholders})"));
+            for id in ids {
+                binds.push((*id).to_string().into());
+            }
+        }
     }
 
     // Accounts.
@@ -108,7 +147,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_id: Option<&str>, lim
             .map(|i| format!("?{}", binds.len() + i))
             .collect::<Vec<_>>()
             .join(",");
-        where_parts.push(format!("LOWER(e.category) IN ({placeholders})"));
+        where_parts.push(format!("e.category COLLATE NOCASE IN ({placeholders})"));
         for c in cats {
             binds.push(c.to_lowercase().into());
         }
@@ -138,7 +177,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_id: Option<&str>, lim
             .map(|i| format!("?{}", binds.len() + i))
             .collect::<Vec<_>>()
             .join(",");
-        where_parts.push(format!("LOWER(e.sender_email) IN ({placeholders})"));
+        where_parts.push(format!("e.sender_email COLLATE NOCASE IN ({placeholders})"));
         for em in emails {
             binds.push(em.to_lowercase().into());
         }
