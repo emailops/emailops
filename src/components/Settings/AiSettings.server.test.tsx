@@ -375,6 +375,42 @@ describe('AiSettings — OpenAI-compatible server', () => {
     expect(field('settings:server.baseUrl').value).toBe('http://127.0.0.1:8080/v1');
   });
 
+  function listedModel(group: string, id: string): HTMLButtonElement {
+    const found = Array.from(container.querySelectorAll<HTMLButtonElement>(`[data-testid="${group}"] button`)).find(
+      (b) => b.textContent === id,
+    );
+    if (!found) throw new Error(`model ${id} not listed in ${group}`);
+    return found;
+  }
+
+  it('lists no models before they are loaded', async () => {
+    await mount();
+
+    expect(container.querySelector('[data-testid="server-chat-models"]')).toBeNull();
+  });
+
+  it('shows the loaded models, and a click picks the chat model', async () => {
+    await mount();
+    await type('settings:ai.chatModel', '');
+    await click('settings:server.loadModels');
+    await act(async () => {
+      listedModel('server-chat-models', 'served-embed').click();
+    });
+
+    expect(field('settings:ai.chatModel').value).toBe('served-embed');
+    expect(listedModel('server-chat-models', 'served-embed').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('a click on a loaded model picks the embedding model', async () => {
+    await mount();
+    await click('settings:server.loadModels');
+    await act(async () => {
+      listedModel('server-embedding-models', 'served-embed').click();
+    });
+
+    expect(field('settings:ai.embeddingModel').value).toBe('served-embed');
+  });
+
   it('tests the server typed in, with the key typed in', async () => {
     await mount();
     await type('settings:server.baseUrl', 'http://127.0.0.1:8080/v1');

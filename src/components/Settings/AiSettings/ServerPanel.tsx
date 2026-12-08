@@ -34,6 +34,43 @@ interface ServerPanelProps {
   contextReport: ServerContextReport | null;
 }
 
+/** The models the server listed, each a button that fills the field above.
+ *  A native `<datalist>` does not open in the app's webview. */
+function LoadedModels({
+  testId,
+  label,
+  models,
+  selected,
+  onPick,
+}: {
+  testId: string;
+  label: string;
+  models: string[];
+  selected: string;
+  onPick: (model: string) => void;
+}) {
+  if (models.length === 0) return null;
+  return (
+    <fieldset data-testid={testId} aria-label={label} className="flex flex-wrap gap-1 mt-2">
+      {models.map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={id === selected}
+          onClick={() => onPick(id)}
+          className={`px-2 py-1 rounded border text-xs font-mono ${
+            id === selected
+              ? 'border-primary-500 bg-primary-50 text-primary-700'
+              : 'border-gray-300 text-gray-700 hover:bg-gray-100'
+          }`}
+        >
+          {id}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
 const INPUT_CLASS =
   'w-full bg-white text-gray-800 border border-gray-300 rounded px-3 py-2 text-sm focus:border-primary-500 outline-none';
 
@@ -142,7 +179,6 @@ export function ServerPanel({
           <input
             type="text"
             aria-label={t('settings:ai.chatModel')}
-            list="server-models"
             value={config.model}
             onChange={(e) => setConfig({ ...config, model: e.target.value })}
             placeholder={t('settings:server.chatModelPlaceholder')}
@@ -157,11 +193,13 @@ export function ServerPanel({
             {loadingModels ? t('common:state.loading') : t('settings:server.loadModels')}
           </button>
         </div>
-        <datalist id="server-models">
-          {serverModels.map((id) => (
-            <option key={id} value={id} />
-          ))}
-        </datalist>
+        <LoadedModels
+          testId="server-chat-models"
+          label={t('settings:server.loadedModels')}
+          models={serverModels}
+          selected={config.model}
+          onPick={(model) => setConfig({ ...config, model })}
+        />
         <p className="text-xs text-gray-500 mt-1">{t('settings:server.chatModelHelp')}</p>
       </div>
       <div>
@@ -210,11 +248,17 @@ export function ServerPanel({
             <input
               type="text"
               aria-label={t('settings:ai.embeddingModel')}
-              list="server-models"
               value={config.embeddingModel}
               onChange={(e) => setConfig({ ...config, embeddingModel: e.target.value })}
               placeholder={t('settings:server.embeddingModelPlaceholder')}
               className={`${INPUT_CLASS} font-mono`}
+            />
+            <LoadedModels
+              testId="server-embedding-models"
+              label={t('settings:server.loadedModels')}
+              models={serverModels}
+              selected={config.embeddingModel}
+              onPick={(embeddingModel) => setConfig({ ...config, embeddingModel })}
             />
             <p className="text-xs text-gray-500 mt-1">{t('settings:server.embeddingModelHelp')}</p>
           </>
