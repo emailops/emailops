@@ -1,5 +1,5 @@
 //! External tool servers (MCP) and the stored snapshot of their tools — see
-//! `migrations/V047__mcp_servers.sql`. The server URL and token are not here:
+//! `migrations/V048__mcp_servers.sql`. The server URL and token are not here:
 //! `services::mcp` keeps them in the secrets vault.
 
 use rusqlite::{params, OptionalExtension};

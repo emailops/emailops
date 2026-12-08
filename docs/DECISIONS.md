@@ -5264,7 +5264,7 @@ pushed again after every restart. From 11/11 to 09/12/2026 Gmail counted 84 of 1
 **Decision:** The chat can call tools of MCP servers the user registers in Settings →
 External tools. EmailOps is a client only, speaks HTTP only (`https://`, or `http://` on
 loopback), and offers tools only (no resources, prompts or sampling). The catalogue the
-model reads is a sanitized snapshot stored in SQLite (migration V047) that changes only
+model reads is a sanitized snapshot stored in SQLite (migration V048) that changes only
 when the user refreshes a server; a tool whose text changed is switched off until the user
 enables it again. Nothing is enabled by default, enabled tools may add at most 4,000
 characters to the system prompt, and they are not advertised under the compact prompt
