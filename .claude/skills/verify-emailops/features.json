@@ -365,6 +365,7 @@
       "name": "Redacción y borradores",
       "rust": [
         "db::drafts",
+        "commands::drafts",
         "sync::draft_plan",
         "services::drafts",
         "services::translation",
@@ -379,6 +380,7 @@
         "src/components/DraftsView",
         "src/components/ComposeModal",
         "src/components/shared/RichTextEditor",
+        "src/components/shared/TranslateComposeControl",
         "src/components/EmailView/ComposeTabView",
         "src/lib/composeEditorExtensions",
         "src/lib/pastedColors",
@@ -491,6 +493,7 @@
       "rust": [
         "ai",
         "services::ai",
+        "services::ai_server",
         "services::ai_activity",
         "commands::ai_models",
         "commands::ai_config",
@@ -664,11 +667,13 @@
       "name": "Contactos y Dashboard",
       "rust": [
         "services::contacts",
+        "commands::contacts",
         "db::contacts",
         "services::task_queue",
         "runtime::spawn",
         "runtime::ctx",
         "services::dashboard",
+        "commands::dashboard",
         "services::storage_stats",
         "services::background_tasks",
         "db::backup_tests",
@@ -681,7 +686,9 @@
       ],
       "e2e": [
         "Vistas/Contacts",
-        "Vistas/Dashboard"
+        "Vistas/Dashboard",
+        "Contactos",
+        "Dashboard"
       ],
       "integration_names": [
         "dispatcher",

@@ -507,10 +507,16 @@ pub(crate) async fn gmail_poll_loop(
             continue;
         }
 
-        let already_syncing = db
-            .get_sync_status(&account_id)
-            .map(|s| s.status == "syncing")
-            .unwrap_or(false);
+        let db_check = db.clone();
+        let acc_check = account_id.clone();
+        let already_syncing = tokio::task::spawn_blocking(move || {
+            db_check
+                .get_sync_status(&acc_check)
+                .map(|s| s.status == "syncing")
+                .unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false);
 
         if already_syncing {
             continue;
@@ -715,75 +721,90 @@ async fn meeting_notification_loop(db: Arc<Database>, app: AppHandle, stop_flag:
             return;
         }
 
-        let lead_secs = match crate::services::calendar::notify::notification_lead_secs(&db) {
-            Ok(Some(lead)) => lead,
-            Ok(None) => continue, // notifications disabled
-            Err(e) => {
-                crate::services::logger::log("error", "sync", format!("meeting notifier: pref read failed: {e}"));
-                continue;
+        let db_tick = db.clone();
+        let now = chrono::Utc::now().timestamp();
+        let due_notifications = match tokio::task::spawn_blocking(move || {
+            let lead_secs = match crate::services::calendar::notify::notification_lead_secs(&db_tick) {
+                Ok(Some(lead)) => lead,
+                Ok(None) => return Vec::new(), // notifications disabled
+                Err(e) => {
+                    crate::services::logger::log("error", "sync", format!("meeting notifier: pref read failed: {e}"));
+                    return Vec::new();
+                }
+            };
+
+            let show_title =
+                crate::services::calendar::notify::notification_shows_title(&db_tick).unwrap_or_else(|e| {
+                    crate::services::logger::log("error", "sync", format!("meeting notifier: pref read failed: {e}"));
+                    false
+                });
+
+            let accounts = plan_calendar_enabled_accounts(
+                &enabled_accounts(db_tick.list_accounts().unwrap_or_default()),
+                &|a| crate::services::calendar::capability::calendar_available(&db_tick, a),
+                &|_| true, // calendar_available already applied the opt-in pref
+            );
+            let mut planned = Vec::new();
+            for account in accounts {
+                let events = match db_tick.list_visible_calendar_events(&account.id, now, now + lead_secs + 60) {
+                    Ok(events) => events,
+                    Err(e) => {
+                        crate::services::logger::log(
+                            "error",
+                            "sync",
+                            format!("meeting notifier: event query failed for {}: {e}", account.email),
+                        );
+                        continue;
+                    }
+                };
+                let calendars = match db_tick.list_calendars(&account.id) {
+                    Ok(calendars) => calendars,
+                    Err(e) => {
+                        crate::services::logger::log(
+                            "error",
+                            "sync",
+                            format!("meeting notifier: calendar query failed for {}: {e}", account.email),
+                        );
+                        continue;
+                    }
+                };
+                for event in crate::services::calendar::notify::plan_meeting_notifications(
+                    &events,
+                    &calendars,
+                    now,
+                    lead_secs,
+                    &account.email,
+                ) {
+                    let minutes_left = ((event.start_time - now) as f64 / 60.0).ceil() as i64;
+                    let (title, body) =
+                        crate::services::calendar::notify::notification_text(event, minutes_left, show_title);
+                    if let Err(e) = db_tick.mark_calendar_event_notified(&event.id, now) {
+                        crate::services::logger::log(
+                            "error",
+                            "sync",
+                            format!("meeting notifier: failed to persist notified marker: {e}"),
+                        );
+                    }
+                    planned.push((event.clone(), title, body));
+                }
             }
+            planned
+        })
+        .await
+        {
+            Ok(planned) => planned,
+            Err(_) => continue,
         };
 
-        let show_title = crate::services::calendar::notify::notification_shows_title(&db).unwrap_or_else(|e| {
-            crate::services::logger::log("error", "sync", format!("meeting notifier: pref read failed: {e}"));
-            false
-        });
-
-        let now = chrono::Utc::now().timestamp();
-        let accounts = plan_calendar_enabled_accounts(
-            &enabled_accounts(db.list_accounts().unwrap_or_default()),
-            &|a| crate::services::calendar::capability::calendar_available(&db, a),
-            &|_| true, // calendar_available already applied the opt-in pref
-        );
-        for account in accounts {
-            let events = match db.list_visible_calendar_events(&account.id, now, now + lead_secs + 60) {
-                Ok(events) => events,
-                Err(e) => {
-                    crate::services::logger::log(
-                        "error",
-                        "sync",
-                        format!("meeting notifier: event query failed for {}: {e}", account.email),
-                    );
-                    continue;
-                }
-            };
-            let calendars = match db.list_calendars(&account.id) {
-                Ok(calendars) => calendars,
-                Err(e) => {
-                    crate::services::logger::log(
-                        "error",
-                        "sync",
-                        format!("meeting notifier: calendar query failed for {}: {e}", account.email),
-                    );
-                    continue;
-                }
-            };
-            for event in crate::services::calendar::notify::plan_meeting_notifications(
-                &events,
-                &calendars,
-                now,
-                lead_secs,
-                &account.email,
-            ) {
-                let minutes_left = ((event.start_time - now) as f64 / 60.0).ceil() as i64;
-                let (title, body) =
-                    crate::services::calendar::notify::notification_text(event, minutes_left, show_title);
-                if let Err(e) = app.notification().builder().title(&title).body(&body).show() {
-                    crate::services::logger::log(
-                        "error",
-                        "sync",
-                        format!("meeting notifier: OS notification failed: {e}"),
-                    );
-                }
-                let _ = app.emit("meeting-reminder", MeetingReminderEvent { event: event.clone() });
-                if let Err(e) = db.mark_calendar_event_notified(&event.id, now) {
-                    crate::services::logger::log(
-                        "error",
-                        "sync",
-                        format!("meeting notifier: failed to persist notified marker: {e}"),
-                    );
-                }
+        for (event, title, body) in due_notifications {
+            if let Err(e) = app.notification().builder().title(&title).body(&body).show() {
+                crate::services::logger::log(
+                    "error",
+                    "sync",
+                    format!("meeting notifier: OS notification failed: {e}"),
+                );
             }
+            let _ = app.emit("meeting-reminder", MeetingReminderEvent { event });
         }
     }
 }
@@ -848,7 +869,11 @@ impl crate::services::outbox::OutboxProviders for AppOutboxProviders {
 async fn outbox_dispatch_loop(db: Arc<Database>, app: AppHandle, stop_flag: Arc<AtomicBool>) {
     use tauri::Manager;
 
-    if let Err(e) = crate::services::outbox::recover_interrupted_outbox(&db, crate::services::clock::now_secs()) {
+    let db_recover = db.clone();
+    let now = crate::services::clock::now_secs();
+    if let Ok(Err(e)) =
+        tokio::task::spawn_blocking(move || crate::services::outbox::recover_interrupted_outbox(&db_recover, now)).await
+    {
         crate::services::logger::log(
             "error",
             "sync",
@@ -1010,10 +1035,14 @@ async fn memory_consolidation_loop(db: Arc<Database>, app: AppHandle, account_id
             return;
         }
 
-        let (enabled, interval_mins) = match crate::services::memory::config::get_config(&db) {
-            Ok(c) => (c.enabled, c.consolidation_interval_minutes),
-            Err(_) => (false, 0),
-        };
+        let db_cfg = db.clone();
+        let (enabled, interval_mins) =
+            tokio::task::spawn_blocking(move || match crate::services::memory::config::get_config(&db_cfg) {
+                Ok(c) => (c.enabled, c.consolidation_interval_minutes),
+                Err(_) => (false, 0),
+            })
+            .await
+            .unwrap_or((false, 0));
 
         let sleep_secs = if enabled && interval_mins > 0 {
             (interval_mins as u64).saturating_mul(60)
@@ -1031,7 +1060,14 @@ async fn memory_consolidation_loop(db: Arc<Database>, app: AppHandle, account_id
             continue;
         }
 
-        if let Err(e) = crate::services::memory::consolidation::run_consolidation(&db, Some(&app), &account_id) {
+        let db_run = db.clone();
+        let app_run = app.clone();
+        let acc_run = account_id.clone();
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || {
+            crate::services::memory::consolidation::run_consolidation(&db_run, Some(&app_run), &acc_run)
+        })
+        .await
+        {
             let _ = app.emit(
                 "app-log",
                 AppLogEvent {
@@ -1068,7 +1104,19 @@ async fn vacuum_loop(db: Arc<Database>, app: AppHandle, stop_flag: Arc<AtomicBoo
             return;
         }
 
-        if let Err(e) = db.incremental_vacuum_pages(VACUUM_PAGES_PER_TICK) {
+        let db_vac = db.clone();
+        let (vac_res, ckpt_res) = tokio::task::spawn_blocking(move || {
+            (
+                db_vac.incremental_vacuum_pages(VACUUM_PAGES_PER_TICK),
+                db_vac.checkpoint_wal_truncate(),
+            )
+        })
+        .await
+        .unwrap_or_else(|e| {
+            let msg = format!("blocking task panicked: {e}");
+            (Err(AppError::IoError(msg.clone())), Err(AppError::IoError(msg)))
+        });
+        if let Err(e) = vac_res {
             let _ = app.emit(
                 "app-log",
                 AppLogEvent {
@@ -1078,7 +1126,7 @@ async fn vacuum_loop(db: Arc<Database>, app: AppHandle, stop_flag: Arc<AtomicBoo
                 },
             );
         }
-        if let Err(e) = db.checkpoint_wal_truncate() {
+        if let Err(e) = ckpt_res {
             let _ = app.emit(
                 "app-log",
                 AppLogEvent {
@@ -1535,6 +1583,18 @@ mod tests {
 
     // ── gmail_poll_loop ───────────────────────────────────────────────────────
 
+    /// Drive the paused-time single-thread runtime while a `spawn_blocking`
+    /// check finishes on the blocking pool.
+    async fn wait_for_sync_count(count: &AtomicU32, expected: u32) {
+        for _ in 0..200 {
+            if count.load(Ordering::SeqCst) >= expected {
+                return;
+            }
+            tokio::task::yield_now().await;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Sync is called once per interval tick after the initial skip.
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn gmail_poll_loop_calls_sync_on_each_interval() {
@@ -1551,11 +1611,11 @@ mod tests {
 
         tokio::task::yield_now().await; // let the task start and reach ticker.tick()
         tokio::time::advance(Duration::from_secs(61)).await;
-        tokio::task::yield_now().await;
+        wait_for_sync_count(&count, 1).await;
         assert_eq!(count.load(Ordering::SeqCst), 1, "should sync once after first interval");
 
         tokio::time::advance(Duration::from_secs(60)).await;
-        tokio::task::yield_now().await;
+        wait_for_sync_count(&count, 2).await;
         assert_eq!(
             count.load(Ordering::SeqCst),
             2,
@@ -1584,7 +1644,10 @@ mod tests {
 
         tokio::task::yield_now().await; // let the task start and reach ticker.tick()
         tokio::time::advance(Duration::from_secs(61)).await;
-        tokio::task::yield_now().await;
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+            std::thread::sleep(Duration::from_millis(2));
+        }
         assert_eq!(count.load(Ordering::SeqCst), 0, "must not sync while already syncing");
 
         handle.abort();
@@ -1609,7 +1672,7 @@ mod tests {
 
         tokio::task::yield_now().await; // let the task start and reach ticker.tick()
         tokio::time::advance(Duration::from_secs(61)).await;
-        tokio::task::yield_now().await;
+        wait_for_sync_count(&count, 1).await;
         assert_eq!(count.load(Ordering::SeqCst), 1);
 
         handle.abort();
@@ -1642,7 +1705,7 @@ mod tests {
         // Flip online and advance one more tick — sync should fire.
         online.store(true, Ordering::Relaxed);
         tokio::time::advance(Duration::from_secs(60)).await;
-        tokio::task::yield_now().await;
+        wait_for_sync_count(&count, 1).await;
         assert_eq!(count.load(Ordering::SeqCst), 1, "must sync after reconnect");
 
         handle.abort();

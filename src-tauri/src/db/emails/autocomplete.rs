@@ -1,4 +1,66 @@
 use super::*;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+
+/// Maximum number of accounts cached simultaneously in [`AutocompleteCache`].
+const MAX_CACHED_ACCOUNTS: usize = 16;
+
+#[derive(Debug, Clone)]
+struct CachedSender {
+    email: String,
+    email_lc: String,
+    name: String,
+    name_lc: String,
+    latest: i64,
+}
+
+#[derive(Debug, Clone)]
+struct CachedRecipient {
+    email: String,
+    name: String,
+    name_lc: String,
+    direct_contact: bool,
+    freq: u32,
+    latest: i64,
+}
+
+#[derive(Debug)]
+struct AccountCorrespondents {
+    write_epoch: u64,
+    /// Pre-filtered (`!is_machine_generated_address`) and sorted by `latest DESC`.
+    senders: Vec<CachedSender>,
+    /// Pre-filtered (`!is_machine_generated_address && !is_no_reply_address`)
+    /// and sorted by `(direct_contact DESC, freq DESC, latest DESC)`.
+    recipients: Vec<CachedRecipient>,
+}
+
+/// Per-account correspondent index cached in memory on [`Database`] so typing
+/// in Compose or Search does not re-scan 47k+ emails and `json_each` on every
+/// keystroke. Invalidated automatically whenever `Database::write_epoch`
+/// advances.
+#[derive(Debug, Default)]
+pub(crate) struct AutocompleteCache {
+    entries: HashMap<String, Arc<AccountCorrespondents>>,
+}
+
+/// Parse one entry from `recipients_json` identically to the original SQL
+/// expression: `"Name <addr@host>"` -> `("Name", "addr@host")`, plain
+/// `"addr@host"` -> `("", "addr@host")`.
+fn split_recipient_entry(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.len() <= 3 {
+        return None;
+    }
+    if let Some(lt) = trimmed.find('<') {
+        let rest = &trimmed[lt + 1..];
+        let gt = rest.find('>')?;
+        let email = rest[..gt].to_lowercase();
+        let name = trimmed[..lt].trim().to_string();
+        Some((name, email))
+    } else {
+        Some((String::new(), trimmed.to_lowercase()))
+    }
+}
 
 /// A separator-delimited run this long, with digits scattered through it, is a
 /// generated token — no human picks one as a mailbox name.
@@ -122,20 +184,6 @@ pub(super) fn is_no_reply_address(email: &str) -> bool {
         .any(|seg| NO_REPLY_MARKERS.contains(&seg))
 }
 
-/// Autocomplete over-fetches so that dropping machine and no-reply addresses in
-/// Rust still leaves a full page of suggestions.
-///
-/// Sized off the worst case rather than the average. Filtered addresses are
-/// ~11% of a real contact pool, but they cluster hard by prefix: typing a large
-/// vendor's name can match 90% no-reply, because that is most of what a vendor
-/// ever sends. A shallow multiple returns a two-entry stub exactly when the
-/// user is typing a common name. The extra rows are nearly free — the GROUP BY
-/// and sort behind them run over the whole match set either way, so only the
-/// row decode grows.
-fn overfetch(limit: i32) -> i32 {
-    limit.saturating_mul(12).clamp(limit, 500)
-}
-
 impl Database {
     /// Autocomplete sender email addresses matching a prefix.
     /// Returns distinct sender_email values ordered by recency (most recent email wins).
@@ -147,28 +195,191 @@ impl Database {
     /// Custom IMAP folders (`mailbox = 'folder:…'`) are ordinary filed mail and
     /// stay in scope. Machine-generated envelope addresses are dropped after
     /// the query — see [`is_machine_generated_address`].
+    fn load_account_correspondents(&self, account_id: &str) -> Result<Arc<AccountCorrespondents>> {
+        let epoch_before = self.write_epoch.load(Ordering::Acquire);
+        if epoch_before.is_multiple_of(2) {
+            let cache = self.autocomplete_cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = cache.entries.get(account_id) {
+                if entry.write_epoch == epoch_before {
+                    return Ok(Arc::clone(entry));
+                }
+            }
+        }
+
+        // Cache miss: build both sender and recipient lists in a single streaming
+        // pass over non-spam, non-trash, non-deleted rows (no SQL `json_each`).
+        struct SenderAgg {
+            name: String,
+            latest: i64,
+        }
+        struct RecipAgg {
+            name: String,
+            direct_contact: bool,
+            freq: u32,
+            latest: i64,
+        }
+
+        let mut sender_map: HashMap<String, SenderAgg> = HashMap::new();
+        let mut recip_map: HashMap<String, RecipAgg> = HashMap::new();
+
+        {
+            let conn = self.reader();
+            let mut stmt = conn.prepare(
+                "SELECT sender_email, sender, recipients_json, timestamp, is_sent, mailbox
+                 FROM emails
+                 WHERE account_id = ?1
+                   AND is_deleted = 0
+                   AND mailbox NOT IN ('spam', 'trash')",
+            )?;
+            let mut rows = stmt.query(params![account_id])?;
+            while let Some(row) = rows.next()? {
+                let sender_email: String = row.get(0)?;
+                let sender_name: String = row.get(1)?;
+                let recipients_json: String = row.get(2)?;
+                let timestamp: i64 = row.get(3)?;
+                let is_sent: i32 = row.get(4)?;
+                let mailbox: String = row.get(5)?;
+
+                // Senders branch (preserves original sender_email case; latest row wins).
+                if !is_machine_generated_address(&sender_email) {
+                    match sender_map.get_mut(&sender_email) {
+                        Some(agg) => {
+                            if timestamp >= agg.latest {
+                                agg.latest = timestamp;
+                                agg.name.clone_from(&sender_name);
+                            }
+                        }
+                        None => {
+                            sender_map.insert(
+                                sender_email.clone(),
+                                SenderAgg {
+                                    name: sender_name.clone(),
+                                    latest: timestamp,
+                                },
+                            );
+                        }
+                    }
+                }
+
+                // Recipients pool — sender branch (always a direct contact).
+                let sender_lc = sender_email.to_lowercase();
+                if !is_machine_generated_address(&sender_lc) && !is_no_reply_address(&sender_lc) {
+                    let agg = recip_map.entry(sender_lc).or_insert_with(|| RecipAgg {
+                        name: String::new(),
+                        direct_contact: false,
+                        freq: 0,
+                        latest: i64::MIN,
+                    });
+                    agg.direct_contact = true;
+                    agg.freq = agg.freq.saturating_add(1);
+                    if timestamp > agg.latest {
+                        agg.latest = timestamp;
+                    }
+                    if !sender_name.is_empty() && sender_name > agg.name {
+                        agg.name = sender_name;
+                    }
+                }
+
+                // Recipients pool — recipients_json branch. Fast-skip empty arrays.
+                if recipients_json.len() > 2 {
+                    let is_direct = is_sent != 0 || mailbox == "sent";
+                    for raw in parse_addr_list(&recipients_json) {
+                        let Some((name, email_lc)) = split_recipient_entry(&raw) else {
+                            continue;
+                        };
+                        if is_machine_generated_address(&email_lc) || is_no_reply_address(&email_lc) {
+                            continue;
+                        }
+                        let agg = recip_map.entry(email_lc).or_insert_with(|| RecipAgg {
+                            name: String::new(),
+                            direct_contact: false,
+                            freq: 0,
+                            latest: i64::MIN,
+                        });
+                        if is_direct {
+                            agg.direct_contact = true;
+                        }
+                        agg.freq = agg.freq.saturating_add(1);
+                        if timestamp > agg.latest {
+                            agg.latest = timestamp;
+                        }
+                        if !name.is_empty() && name > agg.name {
+                            agg.name = name;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut senders: Vec<CachedSender> = sender_map
+            .into_iter()
+            .map(|(email, agg)| {
+                let email_lc = email.to_lowercase();
+                let name_lc = agg.name.to_lowercase();
+                CachedSender {
+                    email,
+                    email_lc,
+                    name: agg.name,
+                    name_lc,
+                    latest: agg.latest,
+                }
+            })
+            .collect();
+        senders.sort_by(|a, b| b.latest.cmp(&a.latest).then_with(|| a.email.cmp(&b.email)));
+
+        let mut recipients: Vec<CachedRecipient> = recip_map
+            .into_iter()
+            .map(|(email, agg)| {
+                let name_lc = agg.name.to_lowercase();
+                CachedRecipient {
+                    email,
+                    name: agg.name,
+                    name_lc,
+                    direct_contact: agg.direct_contact,
+                    freq: agg.freq,
+                    latest: agg.latest,
+                }
+            })
+            .collect();
+        recipients.sort_by(|a, b| {
+            b.direct_contact
+                .cmp(&a.direct_contact)
+                .then_with(|| b.freq.cmp(&a.freq))
+                .then_with(|| b.latest.cmp(&a.latest))
+                .then_with(|| a.email.cmp(&b.email))
+        });
+
+        let snapshot = Arc::new(AccountCorrespondents {
+            write_epoch: epoch_before,
+            senders,
+            recipients,
+        });
+
+        let epoch_after = self.write_epoch.load(Ordering::Acquire);
+        if epoch_before.is_multiple_of(2) && epoch_after == epoch_before {
+            let mut cache = self.autocomplete_cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if cache.entries.len() >= MAX_CACHED_ACCOUNTS && !cache.entries.contains_key(account_id) {
+                cache.entries.clear();
+            }
+            cache.entries.insert(account_id.to_string(), Arc::clone(&snapshot));
+        }
+
+        Ok(snapshot)
+    }
+
     pub fn autocomplete_senders(&self, account_id: &str, prefix: &str, limit: i32) -> Result<Vec<(String, String)>> {
-        let conn = self.reader();
-        // LIKE pattern: case-insensitive prefix match on email or sender name
-        let pattern = format!("%{}%", prefix.to_lowercase());
-        let mut stmt = conn.prepare(
-            "SELECT sender_email, sender, MAX(timestamp) as latest
-             FROM emails
-             WHERE account_id = ?1
-               AND is_deleted = 0
-               AND mailbox NOT IN ('spam', 'trash')
-               AND (LOWER(sender_email) LIKE ?2 OR LOWER(sender) LIKE ?2)
-             GROUP BY sender_email
-             ORDER BY latest DESC
-             LIMIT ?3",
-        )?;
-        let rows = stmt.query_map(params![account_id, pattern, overfetch(limit)], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        Ok(rows
-            .filter_map(|r| r.ok())
-            .filter(|(email, _)| !is_machine_generated_address(email))
-            .take(limit.max(0) as usize)
+        let cap = limit.max(0) as usize;
+        if cap == 0 {
+            return Ok(Vec::new());
+        }
+        let correspondents = self.load_account_correspondents(account_id)?;
+        let needle = prefix.to_lowercase();
+        Ok(correspondents
+            .senders
+            .iter()
+            .filter(|s| needle.is_empty() || s.email_lc.contains(&needle) || s.name_lc.contains(&needle))
+            .take(cap)
+            .map(|s| (s.email.clone(), s.name.clone()))
             .collect())
     }
 
@@ -194,68 +405,48 @@ impl Database {
         context_domain: Option<&str>,
         limit: i32,
     ) -> Result<Vec<(String, String, bool)>> {
-        let conn = self.reader();
-        let pattern = format!("%{}%", prefix.to_lowercase());
-        let domain_pattern = context_domain
-            .map(|d| format!("%@{}", d.to_lowercase()))
-            .unwrap_or_default();
+        let cap = limit.max(0) as usize;
+        if cap == 0 {
+            return Ok(Vec::new());
+        }
+        let correspondents = self.load_account_correspondents(account_id)?;
+        let needle = prefix.to_lowercase();
+        let domain_suffix = context_domain
+            .filter(|d| !d.is_empty())
+            .map(|d| format!("@{}", d.to_lowercase()));
 
-        // Extract clean email addresses from recipients_json which may contain
-        // "Name <email>" format or plain email strings.
-        // Use CASE to extract the part between < and > if present, otherwise use as-is.
-        let sql = "
-            WITH all_contacts AS (
-                SELECT LOWER(sender_email) AS email, sender AS name, timestamp, 1 AS direct_contact
-                FROM emails
-                WHERE account_id = ?1 AND is_deleted = 0 AND mailbox NOT IN ('spam', 'trash')
-                UNION ALL
-                SELECT LOWER(
-                    CASE
-                        WHEN INSTR(TRIM(je.value), '<') > 0
-                        THEN SUBSTR(TRIM(je.value),
-                                    INSTR(TRIM(je.value), '<') + 1,
-                                    INSTR(TRIM(je.value), '>') - INSTR(TRIM(je.value), '<') - 1)
-                        ELSE TRIM(je.value)
-                    END
-                ) AS email,
-                CASE
-                    WHEN INSTR(TRIM(je.value), '<') > 0
-                    THEN TRIM(SUBSTR(TRIM(je.value), 1, INSTR(TRIM(je.value), '<') - 1))
-                    ELSE ''
-                END AS name,
-                e.timestamp,
-                -- Addressed BY the user (sent mail) = a real contact. Addressed
-                -- ALONGSIDE the user on inbound mail = a stranger sharing a To/Cc
-                -- line, which must not outrank anyone on raw frequency.
-                CASE WHEN e.is_sent = 1 OR e.mailbox = 'sent' THEN 1 ELSE 0 END AS direct_contact
-                FROM emails e, json_each(e.recipients_json) je
-                WHERE e.account_id = ?1
-                  AND e.is_deleted = 0
-                  AND e.mailbox NOT IN ('spam', 'trash')
-                  AND LENGTH(TRIM(je.value)) > 3
-            )
-            SELECT email, MAX(CASE WHEN name != '' THEN name ELSE '' END) AS name, COUNT(*) AS freq,
-                   CASE WHEN ?4 != '' AND email LIKE ?4 THEN 1 ELSE 0 END AS domain_match
-            FROM all_contacts
-            WHERE email LIKE ?2 OR LOWER(name) LIKE ?2
-            GROUP BY email
-            ORDER BY domain_match DESC, MAX(direct_contact) DESC, freq DESC, MAX(timestamp) DESC
-            LIMIT ?3
-        ";
+        let matches =
+            |r: &&CachedRecipient| needle.is_empty() || r.email.contains(&needle) || r.name_lc.contains(&needle);
 
-        let mut stmt = conn.prepare(sql)?;
-        let rows = stmt.query_map(params![account_id, pattern, overfetch(limit), domain_pattern], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i32>(3)? != 0,
-            ))
-        })?;
-        Ok(rows
-            .filter_map(|r| r.ok())
-            .filter(|(email, _, _)| !is_machine_generated_address(email) && !is_no_reply_address(email))
-            .take(limit.max(0) as usize)
-            .collect())
+        let Some(suffix) = domain_suffix else {
+            return Ok(correspondents
+                .recipients
+                .iter()
+                .filter(matches)
+                .take(cap)
+                .map(|r| (r.email.clone(), r.name.clone(), false))
+                .collect());
+        };
+
+        // Preserve `(direct_contact DESC, freq DESC, latest DESC)` order while
+        // hoisting context-domain matches to the front without re-sorting.
+        let mut domain_hits: Vec<(String, String, bool)> = Vec::with_capacity(cap);
+        let mut other_hits: Vec<(String, String, bool)> = Vec::with_capacity(cap);
+        for r in correspondents.recipients.iter().filter(matches) {
+            if r.email.ends_with(&suffix) {
+                if domain_hits.len() < cap {
+                    domain_hits.push((r.email.clone(), r.name.clone(), true));
+                }
+            } else if other_hits.len() < cap {
+                other_hits.push((r.email.clone(), r.name.clone(), false));
+            }
+            if domain_hits.len() == cap {
+                break;
+            }
+        }
+        let remaining = cap.saturating_sub(domain_hits.len());
+        domain_hits.extend(other_hits.into_iter().take(remaining));
+        Ok(domain_hits)
     }
 
     /// Get the 0-based position of an email in the inbox, grouped by thread recency.
@@ -902,5 +1093,49 @@ mod tests {
 
         // Unified order: e2a (300), e-mid (200), e1a (100).
         assert_eq!(db.get_email_inbox_position(AccountScope::AllEnabled, "e1a").unwrap(), 2);
+    }
+
+    #[test]
+    fn autocomplete_cache_hits_on_repeat_and_invalidates_on_write() {
+        let db = Database::new_for_testing().unwrap();
+        insert_contact_email(
+            &db,
+            "e1",
+            "acc1",
+            "t1",
+            "Alice",
+            "alice@example.com",
+            r#"["Bob <bob@example.com>"]"#,
+            "sent",
+            100,
+        );
+
+        let first = db.autocomplete_recipients("acc1", "bob", None, 10).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].0, "bob@example.com");
+
+        // Cache entry should now be populated for acc1.
+        assert!(db.autocomplete_cache.lock().unwrap().entries.contains_key("acc1"));
+
+        // A second query with a different prefix reuses the cached snapshot.
+        let second = db.autocomplete_senders("acc1", "alice", 10).unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].0, "alice@example.com");
+
+        // Writing a new email advances write_epoch and invalidates the cache immediately.
+        insert_contact_email(
+            &db,
+            "e2",
+            "acc1",
+            "t2",
+            "Carol",
+            "carol@example.com",
+            "[]",
+            "inbox",
+            200,
+        );
+        let third = db.autocomplete_recipients("acc1", "carol", None, 10).unwrap();
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[0].0, "carol@example.com");
     }
 }

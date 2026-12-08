@@ -344,6 +344,8 @@ export function ReplyCompose({
       },
       (err) => addLog('error', 'sync', `Could not save the reply draft: ${errorText(err)}`),
       restoredDraft?.id,
+      undefined,
+      (id, accountId) => api.deleteDraft?.(id, accountId) ?? Promise.resolve(),
     );
   }
   const debouncedRef = useRef<DebouncedDraftSaver>(
@@ -447,7 +449,7 @@ export function ReplyCompose({
     const draftId = await settleDraft();
     if (draftId) {
       await api
-        .deleteDraft(draftId, draftAccountId)
+        .deleteDraft(draftId, autosaverRef.current?.currentAccountId() ?? draftAccountId)
         .catch((err) => addLog('error', 'sync', `Could not delete the reply draft: ${errorText(err)}`));
     }
     onCancel();
@@ -742,7 +744,7 @@ export function ReplyCompose({
 
   return (
     <div
-      className={`mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4 ${fileOver ? 'ring-2 ring-primary-500' : ''}`}
+      className={`mt-4 min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-4 ${fileOver ? 'ring-2 ring-primary-500' : ''}`}
       onKeyDownCapture={handleSendKey}
       {...dropProps}
     >

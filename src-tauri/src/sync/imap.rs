@@ -3053,6 +3053,14 @@ impl EmailProvider for ImapClient {
                 )));
             }
 
+            // Verify the UID still belongs to the expected Message-ID before
+            // moving it, matching `trash_uid_blocking` / `archive_uid_blocking`
+            // so a stale UID after a UIDVALIDITY change can never move another
+            // message.
+            if let Some(message_id) = expected_id.as_deref() {
+                Self::check_uid_holds(&mut session, uid, message_id)?;
+            }
+
             // The message's UID in the target folder lets the caller re-ingest
             // it under its new id without a full folder resync.
             let new_uid = Self::move_and_find_uid(&mut session, uid, &target_for_select, expected_id.as_deref())?;
