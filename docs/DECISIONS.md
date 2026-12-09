@@ -5240,3 +5240,21 @@ pressing Send.
 **Rejected:** *Prompting for a separate confirmation whenever a recipient does not appear
 verbatim in the user's message* — adds friction to the common "draft to the sender/contact
 mentioned in this email" workflow without preventing any irreversible action.
+
+## 2026-12-09 — A Gmail draft goes up without the addresses Gmail refuses
+
+**Decision:** The copy of a draft pushed to Gmail (`drafts.create` and `drafts.update`) leaves
+out every To, Cc and Bcc address whose domain has no dot, such as `ana@exam`; the rest of the
+draft goes up. Sending is unchanged: a message to such an address still fails, so the user
+completes it. The next pull brings the Gmail copy back, so the address also leaves the stored
+draft; an open composer keeps what the user typed and saves it again.
+**Context:** Gmail refuses a whole draft over one such address with 400 "Invalid To header".
+The composer autosaves the address in its input box while the user is still typing it, and
+lettre accepts a dotless domain (RFC 5322 allows one), so the draft never reached Gmail and was
+pushed again after every restart. From 11/11 to 09/12/2026 Gmail counted 84 of 181
+`drafts.create` calls as 400s, against 1 of 4,536 `drafts.update` calls.
+**Rejected:**
+- *Not autosaving a half-typed address in the composer*: stops new cases, but a draft already
+  stored with one, or one confirmed with Enter, still never reaches Gmail.
+- *Refusing the push locally until the address is complete*: no more 400s, but the draft still
+  stays out of Gmail.

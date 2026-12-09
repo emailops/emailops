@@ -803,9 +803,9 @@ impl GmailClient {
         let mime = crate::sync::mime_builder::build_draft_mime(&crate::sync::mime_builder::SendMimeParams {
             from_email,
             from_name: None,
-            to_emails,
-            cc_emails,
-            bcc_emails,
+            to_emails: &gmail_draft_recipients(to_emails),
+            cc_emails: &gmail_draft_recipients(cc_emails),
+            bcc_emails: &gmail_draft_recipients(bcc_emails),
             keep_bcc: true,
             subject,
             in_reply_to,
@@ -2835,6 +2835,22 @@ fn base64_url_encode(data: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(data)
 }
 
+/// The addresses of a draft that Gmail will store. Gmail refuses the whole
+/// draft (400 "Invalid To header") over one address whose domain has no dot,
+/// which lettre accepts: what the composer autosaves while the user is still
+/// typing it (`ana@exam`). Such an address stays out of the Gmail copy.
+fn gmail_draft_recipients(addresses: &[String]) -> Vec<String> {
+    addresses
+        .iter()
+        .filter(|address| match address.rsplit_once('@') {
+            Some((_, domain)) => domain.contains('.'),
+            // No `@` at all: left to the MIME builder, which refuses it.
+            None => true,
+        })
+        .cloned()
+        .collect()
+}
+
 /// Body of a successful `POST /users/me/messages/send` — Gmail returns the
 /// canonical `id` / `threadId` of the freshly created Sent message.
 #[derive(serde::Deserialize)]
@@ -3630,6 +3646,86 @@ mod tests {
             )
             .unwrap();
         assert!(payload["message"].get("threadId").is_none(), "got {payload}");
+    }
+
+    /// Regression (T-0089): the composer autosaves an address the user is
+    /// still typing (`ana@exam`), and Gmail refuses the whole draft over it
+    /// with 400 "Invalid To header" (seen live). The mock answers the same way
+    /// whenever that address reaches the MIME.
+    #[tokio::test]
+    async fn a_draft_whose_only_recipient_is_half_typed_is_created_at_gmail() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+        struct CarriesHalfTypedAddress;
+        impl wiremock::Match for CarriesHalfTypedAddress {
+            fn matches(&self, request: &Request) -> bool {
+                let payload: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let raw = payload["message"]["raw"].as_str().unwrap();
+                base64_url_decode(raw).unwrap().contains("ana@exam")
+            }
+        }
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/users/me/drafts"))
+            .and(CarriesHalfTypedAddress)
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "error": {
+                    "code": 400,
+                    "message": "Invalid To header",
+                    "errors": [{ "reason": "invalidArgument" }]
+                }
+            })))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/users/me/drafts"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(r#"{"id":"d-1"}"#, "application/json"))
+            .mount(&server)
+            .await;
+        let client = GmailClient::new("tok".into(), None, None, None).with_base_url(server.uri());
+
+        let created = EmailProvider::create_draft(
+            &client,
+            "me@example.com",
+            &["ana@exam".to_string()],
+            &[],
+            &[],
+            "",
+            &EmailBody::with_html("hi", "<p>hi</p>"),
+            &[],
+            None,
+        )
+        .await;
+
+        assert_eq!(created.ok().as_deref(), Some("d-1"));
+    }
+
+    /// The complete addresses of a draft still reach Gmail; only the
+    /// half-typed ones stay out, in To, Cc and Bcc alike.
+    #[test]
+    fn a_gmail_draft_keeps_complete_addresses_and_leaves_out_half_typed_ones() {
+        let client = GmailClient::new("tok".into(), None, None, None);
+        let payload = client
+            .draft_payload(
+                "me@example.com",
+                &["bob@example.com".to_string(), "ana@exam".to_string()],
+                &["cy@exam".to_string()],
+                &["dee@exam".to_string()],
+                "Hello",
+                &EmailBody::plain("draft"),
+                &[],
+                None,
+            )
+            .unwrap();
+
+        let mime = base64_url_decode(payload["message"]["raw"].as_str().unwrap()).unwrap();
+        assert!(mime.contains("To: bob@example.com\r\n"), "{mime}");
+        for half_typed in ["ana@exam", "cy@exam", "dee@exam"] {
+            assert!(!mime.contains(half_typed), "{half_typed} reached Gmail: {mime}");
+        }
     }
 
     #[tokio::test]
