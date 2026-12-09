@@ -6,10 +6,12 @@ import { SnoozeOptions } from '@/components/Inbox/SnoozePicker';
 import type { MailboxView } from '@/lib/api';
 import * as api from '@/lib/api';
 import { computeDropdownTop } from '@/lib/dropdownPosition';
+import { errorText } from '@/lib/errors';
 import { folderLabel } from '@/lib/folderDisplay';
 import { useAccountStore } from '@/stores/accountStore';
 import { isSnoozed, threadRefOf, useEmailStore } from '@/stores/emailStore';
 import { useFolderStore } from '@/stores/folderStore';
+import { useLogStore } from '@/stores/logStore';
 import { useOverlay } from '@/stores/overlayStore';
 import { useSenderStore } from '@/stores/senderStore';
 import type { Email } from '@/types';
@@ -111,6 +113,7 @@ export function EmailActionsMenu({
   const unsnoozeThreads = useEmailStore((s) => s.unsnoozeThreads);
   const snoozed = useEmailStore((s) => isSnoozed(s.snoozes, email));
   const openSenderDialog = useSenderStore((s) => s.openDialog);
+  const addLog = useLogStore((s) => s.addLog);
   const { moveTargets } = useMoveTargets(email);
   const actsOn = actsOnProp === undefined ? { address: email.senderEmail, kind: 'sender' as const } : actsOnProp;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -166,6 +169,25 @@ export function EmailActionsMenu({
     });
     setMenuPos((pos) => (pos && pos.top !== top ? { ...pos, top } : pos));
   }, [menuOpen, menuView]);
+
+  /** Copy the whole thread as Markdown; `nameless` swaps names for initials
+   *  and drops addresses. */
+  const copyThread = async (nameless: boolean) => {
+    setMenuOpen(false);
+    try {
+      // The write has to start inside the click: WKWebView refuses one
+      // that begins after the thread has been awaited.
+      const markdown = api
+        .getThreadMarkdown(email.accountId, email.threadId, nameless)
+        .then((text) => new Blob([text], { type: 'text/plain' }));
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': markdown })]);
+      addLog('success', 'system', t('inbox:emailRow.threadCopied'));
+      onStatus(t('inbox:emailRow.threadCopied'));
+    } catch (err) {
+      addLog('error', 'system', `${t('inbox:emailRow.threadCopyFailed')}: ${errorText(err)}`);
+      onStatus(t('inbox:emailRow.threadCopyFailed'));
+    }
+  };
 
   return (
     <div ref={menuRef} className="relative flex-shrink-0">
@@ -453,6 +475,40 @@ export function EmailActionsMenu({
                     />
                   </svg>
                   {t('inbox:emailRow.createClassificationRule')}
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void copyThread(false);
+                  }}
+                  className="w-full text-left px-3 py-2 text-sm whitespace-nowrap text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                >
+                  <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                    />
+                  </svg>
+                  {t('inbox:emailRow.copyThreadMarkdown')}
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void copyThread(true);
+                  }}
+                  className="w-full text-left px-3 py-2 text-sm whitespace-nowrap text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                >
+                  <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
+                    />
+                  </svg>
+                  {t('inbox:emailRow.copyThreadMarkdownNameless')}
                 </button>
                 <button
                   onClick={async (e) => {
