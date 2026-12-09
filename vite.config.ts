@@ -16,7 +16,10 @@ export default defineConfig({
     // Keep per-file isolation while reusing the jsdom environment once per
     // worker instead of constructing it from scratch for every test file
     // (~69% of CI frontend test time was pure jsdom boot overhead).
-    pool: 'vmThreads',
+    // Use `vmForks` (not `vmThreads`) because Node worker_threads ignore
+    // runtime `process.env.TZ` updates (`vi.stubEnv('TZ', ...)` in DST tests
+    // such as snooze.test.ts on UTC CI runners).
+    pool: 'vmForks',
     globals: true,
     // Never pick up test files from agent worktrees under .claude/ — they
     // duplicate src/ against a different node_modules (two React copies →
