@@ -11,6 +11,7 @@ the list.
 - `inbox.categories` the Primary/Social/Updates/Forums/Promotions tabs filter the list.
 - `inbox.open` clicking a row shows the thread with its subject as the page H1.
 - `inbox.close` Back hides the thread and shows the list again.
+- `inbox.copy-thread` the row's ⋮ menu → **Copy to Markdown** puts the whole conversation on the clipboard (title, message count, one numbered block per message with sender, date, new content and attachment names) and the row shows "Thread copied". **Copy to Markdown without names** copies the same text with each sender and recipient replaced by their initials and no addresses. The open email's toolbar carries the same ⋮ menu.
 - `inbox.unread` the header's **All / Unread** toggle lists only conversations with an unread message (flat views: unread messages), in every mailbox view and sidebar filter; hidden during a free-text search.
 - `inbox.columns` the folder sidebar and (split view) the email list resize from the line on their right edge: drag, arrows / Home / End, double-click for the default; a column stops growing when the reading pane reaches 320 px; when the right dock opens or the window narrows, a widened column gives its extra width back (list first, down to its default) and gets it back when the dock closes; a drag saves once, on release; the widths survive a relaunch.
 
@@ -18,7 +19,7 @@ the list.
 
 - Sidebar → Views → **Inbox** (default view after launch).
 - Clicking an account in the sidebar switches the list to that account; **All accounts** merges them.
-- A row's ⋮ menu also offers "Open in new tab" and "Chat about this thread".
+- A row's ⋮ menu also offers "Open in new tab", "Chat about this thread" and "Copy to Markdown" (the whole conversation on the clipboard, for pasting into another app).
 - The list header's **All | Unread** segmented control (`role="radiogroup"`, aria `Show all or only unread emails`).
 
 ## Driving it with verify.sh
