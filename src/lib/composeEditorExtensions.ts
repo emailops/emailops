@@ -445,9 +445,6 @@ export const composeEditorExtensions: Extensions = [
           if (typeof node.attrs.title === 'string') img.title = node.attrs.title;
           if (node.attrs.width != null) img.setAttribute('width', String(node.attrs.width));
           if (node.attrs.height != null) img.setAttribute('height', String(node.attrs.height));
-          if (typeof node.attrs.style === 'string' && node.attrs.style) {
-            img.setAttribute('style', node.attrs.style);
-          }
           return { dom: img };
         }
         const placeholder = document.createElement('span');

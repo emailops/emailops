@@ -1000,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn header_injection_in_subject_is_sanitized_and_content_id_is_rejected() {
+    fn multiline_subject_is_sanitized_without_rfc2047_crlf() {
         assert_eq!(
             sanitize_subject("Hello\r\nBcc: attacker@evil.example\0"),
             "Hello  Bcc: attacker@evil.example"
@@ -1026,7 +1026,11 @@ mod tests {
             "sanitized subject must serialize as a plain single-line header without RFC-2047 CR/LF:\n{mime}"
         );
         assert!(!mime.contains("=0D") && !mime.contains("=0A"), "{mime}");
+    }
 
+    #[test]
+    fn content_id_with_crlf_is_rejected() {
+        let to = vec!["bob@example.com".to_string()];
         let mut body = EmailBody::with_html("hi", "<p><img src=\"cid:x\"></p>");
         body.inline_images.push(EmailAttachment {
             filename: "a.png".into(),

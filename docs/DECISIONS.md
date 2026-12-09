@@ -5220,12 +5220,23 @@ every command handler* — easy to forget on new commands; centralizing in
 links (`meta/<id>` and `attach/<id>`), populated exclusively from `get_attachments` tool
 outputs in `ChatTrace.referenced_attachment_ids` and passed by `MessageBubble`. Links whose
 id is absent from the turn's allowlist — including messages persisted before this field
-existed — render as plain text instead of clickable attachment chips. Draft generation in
-NEW mode continues to save a draft and open the composer without auto-sending, relying on
-the user's explicit review of recipients before pressing Send.
+existed — render as plain text instead of clickable attachment chips.
 **Context:** Without an allowlist, a prompt-injected or hallucinated `attachment://` link
 could trick the user into opening an arbitrary attachment from the account in the OS
 default application. Mirroring the existing fail-closed behavior of `email://` and
 `draft://` keeps all three chat URI schemes consistent without requiring a DB migration.
 **Rejected:** *Allowing any `attachment://` link when `referencedAttachmentIds` is absent* —
 would let streaming/legacy/malformed traces bypass the allowlist check.
+
+## 2026-12-09 — Chat NEW-mode drafts open the composer for review without auto-sending
+
+**Decision:** `generate_email_draft` in NEW mode validates recipient/subject syntax and saves
+a local draft that opens in the composer, without adding an extra pre-draft confirmation
+prompt when a recipient address came from mailbox content rather than verbatim user text.
+**Context:** Asking the assistant to "draft an email to the vendor from the latest invoice"
+legitimately takes the recipient from email content. Because the tool only saves a draft and
+never sends mail, the user explicitly reviews the `To` field in the open composer before
+pressing Send.
+**Rejected:** *Prompting for a separate confirmation whenever a recipient does not appear
+verbatim in the user's message* — adds friction to the common "draft to the sender/contact
+mentioned in this email" workflow without preventing any irreversible action.

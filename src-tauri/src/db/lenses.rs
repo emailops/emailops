@@ -417,7 +417,7 @@ impl Database {
         // can't be spliced into the ORDER BY clause, and to pick the right
         // numeric/text comparator for the sort key.
         use crate::models::lens::LensColumnType;
-        let (unique_key_path, schema_cols) = self.lens_schema_cols(lens_id)?;
+        let (unique_key, schema_cols) = self.lens_schema_cols(lens_id)?;
 
         // Build the ORDER BY fragment. The column expression is one of:
         //   - `email_timestamp` (default / "emailTimestamp" key)
@@ -464,11 +464,11 @@ impl Database {
         let limit = limit.clamp(1, 1000);
 
         // Fixed binds first (?1 lens, ?2 limit, ?3 offset, and ?4 the
-        // unique-key path when there is one), then one per filter value.
+        // unique-key column name when there is one), then one per filter value.
         let mut binds: Vec<rusqlite::types::Value> =
             vec![lens_id.to_string().into(), limit.into(), offset.max(0).into()];
-        if let Some(path) = &unique_key_path {
-            binds.push(path.clone().into());
+        if let Some(key) = &unique_key {
+            binds.push(key.clone().into());
         }
         let mut filter_sql = String::new();
         if let Some(acct) = account_id {
@@ -497,7 +497,7 @@ impl Database {
             filter_sql.push_str(&format!(" AND ({})", alternatives.join(" OR ")));
         }
 
-        let rows: Vec<LensRow> = if unique_key_path.is_some() {
+        let rows: Vec<LensRow> = if unique_key.is_some() {
             // Deduplicate by unique-key column value using ROW_NUMBER().
             // COALESCE(NULLIF(..., ''), email_id) keeps null/empty values as
             // separate rows rather than collapsing them all into one.
