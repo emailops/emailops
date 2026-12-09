@@ -23,6 +23,7 @@ pub const SETTINGS_TABS: &[&str] = &[
     "aitranslation",
     "aisearch",
     "skills",
+    "externalTools",
     "privacy",
     "data",
 ];

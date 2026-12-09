@@ -14,6 +14,7 @@ import { MarkdownContent } from './MarkdownContent';
 import { ReasoningSection, StatsFooter } from './ReasoningTrace';
 import { answerCitesAnEmail, buildIdSearchQuery, collectReferencedEmailIds } from './referencedEmails';
 import { SourcesList } from './SourcesList';
+import { ToolApprovalCard } from './ToolApprovalCard';
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -521,6 +522,7 @@ export const MessageBubble = memo(function MessageBubble({
             )}
           </>
         )}
+        <ToolApprovalCard messageId={message.id} />
       </div>
     </div>
   );

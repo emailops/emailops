@@ -350,6 +350,7 @@ mod tests {
             prewarm: false,
             research: false,
             estimate: false,
+            external_tools: false,
         })));
         assert!(startup_timing_enabled(Some(&Command::Search {
             query: "q".into(),
@@ -374,6 +375,7 @@ mod tests {
             prewarm: false,
             research: false,
             estimate: false,
+            external_tools: false,
         })));
         assert!(!startup_timing_enabled(Some(&Command::Doctor)));
         // Bare invocation (REPL) → command is None → startup stays silent.
@@ -438,6 +440,7 @@ mod tests {
                 prewarm: false,
                 research: false,
                 estimate: false,
+                external_tools: false,
             },
         ] {
             assert!(!opens_read_only(Some(&cmd)), "{cmd:?} writes");

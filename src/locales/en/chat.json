@@ -364,5 +364,15 @@
     "statusBar": "Chat: Research in progress… ({{step}})",
     "matchesSoFar": "{{n}} matches so far — the latest:",
     "threadEmails": "{{n}} emails"
+  },
+  "toolApproval": {
+    "title": "The assistant wants to use an external tool",
+    "server": "Server",
+    "tool": "Tool",
+    "arguments": "What would be sent",
+    "allow": "Allow",
+    "deny": "Deny",
+    "alwaysAllow": "Always allow",
+    "alwaysHint": "Always allow stops asking for this tool. You can undo it in Settings › External tools."
   }
 }

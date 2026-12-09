@@ -364,5 +364,15 @@
     "statusBar": "Chat: investigación en curso… ({{step}})",
     "matchesSoFar": "{{n}} coincidencias hasta ahora — las últimas:",
     "threadEmails": "{{n}} correos"
+  },
+  "toolApproval": {
+    "title": "El asistente quiere usar una herramienta externa",
+    "server": "Servidor",
+    "tool": "Herramienta",
+    "arguments": "Lo que se enviaría",
+    "allow": "Permitir",
+    "deny": "Denegar",
+    "alwaysAllow": "Permitir siempre",
+    "alwaysHint": "Permitir siempre deja de preguntar por esta herramienta. Puedes deshacerlo en Ajustes › Herramientas externas."
   }
 }

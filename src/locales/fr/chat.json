@@ -364,5 +364,15 @@
     "statusBar": "Chat : recherche en cours… ({{step}})",
     "matchesSoFar": "{{n}} correspondances jusqu'ici — les dernières :",
     "threadEmails": "{{n}} e-mails"
+  },
+  "toolApproval": {
+    "title": "L’assistant veut utiliser un outil externe",
+    "server": "Serveur",
+    "tool": "Outil",
+    "arguments": "Ce qui serait envoyé",
+    "allow": "Autoriser",
+    "deny": "Refuser",
+    "alwaysAllow": "Toujours autoriser",
+    "alwaysHint": "Toujours autoriser cesse de demander pour cet outil. Vous pouvez l’annuler dans Paramètres › Outils externes."
   }
 }

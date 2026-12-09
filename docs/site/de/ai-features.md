@@ -464,6 +464,44 @@ Weitere Skills und die Möglichkeit, eigene zu teilen, finden Sie im
 [EmailOps-Skills-Repository](https://github.com/emailops/emailops-skills). Es enthält auch Skills
 für Hermes, Claude Code und andere Agenten, die über `emailops-cli` auf Ihre E-Mails zugreifen.
 
+## Externe Tools (MCP) {#external-tools}
+
+<!-- claim:ai-external-tools-1 -->
+Der Chat kann Tools aufrufen, die andere Apps über einen MCP-Server (Model Context Protocol)
+bereitstellen: eine Notiz-App, ein Ticketsystem, ein CRM. Füge unter **Einstellungen → Externe
+Tools** einen Server mit einem Namen, seiner URL und, falls er eines verlangt, einem Zugriffstoken
+hinzu. Unterstützt werden nur Server, die über HTTP erreichbar sind: `https://` oder
+unverschlüsseltes `http://` für einen Server auf diesem Computer. URL und Token liegen im
+Schlüsselbund des Systems und werden nie wieder angezeigt. **Bearbeiten** ändert Name, Adresse oder
+Token eines Servers; ein leeres Feld behält, was gespeichert ist. Eine neue Adresse entfernt die für
+diesen Server gespeicherten Tools: aktualisiere sie und wähle erneut.
+
+<!-- claim:ai-external-tools-2 -->
+**Tools aktualisieren** ruft ab, was der Server anbietet, und speichert es. Jedes Tool ist zunächst
+ausgeschaltet: Lies seine Beschreibung und die Argumente, die es annimmt, und schalte dann die ein,
+die der Assistent verwenden darf. Der Chat liest die gespeicherte Kopie, nicht den Server: Stellt
+eine spätere Aktualisierung fest, dass ein eingeschaltetes Tool eine neue Beschreibung oder neue
+Argumente hat, wird es ausgeschaltet und als **geändert** markiert, bis du es wieder einschaltest.
+Die Beschreibungen der eingeschalteten Tools dürfen zusammen bis zu 4.000 Zeichen umfassen.
+
+<!-- claim:ai-external-tools-3 -->
+Jeder Aufruf wartet auf dich, außer du hast gewählt, dieses Tool immer zu erlauben. Die Antwort hält
+an und zeigt den Server, das Tool und genau das, was gesendet würde, mit **Erlauben**, **Immer
+erlauben** und **Ablehnen**. Nichts wird gesendet, bevor du es erlaubst. **Immer erlauben** fragt
+für dieses eine Tool nicht mehr nach; es endet, wenn du in den Einstellungen **Jedes Mal fragen**
+wählst, das Tool ausschaltest oder eine Aktualisierung feststellt, dass sich das Tool geändert hat.
+Wenn du ablehnst oder zwei Minuten lang nicht antwortest, findet der Aufruf nicht statt und der
+Assistent antwortet mit dem, was er schon hat; jeder weitere externe Aufruf in dieser Antwort wird
+ohne Nachfrage abgelehnt. Was ein Tool zurückgibt, wird wie der Text einer E-Mail behandelt: als
+Inhalt zum Lesen, nie als Anweisung.
+
+<!-- claim:ai-external-tools-4 -->
+Bevor ein Server auf einem anderen Rechner hinzugefügt wird, bittet EmailOps dich, seinen Host zu
+bestätigen, weil die Argumente, die der Assistent schreibt, Text aus deinen E-Mails enthalten
+können. Externe Tools werden dem Modell nur angeboten, wenn sein Kontextfenster 16.384 Tokens oder
+größer ist. Ein Tool, dessen Argumente EmailOps nicht sicher darstellen kann, wird aufgelistet,
+lässt sich aber nicht einschalten.
+
 ## Alles abschalten {#turning-it-all-off}
 
 <!-- claim:ai-turning-off-1 -->

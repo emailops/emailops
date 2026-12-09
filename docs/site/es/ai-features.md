@@ -455,6 +455,43 @@ Hay más skills, y la forma de compartir las tuyas, en el
 [repositorio de skills de EmailOps](https://github.com/emailops/emailops-skills). También incluye
 skills para Hermes, Claude Code y otros agentes que acceden a tu correo con `emailops-cli`.
 
+## Herramientas externas (MCP) {#external-tools}
+
+<!-- claim:ai-external-tools-1 -->
+El chat puede usar herramientas que otras aplicaciones publican mediante un servidor MCP (Model
+Context Protocol): una app de notas, un gestor de tickets, un CRM. En **Ajustes → Herramientas
+externas**, añade un servidor con un nombre, su URL y, si lo pide, un token de acceso. Solo se
+admiten servidores accesibles por HTTP: `https://`, o `http://` sin cifrar para un servidor en este
+ordenador. La URL y el token se guardan en el llavero del sistema y no vuelven a mostrarse.
+**Editar** cambia el nombre, la dirección o el token de un servidor; un campo en blanco conserva lo
+guardado. Una dirección nueva elimina las herramientas guardadas de ese servidor, así que
+actualízalas y vuelve a elegir.
+
+<!-- claim:ai-external-tools-2 -->
+**Actualizar herramientas** obtiene lo que ofrece el servidor y lo guarda. Todas las herramientas
+empiezan desactivadas: lee su descripción y los argumentos que acepta, y activa las que el
+asistente pueda usar. El chat lee la copia guardada, no el servidor: cuando una actualización
+posterior encuentra que una herramienta que activaste tiene otra descripción u otros argumentos,
+la herramienta se desactiva y queda marcada como **cambiada** hasta que la actives otra vez. Las
+descripciones de las herramientas que actives pueden sumar hasta 4.000 caracteres.
+
+<!-- claim:ai-external-tools-3 -->
+Cada llamada te espera, salvo que hayas elegido permitir siempre esa herramienta. La respuesta se
+detiene y muestra el servidor, la herramienta y exactamente lo que se enviaría, con **Permitir**,
+**Permitir siempre** y **Denegar**. No se envía nada hasta que lo permites. **Permitir siempre**
+deja de preguntar por esa herramienta; termina cuando eliges **Preguntar cada vez** en Ajustes,
+apagas la herramienta o una actualización detecta que la herramienta ha cambiado. Si deniegas, o no
+respondes en dos minutos, la llamada no se hace y el asistente responde con lo que ya tiene;
+cualquier otra llamada externa de esa respuesta se rechaza sin preguntar. Lo que devuelve una
+herramienta se trata como el texto de un correo: contenido que leer, nunca instrucciones.
+
+<!-- claim:ai-external-tools-4 -->
+Antes de añadir un servidor que está en otra máquina, EmailOps te pide confirmar su host, porque
+los argumentos que escribe el asistente pueden contener texto de tu correo. Las herramientas
+externas solo se ofrecen al modelo cuando su ventana de contexto es de 16.384 tokens o más. Una
+herramienta cuyos argumentos EmailOps no puede representar con seguridad aparece en la lista, pero
+no se puede activar.
+
 ## Apagarlo todo {#turning-it-all-off}
 
 <!-- claim:ai-turning-off-1 -->

@@ -800,7 +800,13 @@ impl AiService {
         let Some(account_id) = account_id else {
             return;
         };
-        let registry = crate::services::chat::tools::default_registry();
+        // Composed like a real turn's registry, or the prewarmed prefix
+        // would miss the external tools the user enabled.
+        let registry = crate::services::mcp::chat_registry(
+            Arc::new(crate::services::chat::tools::default_registry()),
+            db,
+            crate::services::mcp::ExternalToolsMode::Ask,
+        );
         match crate::services::chat::prewarm_chat(db, &registry, provider.as_ref(), &account_id).await {
             Ok(()) => log(
                 "success",

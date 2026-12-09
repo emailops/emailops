@@ -5,8 +5,10 @@
 // the store holds only the view state for the active account/conversation.
 
 import { create } from 'zustand';
+import type { ChatToolApprovalClosedEvent } from '@/lib/api';
 import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
+import { isToolApprovalEvent, type PendingApprovals, withoutToolApproval, withToolApproval } from '@/lib/toolApproval';
 import type {
   ChatConversation,
   ChatDraftContext,
@@ -91,6 +93,8 @@ interface ChatStore {
   researchExitRequested: boolean;
   /** When the in-flight research started reading (ms), for the time left. */
   researchStartedAt: number | null;
+  /** External tool calls waiting for the user's answer, by assistant message. */
+  pendingApprovals: PendingApprovals;
   /** The user pressed Stop; the run is finishing its batch and the report. */
   turnCancelling: boolean;
   /** A research question awaiting the user's go-ahead: its estimate (how many
@@ -198,6 +202,9 @@ interface ChatStore {
   handleStreamToken: (e: ChatStreamEvent) => void;
   handlePhase: (e: ChatPhaseEvent) => void;
   handleResearchProgress: (e: ChatResearchProgressEvent) => void;
+  /** An external tool call asks for approval / stopped asking. */
+  handleToolApproval: (e: unknown) => void;
+  handleToolApprovalClosed: (e: ChatToolApprovalClosedEvent) => void;
   /** The backend held a quit because research runs: ask the user. */
   handleResearchExitRequested: () => void;
   dismissResearchExit: () => void;
@@ -323,6 +330,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     turnCancelling: false,
     runningResearch: null,
     researchExitRequested: false,
+    pendingApprovals: {},
     pendingResearch: null,
     inputPrefill: null,
     focusInputPending: false,
@@ -831,6 +839,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
         };
       });
     },
+
+    handleToolApproval: (evt) => {
+      if (!isToolApprovalEvent(evt)) return;
+      set((s) => ({ pendingApprovals: withToolApproval(s.pendingApprovals, evt) }));
+    },
+    handleToolApprovalClosed: (evt) => set((s) => ({ pendingApprovals: withoutToolApproval(s.pendingApprovals, evt) })),
 
     handleResearchExitRequested: () => set({ researchExitRequested: true }),
     dismissResearchExit: () => set({ researchExitRequested: false }),

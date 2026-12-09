@@ -17,6 +17,7 @@ pub mod emails;
 pub mod filters;
 pub mod junk;
 pub mod lenses;
+pub mod mcp;
 pub mod memory;
 pub mod outbox;
 pub mod preferences;

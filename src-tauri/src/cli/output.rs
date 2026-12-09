@@ -207,6 +207,15 @@ pub fn emit_error(err: &AppError, mode: OutputMode) {
 /// everything else (1).
 pub fn exit_code(err: &AppError) -> u8 {
     match err {
+        AppError::Mcp(problem) => {
+            use crate::services::mcp::McpProblem;
+            match problem {
+                McpProblem::NotFound => 3,
+                McpProblem::Unauthorized => 4,
+                McpProblem::Unreachable { .. } | McpProblem::Timeout | McpProblem::BadResponse { .. } => 5,
+                _ => 2,
+            }
+        }
         AppError::InvalidInput(_)
         | AppError::Skill(_)
         | AppError::DataMove(_)
@@ -607,6 +616,53 @@ pub fn render_thread(
 /// Render dashboard-style stats — the same numbers as the app's dashboard cards
 /// — one block per account: local/sent/server totals, pipeline coverage
 /// (classified / embeddings / memory / tasks), and per-category counts.
+/// The external tool servers and their stored tools.
+pub fn render_mcp(overview: &crate::services::mcp::McpOverview, style: RenderStyle) -> Result<()> {
+    if style == RenderStyle::Json {
+        return emit_ok(overview);
+    }
+    let color = style.color();
+    println!(
+        "{} {} of {} characters",
+        dim("Catalogue:", color),
+        overview.catalog_used,
+        overview.catalog_limit
+    );
+    if overview.servers.is_empty() {
+        println!("(no external tool servers)");
+    }
+    for server in &overview.servers {
+        let note = if !server.has_url {
+            " (no stored URL: edit it and type its URL again)"
+        } else if !server.refreshed {
+            " (run `mcp refresh` to fetch its tools)"
+        } else {
+            ""
+        };
+        println!(
+            "{} {}{}",
+            paint(&server.name, "1", color),
+            dim(&server.host, color),
+            note
+        );
+        for tool in &server.tools {
+            let state = match (&tool.not_offerable, tool.enabled, tool.changed) {
+                (Some(reason), _, _) => format!("not offerable: {reason}"),
+                (None, true, _) => "on".to_string(),
+                (None, false, true) => "off, changed".to_string(),
+                (None, false, false) => "off".to_string(),
+            };
+            println!(
+                "  {} {} {}",
+                tool.name,
+                dim(&format!("({state})"), color),
+                tool.description
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn render_skills(overview: &crate::services::skills::SkillsOverview, style: RenderStyle) -> Result<()> {
     if style == RenderStyle::Json {
         return emit_ok(overview);

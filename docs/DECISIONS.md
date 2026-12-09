@@ -5258,3 +5258,54 @@ pushed again after every restart. From 11/11 to 09/12/2026 Gmail counted 84 of 1
   stored with one, or one confirmed with Enter, still never reaches Gmail.
 - *Refusing the push locally until the address is complete*: no more 400s, but the draft still
   stays out of Gmail.
+
+## 2026-12-05 — External tools: an MCP client, HTTP only, approved call by call
+
+**Decision:** The chat can call tools of MCP servers the user registers in Settings →
+External tools. EmailOps is a client only, speaks HTTP only (`https://`, or `http://` on
+loopback), and offers tools only (no resources, prompts or sampling). The catalogue the
+model reads is a sanitized snapshot stored in SQLite (migration V048) that changes only
+when the user refreshes a server; a tool whose text changed is switched off until the user
+enables it again. Nothing is enabled by default, enabled tools may add at most 4,000
+characters to the system prompt, and they are not advertised under the compact prompt
+(context windows under 16,384 tokens). Every call asks the user first, inside
+`dispatch_tool`, showing the exact arguments; a denial or two minutes without an answer
+refuses the rest of the turn's external calls. Results are capped and fenced like email
+text. URL and token live in the vault. The client is hand-written behind the `McpClient`
+trait, with no new dependency.
+**Context:** The request was integration with other apps via MCP. The app's premise is
+that mail stays on the machine, and a tool call is the first path by which the model can
+send mail text to a third party on its own initiative, including under a prompt injection
+from an email. The local models' context window is the other limit: every advertised tool
+is paid for in every turn. The choice most open to revision is the hand-written client.
+**Rejected:** *The official `rmcp` SDK* — a new dependency tree for an HTTP subset that
+is small; the trait lets it replace the client later. *EmailOps as an MCP server* — a different feature (other apps reading the mailbox),
+not chosen. *Local servers over stdio* — it means launching third-party programs from a mail
+client; left for a later decision. *Two meta-tools (list / call)* — cheaper in context, but
+the model would pick tools it has never seen described and the approval card would be the
+only control. *Explicit `/server` invocation, like skills* — safe, but the model could never
+decide a tool is useful. *An intent gate instead of approval* — a classifier is not a
+control against injected text. *Trusting a server after the first approval* — the arguments
+are what leak, and they differ in every call. *The URL in a SQLite column* — URLs carry
+keys in practice. *Detecting the protocol generation on every call* — a retried call may run
+twice on the server.
+
+## 2026-12-09 — External tools: "Always allow" per tool, and servers can be edited
+
+**Decision:** The approval card of an external tool call has a third answer, **Always
+allow**, stored per tool (`mcp_tools.always_allow`): the chat then calls that tool without
+asking. The grant is made only from the card of a real call, for the tool the turn asked
+about; it ends when the user chooses **Ask every time** in Settings, switches the tool off,
+or a refresh finds the tool's description or schema changed. A server's name, address and
+token can be edited; a new address drops the stored tools, and a new host never inherits
+the stored token.
+**Context:** Approving the same read-only tool on every call made external tools tedious
+for servers the user trusts, such as one on their own machine. This narrows the earlier
+"approved call by call" rule: for an always-allowed tool, text an email injects into the
+conversation can reach that server without the user seeing the arguments first. The user
+takes that risk tool by tool, and the default stays "ask every call".
+**Rejected:** *Always allow per server* — a server can publish a new tool later, which
+would be trusted unseen. *Granting it from Settings* — the user would allow a tool without
+ever having seen a real call's arguments. *Keeping the grant across a changed description
+or schema* — the user allowed the text they read, not the new one. *Keeping the tools when
+the address changes* — the stored descriptions were written by another server.
