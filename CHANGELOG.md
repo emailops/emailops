@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `http://` on this computer); the URL and token are kept in the system
   keychain. External tools are offered to the model only when its context
   window is 16,384 tokens or larger.
+- **Donate button** next to Star on GitHub. It opens a dialog to support
+  EmailOps through GitHub Sponsors or a one-off Mollie payment, where you
+  choose the amount. The Give feedback button is now just **Feedback**, so
+  the three fit on one row.
 
 ### Fixed
 
