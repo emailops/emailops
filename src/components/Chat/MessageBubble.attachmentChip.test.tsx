@@ -53,7 +53,7 @@ afterEach(() => {
   container.remove();
 });
 
-function answer(content: string): ChatMessage {
+function answer(content: string, referencedAttachmentIds: string[]): ChatMessage {
   return {
     id: 'm1',
     conversationId: 'c1',
@@ -64,12 +64,22 @@ function answer(content: string): ChatMessage {
     tokenCount: null,
     latencyMs: null,
     createdAt: 0,
+    trace: {
+      route: { mode: 'tools_first', reason: '', matchedKeywords: [], classifier: 'test' },
+      toolCalls: [],
+      model: 'test',
+      totalElapsedMs: 1,
+      steps: [],
+      referencedAttachmentIds,
+    },
   };
 }
 
-async function clickChip(content: string) {
+async function clickChip(content: string, referencedAttachmentIds: string[]) {
   act(() => {
-    root.render(<MessageBubble message={answer(content)} isStreaming={false} accountId="acc-1" />);
+    root.render(
+      <MessageBubble message={answer(content, referencedAttachmentIds)} isStreaming={false} accountId="acc-1" />,
+    );
   });
   const chip = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'report.csv');
   if (!chip) throw new Error('attachment chip not rendered');
@@ -81,7 +91,7 @@ async function clickChip(content: string) {
 
 describe('MessageBubble — attachment chip', () => {
   it('opens an email attachment in a viewer tab, downloaded or not', async () => {
-    await clickChip('See [report.csv](attachment://meta/att-1).');
+    await clickChip('See [report.csv](attachment://meta/att-1).', ['meta/att-1']);
 
     expect(api.getEmailAttachmentMeta).toHaveBeenCalledWith('acc-1', 'att-1');
     expect(openAttachmentTab).toHaveBeenCalledWith(META, 'alex@example.com');
@@ -91,16 +101,31 @@ describe('MessageBubble — attachment chip', () => {
   it('logs the failure when the attachment is not found', async () => {
     api.getEmailAttachmentMeta.mockRejectedValue(new Error('not found'));
     api.openAttachmentExternally.mockRejectedValue(new Error('not found'));
-    await clickChip('See [report.csv](attachment://meta/att-1).');
+    await clickChip('See [report.csv](attachment://meta/att-1).', ['meta/att-1']);
 
     expect(openAttachmentTab).not.toHaveBeenCalled();
     expect(addLog).toHaveBeenCalledWith('error', 'chat', expect.stringContaining('Failed to open attachment'));
   });
 
   it('opens a rule-matched attachment with the default app', async () => {
-    await clickChip('See [report.csv](attachment://attach/dl-1).');
+    await clickChip('See [report.csv](attachment://attach/dl-1).', ['attach/dl-1']);
 
     expect(api.openAttachmentExternally).toHaveBeenCalledWith('acc-1', 'dl-1', false);
     expect(openAttachmentTab).not.toHaveBeenCalled();
+  });
+
+  it('drops attachment links not present in the turn allowlist', () => {
+    act(() => {
+      root.render(
+        <MessageBubble
+          message={answer('See [report.csv](attachment://meta/att-unseen).', [])}
+          isStreaming={false}
+          accountId="acc-1"
+        />,
+      );
+    });
+    const chip = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'report.csv');
+    expect(chip).toBeUndefined();
+    expect(container.textContent).toContain('report.csv');
   });
 });
