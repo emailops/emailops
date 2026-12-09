@@ -787,7 +787,7 @@
     "disclosureConfirm": "Ajouter le serveur",
     "edit": "Modifier",
     "editTitle": "Modifier {{name}}",
-    "editUrl": "Nouvelle URL du serveur",
+    "editUrl": "URL du serveur",
     "editUrlPlaceholder": "Laissez vide pour conserver l’adresse actuelle",
     "editToken": "Nouveau jeton d’accès",
     "editTokenPlaceholder": "Laissez vide pour conserver le jeton actuel",

@@ -7,7 +7,7 @@ user's approval. Module notes: `src-tauri/src/services/mcp/MODULE.md`.
 
 ## Sub-features
 
-- `external-tools.servers` Settings → **External tools** lists the servers (name, host) with **Refresh tools** (`mcp-refresh-<name>`), **Edit** (`mcp-edit-<name>`) and **Remove** (`mcp-remove-<name>`). The URL and token are never shown again.
+- `external-tools.servers` Settings → **External tools** lists the servers (name, host) with **Refresh tools** (`mcp-refresh-<name>`), **Edit** (`mcp-edit-<name>`) and **Remove** (`mcp-remove-<name>`). The list never shows the URL or the token.
 - `external-tools.edit` **Edit** opens a form under the server (`mcp-edit-form`: `mcp-edit-name`, `mcp-edit-url`, `mcp-edit-token`, `mcp-edit-clear-token` when a token is stored, `mcp-edit-save`, `mcp-edit-cancel`). The URL field shows the stored address; the token starts blank, and a blank field keeps what is stored. A new address removes the stored tools; a new remote host opens the same confirmation as adding.
 - `external-tools.always-allow` the card's **Always allow** (`chat-tool-approval-always`) approves the call and stops asking for that tool. Settings marks it (`mcp-tool-always-<server>-<tool>`) with **Ask every time** (`mcp-tool-ask-<server>-<tool>`). Switching the tool off, a changed description or schema, or a new server address ends it.
 - `external-tools.add` the form (`mcp-name`, `mcp-url`, `mcp-token`, `mcp-add`). A host on another machine opens a confirmation (`mcp-disclosure`, `mcp-disclosure-confirm`, `mcp-disclosure-cancel`) before anything is stored.

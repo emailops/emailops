@@ -787,7 +787,7 @@
     "disclosureConfirm": "Añadir servidor",
     "edit": "Editar",
     "editTitle": "Editar {{name}}",
-    "editUrl": "Nueva URL del servidor",
+    "editUrl": "URL del servidor",
     "editUrlPlaceholder": "Déjalo en blanco para conservar la dirección actual",
     "editToken": "Nuevo token de acceso",
     "editTokenPlaceholder": "Déjalo en blanco para conservar el token actual",

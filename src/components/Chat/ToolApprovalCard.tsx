@@ -63,7 +63,7 @@ export function ToolApprovalCard({ messageId }: ToolApprovalCardProps) {
       >
         {renderArguments(request.arguments)}
       </pre>
-      <div className="mt-2 flex gap-2">
+      <div className="mt-2 flex flex-wrap gap-2">
         <button
           type="button"
           data-testid="chat-tool-approval-allow"
