@@ -34,7 +34,8 @@ fetches its tool list, and switches on the tools the assistant may use.
   text changes on refresh, or its server gets a new address.
 - **Editing a server** (`plan_edit_server` → `edit_server`): a blank URL or
   token keeps what is stored; a new address drops the stored tools, and a
-  new host never inherits the stored token.
+  new host never inherits the stored token. The edit form reads the stored
+  address with `server_url`; the token is never read back.
 - **The development CLI cannot ask**, so `chat --external-tools` composes
   with `ExternalToolsMode::LoopbackOnly`: debug builds only, servers on this
   machine only (checked again against the stored URL before each call).

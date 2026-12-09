@@ -23,7 +23,9 @@ const mcpRefreshTools = vi.fn<(id: string) => Promise<McpServerInfo>>();
 const mcpSetToolEnabled = vi.fn<(serverId: string, name: string, enabled: boolean) => Promise<void>>();
 const mcpEditServer = vi.fn<(input: EditMcpServerInput) => Promise<McpServerInfo>>();
 const mcpSetToolAlwaysAllow = vi.fn<(serverId: string, name: string, always: boolean) => Promise<void>>();
+const mcpServerUrl = vi.fn<(id: string) => Promise<string | null>>();
 vi.mock('@/lib/api', () => ({
+  mcpServerUrl: (id: string) => mcpServerUrl(id),
   mcpEditServer: (input: EditMcpServerInput) => mcpEditServer(input),
   mcpSetToolAlwaysAllow: (s: string, n: string, a: boolean) => mcpSetToolAlwaysAllow(s, n, a),
   mcpOverview: () => mcpOverview(),
@@ -81,6 +83,7 @@ beforeEach(() => {
   root = createRoot(container);
   vi.clearAllMocks();
   mcpOverview.mockResolvedValue(overview([]));
+  mcpServerUrl.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -253,25 +256,49 @@ describe('McpSettings', () => {
     expect(mcpRemoveServer).toHaveBeenCalledWith('srv-1');
   });
 
-  it('renames a server and leaves the blank URL and token as they are stored', async () => {
+  it('shows the stored address when editing, and a rename sends it back unchanged', async () => {
     mcpOverview.mockResolvedValue(overview([server({ hasToken: true })]));
+    mcpServerUrl.mockResolvedValue('https://tools.example.com/mcp');
     mcpEditServer.mockResolvedValue(server({ name: 'journal' }));
     await render();
 
     await click(q('mcp-edit-notes'));
+    expect(mcpServerUrl).toHaveBeenCalledWith('srv-1');
     expect((q('mcp-edit-name') as HTMLInputElement).value).toBe('notes');
-    expect((q('mcp-edit-url') as HTMLInputElement).value).toBe('');
+    expect((q('mcp-edit-url') as HTMLInputElement).value).toBe('https://tools.example.com/mcp');
+    expect((q('mcp-edit-token') as HTMLInputElement).value).toBe('');
     await type('mcp-edit-name', 'journal');
     await click(q('mcp-edit-save'));
 
     expect(mcpEditServer).toHaveBeenCalledWith({
       id: 'srv-1',
       name: 'journal',
-      url: null,
+      url: 'https://tools.example.com/mcp',
       token: null,
       clearToken: false,
       disclosureAcceptedHost: null,
     });
+    expect(q('mcp-edit-form')).toBeNull();
+  });
+
+  it('opens the edit form with a blank address when the stored one is gone', async () => {
+    mcpOverview.mockResolvedValue(overview([server({ hasUrl: false })]));
+    mcpServerUrl.mockResolvedValue(null);
+    await render();
+
+    await click(q('mcp-edit-notes'));
+
+    expect((q('mcp-edit-url') as HTMLInputElement).value).toBe('');
+  });
+
+  it('shows why and keeps the form closed when the address cannot be read', async () => {
+    mcpOverview.mockResolvedValue(overview([server()]));
+    mcpServerUrl.mockRejectedValue({ code: 'keychain' });
+    await render();
+
+    await click(q('mcp-edit-notes'));
+
+    expect(q('mcp-error')?.textContent).toBe('translated:keychain');
     expect(q('mcp-edit-form')).toBeNull();
   });
 

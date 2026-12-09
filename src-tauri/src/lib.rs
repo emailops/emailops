@@ -247,6 +247,7 @@ macro_rules! app_commands {
             commands::mcp::mcp_refresh_tools,
             commands::mcp::mcp_set_tool_enabled,
             commands::mcp::mcp_edit_server,
+            commands::mcp::mcp_server_url,
             commands::mcp::mcp_set_tool_always_allow,
             commands::skills::list_skills,
             commands::skills::open_skills_folder,

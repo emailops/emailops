@@ -2754,7 +2754,7 @@ export interface McpToolInfo {
   cost: number;
 }
 
-/** An external tool server (mirrors `services::mcp::McpServerInfo`). Never carries the URL or token. */
+/** An external tool server (mirrors `services::mcp::McpServerInfo`). The list never carries the URL or token. */
 export interface McpServerInfo {
   id: string;
   name: string;
@@ -2805,6 +2805,11 @@ export async function mcpAddServer(input: NewMcpServerInput): Promise<McpServerI
 /** Rejects with `mcp_disclosure_required` until a new remote host is confirmed. */
 export async function mcpEditServer(input: EditMcpServerInput): Promise<McpServerInfo> {
   return invoke('mcp_edit_server', { input });
+}
+
+/** The stored address of a server, for the edit form. `null` when it is gone. */
+export async function mcpServerUrl(id: string): Promise<string | null> {
+  return invoke('mcp_server_url', { id });
 }
 
 export async function mcpRemoveServer(id: string): Promise<void> {

@@ -624,6 +624,15 @@ pub fn server_target(db: &Database, server_id: &str) -> Result<ServerTarget> {
     Ok(ServerTarget { url, token })
 }
 
+/// The stored address of a server, for the edit form to show. `None` when it
+/// is gone. The token is never read back.
+pub fn server_url(db: &Database, server_id: &str) -> Result<Option<String>> {
+    if db.get_mcp_server(server_id)?.is_none() {
+        return Err(McpProblem::NotFound.into());
+    }
+    secret_get(db, server_id, SECRET_URL)
+}
+
 /// A stored tool as Settings shows it. `description` and `input_schema` are
 /// exactly what the model reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -642,7 +651,8 @@ pub struct McpToolInfo {
     pub cost: usize,
 }
 
-/// A stored server as Settings shows it. Never carries the URL or the token.
+/// A stored server as Settings lists it. Never carries the URL or the token;
+/// the edit form asks for the URL with `server_url`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerInfo {
@@ -1789,6 +1799,21 @@ mod stored_tests {
             }
         );
         assert!(db.list_enabled_mcp_tools().expect("enabled").is_empty());
+    }
+
+    #[test]
+    fn the_stored_address_can_be_read_back_for_editing() {
+        let db = Database::new_for_testing().expect("db");
+        let info = add_server(&db, 1_000, &local("notes")).expect("add");
+
+        assert_eq!(
+            server_url(&db, &info.id).expect("url"),
+            Some("http://127.0.0.1:8123/mcp".to_string())
+        );
+
+        db.delete_mcp_dev_secret(&info.id, "url").expect("delete");
+        assert_eq!(server_url(&db, &info.id).expect("url"), None);
+        assert_eq!(problem(server_url(&db, "no-server")), McpProblem::NotFound);
     }
 
     #[test]

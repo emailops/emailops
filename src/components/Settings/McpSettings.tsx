@@ -9,6 +9,7 @@ import {
   mcpOverview,
   mcpRefreshTools,
   mcpRemoveServer,
+  mcpServerUrl,
   mcpSetToolAlwaysAllow,
   mcpSetToolEnabled,
 } from '@/lib/api';
@@ -160,9 +161,8 @@ function ToolRow({ server, tool, onToggle, onAskAgain }: ToolRowProps) {
 /**
  * Settings panel for external tools: the MCP servers the user registered,
  * the tools each one published at its last refresh, and which of those the
- * chat may call. The URL and token are write-only: the backend never returns
- * them, so editing a server shows them blank and a blank field keeps what is
- * stored.
+ * chat may call. Editing a server shows its stored address; the token is
+ * write-only, so it starts blank and a blank field keeps what is stored.
  */
 export function McpSettings() {
   const { t } = useTranslation(['common', 'settings']);
@@ -238,6 +238,18 @@ export function McpSettings() {
       setBusy(false);
     }
     await reload();
+  };
+
+  const openEdit = async (server: McpServerInfo) => {
+    setError(null);
+    try {
+      const stored = await mcpServerUrl(server.id);
+      setEditing({ id: server.id, name: server.name, url: stored ?? '', token: '', clearToken: false });
+    } catch (err) {
+      const msg = errorText(err);
+      setError(msg);
+      addLog('error', 'ai', `External tools: reading the server address failed: ${msg}`);
+    }
   };
 
   const saveEdit = async (acceptedHost: string | null) => {
@@ -334,7 +346,7 @@ export function McpSettings() {
                 type="button"
                 data-testid={`mcp-edit-${server.name}`}
                 disabled={busy}
-                onClick={() => setEditing({ id: server.id, name: server.name, url: '', token: '', clearToken: false })}
+                onClick={() => void openEdit(server)}
                 className={BUTTON_CLASS}
               >
                 {t('settings:externalTools.edit')}

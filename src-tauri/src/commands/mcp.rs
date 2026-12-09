@@ -26,6 +26,12 @@ pub async fn mcp_edit_server(state: State<'_, AppState>, input: EditServerInput)
     mcp::edit_server(&state.db, &input)
 }
 
+/// The stored address of a server, shown when the user edits it.
+#[tauri::command]
+pub async fn mcp_server_url(state: State<'_, AppState>, id: String) -> Result<Option<String>, AppError> {
+    mcp::server_url(&state.db, &id)
+}
+
 #[tauri::command]
 pub async fn mcp_remove_server(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
     mcp::remove_server(&state.db, &id)
