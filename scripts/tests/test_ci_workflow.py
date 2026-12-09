@@ -150,3 +150,30 @@ def test_linux_tests_cover_desktop_in_a_single_cargo_test_pass():
     assert "--features desktop" in cargo_test_steps[0], (
         "Single cargo test pass must include --features desktop to exercise command_future_budget and commands/"
     )
+
+
+def test_linux_jobs_cache_apt_archives():
+    jobs = _jobs()
+    for job_name in ("lint-backend", "test", "compile-llamacpp", "bundle"):
+        steps = jobs[job_name]["steps"]
+        cache_idx = next(
+            (
+                i
+                for i, s in enumerate(steps)
+                if s.get("uses", "").startswith("actions/cache@")
+                and "apt-cache" in str(s.get("with", {}).get("path", ""))
+            ),
+            None,
+        )
+        apt_idx = next(
+            (i for i, s in enumerate(steps) if "apt-get" in s.get("run", "")),
+            None,
+        )
+        assert cache_idx is not None, f"{job_name} must cache ~/apt-cache with actions/cache"
+        assert apt_idx is not None
+        assert cache_idx < apt_idx, f"{job_name} must restore ~/apt-cache before apt-get runs"
+        apt_run = steps[apt_idx]["run"]
+        assert "Dir::Cache::archives=" in apt_run, f"{job_name} must point apt-get archives at ~/apt-cache"
+        assert "APT::Keep-Downloaded-Packages=true" in apt_run, (
+            f"{job_name} must keep downloaded .deb packages so actions/cache saves them"
+        )

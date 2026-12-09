@@ -76,10 +76,31 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Read runner image version
+        id: runner-image
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+
+      # Downloading ~90 MB of WebKitGTK/GTK .deb packages from Azure's Ubuntu
+      # mirror routinely takes 3–15 min under throttling; caching the archives
+      # keeps installs to ~15 s while `apt-get update` still fetches any newer
+      # package versions.
+      - name: Cache apt archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-cache
+          key: apt-ubuntu-latest-v1-${{ steps.runner-image.outputs.version }}
+          restore-keys: apt-ubuntu-latest-v1-
+
       - name: Install system dependencies
         run: |
+          mkdir -p "$HOME/apt-cache/partial"
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get \
+            -o Dir::Cache::archives="$HOME/apt-cache" \
+            -o APT::Keep-Downloaded-Packages=true \
+            install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev
+          sudo rm -rf "$HOME/apt-cache/partial" "$HOME/apt-cache/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-cache"
 
       # tauri-build validates bundle.resources at cargo-check time. The bundled
       # Nomic GGUF is gitignored (fetched on demand by `make fetch-bundled-models`).
@@ -125,10 +146,27 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Read runner image version
+        id: runner-image
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache apt archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-cache
+          key: apt-ubuntu-latest-v1-${{ steps.runner-image.outputs.version }}
+          restore-keys: apt-ubuntu-latest-v1-
+
       - name: Install system dependencies
         run: |
+          mkdir -p "$HOME/apt-cache/partial"
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev mold
+          sudo DEBIAN_FRONTEND=noninteractive apt-get \
+            -o Dir::Cache::archives="$HOME/apt-cache" \
+            -o APT::Keep-Downloaded-Packages=true \
+            install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev mold
+          sudo rm -rf "$HOME/apt-cache/partial" "$HOME/apt-cache/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-cache"
 
       # See lint-backend job for rationale.
       - name: Placeholder bundled model (skip download on Linux CI)
@@ -210,11 +248,30 @@ jobs:
           workspaces: src-tauri
           key: llamacpp-${{ matrix.os }}
 
+      - name: Read runner image version (Linux)
+        if: runner.os == 'Linux'
+        id: runner-image
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache apt archives (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-cache
+          key: apt-ubuntu-22.04-v1-${{ steps.runner-image.outputs.version }}
+          restore-keys: apt-ubuntu-22.04-v1-
+
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
+          mkdir -p "$HOME/apt-cache/partial"
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev cmake
+          sudo DEBIAN_FRONTEND=noninteractive apt-get \
+            -o Dir::Cache::archives="$HOME/apt-cache" \
+            -o APT::Keep-Downloaded-Packages=true \
+            install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev cmake
+          sudo rm -rf "$HOME/apt-cache/partial" "$HOME/apt-cache/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-cache"
 
       # MSVC and CMake are preinstalled on windows-latest; this only asserts it.
       - name: Verify toolchain (Windows)
@@ -292,11 +349,30 @@ jobs:
           workspaces: ${{ runner.os == 'Windows' && 'src-tauri -> ../../../../../../../../ct' || 'src-tauri' }}
           key: bundle-${{ matrix.platform }}
 
+      - name: Read runner image version (Linux)
+        if: runner.os == 'Linux'
+        id: runner-image
+        run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache apt archives (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-cache
+          key: apt-ubuntu-22.04-v1-${{ steps.runner-image.outputs.version }}
+          restore-keys: apt-ubuntu-22.04-v1-
+
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
+          mkdir -p "$HOME/apt-cache/partial"
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get \
+            -o Dir::Cache::archives="$HOME/apt-cache" \
+            -o APT::Keep-Downloaded-Packages=true \
+            install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+          sudo rm -rf "$HOME/apt-cache/partial" "$HOME/apt-cache/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-cache"
 
       - run: npm ci
 
