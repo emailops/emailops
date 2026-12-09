@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No unreleased changes yet.
+### Fixed
+
+- **A Gmail draft with an unfinished address now reaches Gmail.** An address
+  still being typed when the draft saved itself (such as `ana@exam`) made
+  Gmail refuse the whole draft, so it never appeared in Gmail's Drafts. The
+  draft now goes up without that address; sending to it still fails until the
+  address is complete.
 
 ## [0.7.0] — 2026-12-04
 
