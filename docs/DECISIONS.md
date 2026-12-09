@@ -5342,3 +5342,37 @@ in the 2026-12-05 entry for names and addresses only.
 is invisible. *Numbered placeholders ("Person 1")* — the developer asked for initials,
 which keep a thread readable. *Promising anonymity in the label* — a person mentioned only
 in the text, a phone number or a company name stays, so the label says "without names".
+
+## 2026-12-09 — Parallel PR CI, single-pass desktop tests on Linux, prebuilt `cargo-audit`, and Vitest `vmForks`
+
+**Decision:** `.github/workflows/ci.yml` runs lint, test, and bundle jobs in parallel with
+no `needs:` chain; PR concurrency cancels superseded commits in `ci-pr-<number>` while
+non-PR runs (`main`, `workflow_dispatch`) get unique `ci-<run_id>` groups so pushes to
+`main` never cancel or queue. The Linux `test` job compiles and runs once with
+`--no-default-features --features desktop` linked with `mold` (headless
+`--no-default-features` stays covered by `test-windows` and linted in `lint-backend`).
+`security` installs a pinned, SHA-256-verified prebuilt `cargo-audit` binary instead of
+compiling from source, so version bumps are manual. Windows `bundle` exports
+`CARGO_TARGET_DIR=<drive>/ct` (honored by `scripts/{build,verify,dist}_platform.sh` only
+when `CI=true`; local runs still force `C:/ct`) and points `Swatinem/rust-cache` at the
+same directory so Windows PR bundles actually hit their Rust cache. Vitest uses
+`pool: 'vmForks'` (not `vmThreads`) so workers reuse the `jsdom` module while still
+honoring runtime `process.env.TZ` updates in timezone/DST tests.
+**Context:** PR CI was taking 33–39 minutes end to end: `lint → test → bundle` ran
+serially, Windows `bundle` missed `rust-cache` and cold-compiled for ~23 min every run,
+`cargo install cargo-audit` spent ~150 s compiling from source, and Vitest spent ~69% of
+its 154–202 s runtime re-importing `jsdom`. `scripts/tests/test_ci_workflow.py` guards
+these workflow invariants.
+**Rejected:**
+- *Vitest `pool: 'vmThreads'`*: Node `worker_threads` ignore runtime `process.env.TZ`
+  mutations, breaking DST tests (`snooze.test.ts`) and silently neutralizing timezone
+  tests (`calendarGrid.allDay.test.ts`) on UTC CI runners.
+- *Placeholder GGUF or `-O0` in PR `bundle`*: PR bundle jobs upload installable
+  artifacts with real OAuth client IDs; bundling a stub GGUF would cause
+  `seed_bundled_model` to copy a broken file into the user's real app data directory on
+  launch, and the savings (~7–36 s) are not worth that hazard.
+- *Shared `ci-refs/heads/main` concurrency group*: even with `cancel-in-progress: false`,
+  GitHub cancels queued runs beyond one pending per group, which would drop
+  `compile-llamacpp` coverage on back-to-back merges to `main`.
+- *Touching `release.yml` in the same PR*: the signed release pipeline needs its own
+  dry-run validation and stays out of scope for PR CI changes.

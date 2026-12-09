@@ -4,8 +4,9 @@
 #
 # Usage: scripts/coverage.sh [rust|ts|all]        (make coverage / coverage-rust / coverage-ts)
 #
-# Rust is measured with `--no-default-features`, the feature set CI's Rust test
-# job runs (ci.yml), so the numbers describe what CI actually tests. That build
+# Rust is measured with `--no-default-features`, matching the headless test
+# suite (`test-windows` in ci.yml; Linux `test` runs `--features desktop` to
+# also exercise `commands/` and `command_future_budget`). That headless build
 # leaves out `commands/` (desktop) and `ai/llama_cpp/` (llamacpp), so neither
 # appears in the report. Stable rustc has no branch coverage (`--branch` is
 # nightly-only); region coverage is the closest stable proxy.
