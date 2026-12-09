@@ -825,4 +825,17 @@ mod tests {
         assert_eq!(hotel.len(), 2);
         assert!(ids("\"zebra\"*").is_empty());
     }
+
+    #[test]
+    fn delete_shared_doc_ignores_wrong_account_without_touching_fts_or_tombstones() {
+        let db = db();
+        insert(&db, "d1", "acc-1", 10);
+        db.index_shared_doc("d1", "Budget", "quarterly numbers").unwrap();
+
+        db.delete_shared_doc("acc-2", "d1", 20).unwrap();
+
+        assert!(db.get_shared_doc("d1").unwrap().is_some());
+        assert!(!db.shared_doc_deleted("acc-2", "d1").unwrap());
+        assert_eq!(db.search_shared_docs("acc-1", "Budget", 10).unwrap().len(), 1);
+    }
 }

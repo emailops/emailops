@@ -321,11 +321,15 @@ impl Database {
         Ok(
             match schema_json.and_then(|s| serde_json::from_str::<crate::models::lens::LensSchema>(&s).ok()) {
                 Some(schema) => {
-                    let ukey = schema
-                        .columns
-                        .iter()
-                        .find(|c| c.is_unique_key)
-                        .map(|c| format!("$.\"{}\"", c.key.replace('"', "\"\"")));
+                    let ukey = schema.columns.iter().find(|c| c.is_unique_key).map(|c| {
+                        // SQLite JSON paths accept `$.\"key\"` for keys with spaces/dots/hyphens
+                        // but do not support `""` quote escaping inside double quotes.
+                        if c.key.contains('"') {
+                            format!("$.{}", c.key)
+                        } else {
+                            format!("$.\"{}\"", c.key)
+                        }
+                    });
                     let cols = schema.columns.into_iter().map(|c| (c.key, c.column_type)).collect();
                     (ukey, cols)
                 }

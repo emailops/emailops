@@ -431,6 +431,7 @@ mod tests {
             budget: None,
             answer_truncated: false,
             draft: None,
+            referenced_attachment_ids: Vec::new(),
         }
     }
 

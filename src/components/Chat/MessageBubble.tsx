@@ -439,6 +439,7 @@ export const MessageBubble = memo(function MessageBubble({
                 onOpenAttachment={handleOpenAttachment}
                 emailRefAllowlist={message.referencedEmailIds}
                 draftRefAllowlist={message.referencedDraftIds}
+                attachmentRefAllowlist={message.trace?.referencedAttachmentIds}
               />
             )}
             {!isStreaming && hasAnswer && message.sources.length > 0 && !answerCitesAnEmail(message) && (

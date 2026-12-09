@@ -32,38 +32,9 @@ import StarterKit from '@tiptap/starter-kit';
 import { dropUnreadableColors } from './pastedColors';
 
 /**
- * Strip CSS `url(...)` and `@import` directives that reference remote origins
- * (`http:`, `https:`, protocol-relative `//`) so opening a synced draft or
- * pasting styled HTML cannot fire tracking beacons from inline styles.
- */
-export function stripRemoteCssUrls(style: string | null | undefined): string | null {
-  if (!style) return null;
-  const cleaned = style
-    .replace(/@import\b[^;]*(;|$)/gi, '')
-    .replace(/url\(\s*['"]?\s*(?:https?:)?\/\/[^)]*\)/gi, 'none')
-    .trim();
-  return cleaned || null;
-}
-
 /** Attributes carried verbatim: parsed from and rendered to the same HTML attribute. */
 function verbatim(...names: string[]): Attributes {
-  return Object.fromEntries(
-    names.map((name) =>
-      name === 'style'
-        ? [
-            name,
-            {
-              default: null,
-              parseHTML: (el: HTMLElement) => stripRemoteCssUrls(el.getAttribute('style')),
-              renderHTML: (attrs: Record<string, unknown>) => {
-                const safe = stripRemoteCssUrls(typeof attrs.style === 'string' ? attrs.style : null);
-                return safe ? { style: safe } : {};
-              },
-            },
-          ]
-        : [name, { default: null }],
-    ),
-  );
+  return Object.fromEntries(names.map((name) => [name, { default: null }]));
 }
 
 const PreservedAttributes = Extension.create({
@@ -458,18 +429,36 @@ export const composeEditorExtensions: Extensions = [
     autolink: true,
     HTMLAttributes: { rel: 'noopener noreferrer', target: null },
   }),
-  // Inline images: only render local inline (`data:image/` or `cid:`) sources so
-  // opening a synced provider draft or pasting HTML cannot fire remote beacons.
+  // Inline images: keep `src` intact in the ProseMirror document so `getHTML()`
+  // never destroys hosted signature logos or synced provider drafts, while
+  // rendering remote URLs as a non-fetching placeholder in the live editor DOM.
   Image.extend({
-    addAttributes() {
-      const attributes = this.parent?.() ?? {};
-      return {
-        ...attributes,
-        src: {
-          ...attributes.src,
-          renderHTML: ({ src }: { src?: unknown }) =>
-            typeof src === 'string' && (src.startsWith('data:image/') || src.startsWith('cid:')) ? { src } : {},
-        },
+    addNodeView() {
+      return ({ node }) => {
+        const src = typeof node.attrs.src === 'string' ? node.attrs.src : '';
+        const isLocalInline = src.startsWith('data:image/') || src.startsWith('cid:');
+        if (isLocalInline) {
+          const img = document.createElement('img');
+          img.className = 'max-w-full h-auto rounded';
+          img.src = src;
+          if (typeof node.attrs.alt === 'string') img.alt = node.attrs.alt;
+          if (typeof node.attrs.title === 'string') img.title = node.attrs.title;
+          return { dom: img };
+        }
+        const placeholder = document.createElement('span');
+        placeholder.setAttribute('data-remote-image-placeholder', 'true');
+        placeholder.className =
+          'inline-flex items-center px-2 py-0.5 rounded border border-dashed border-gray-300 bg-gray-50 text-xs text-gray-500';
+        placeholder.title = src;
+        const alt = typeof node.attrs.alt === 'string' ? node.attrs.alt.trim() : '';
+        let hostLabel = '';
+        try {
+          hostLabel = new URL(src).hostname;
+        } catch {
+          hostLabel = '';
+        }
+        placeholder.textContent = alt || hostLabel || 'IMG';
+        return { dom: placeholder };
       };
     },
   }).configure({
@@ -523,11 +512,9 @@ export const composeEditorExtensions: Extensions = [
       return {
         style: {
           default: null,
-          parseHTML: (el: HTMLElement) => stripRemoteCssUrls(inheritedTextStyle(el)),
-          renderHTML: (attrs: Record<string, unknown>) => {
-            const safe = stripRemoteCssUrls(typeof attrs.style === 'string' ? attrs.style : null);
-            return safe ? { style: safe } : {};
-          },
+          parseHTML: (el: HTMLElement) => inheritedTextStyle(el),
+          renderHTML: (attrs: Record<string, unknown>) =>
+            typeof attrs.style === 'string' && attrs.style ? { style: attrs.style } : {},
         },
       };
     },

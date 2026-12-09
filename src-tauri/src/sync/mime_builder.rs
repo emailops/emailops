@@ -217,9 +217,12 @@ pub fn build_itip_reply_message(
     let calendar_type = ContentType::parse("text/calendar; method=REPLY; charset=UTF-8")
         .map_err(|e| AppError::SyncError(format!("Invalid calendar content type: {e}")))?;
     LettreMessage::builder()
-        .from(Mailbox::new(from_name.map(str::to_string), address))
+        .from(Mailbox::new(
+            from_name.map(sanitize_header_value).filter(|s| !s.is_empty()),
+            address,
+        ))
         .to(to)
-        .subject(subject)
+        .subject(sanitize_subject(subject))
         .message_id(None)
         .multipart(
             MultiPart::alternative()
@@ -227,6 +230,19 @@ pub fn build_itip_reply_message(
                 .singlepart(SinglePart::builder().header(calendar_type).body(ics.to_string())),
         )
         .map_err(|e| AppError::SyncError(format!("Failed to build calendar reply: {e}")))
+}
+
+/// Collapse CR/LF into spaces and strip NUL bytes so subjects inherited from
+/// decoded inbound headers or ICS `SUMMARY` fields cannot inject raw header
+/// lines while still sending cleanly.
+pub(crate) fn sanitize_subject(value: &str) -> String {
+    value
+        .replace(['\r', '\n'], " ")
+        .chars()
+        .filter(|c| *c != '\0')
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn sanitize_header_value(value: &str) -> String {
@@ -243,7 +259,7 @@ fn reject_header_control_chars(value: &str, field: &str) -> Result<()> {
 }
 
 fn base_builder(params: &SendMimeParams<'_>) -> Result<lettre::message::MessageBuilder> {
-    reject_header_control_chars(params.subject, "Subject")?;
+    let safe_subject = sanitize_subject(params.subject);
     let address: lettre::Address = params
         .from_email
         .parse()
@@ -256,7 +272,7 @@ fn base_builder(params: &SendMimeParams<'_>) -> Result<lettre::message::MessageB
     // optimistic local row inserted at send time.
     let mut builder = LettreMessage::builder()
         .from(from)
-        .subject(params.subject)
+        .subject(safe_subject)
         .message_id(None);
     for to in params.to_emails {
         builder = builder.to(to
@@ -984,9 +1000,9 @@ mod tests {
     }
 
     #[test]
-    fn header_injection_in_subject_or_content_id_is_rejected() {
+    fn header_injection_in_subject_is_sanitized_and_content_id_is_rejected() {
         let to = vec!["bob@example.com".to_string()];
-        let err = build_lettre_message(&SendMimeParams {
+        let msg = build_lettre_message(&SendMimeParams {
             from_email: "alice@example.com",
             from_name: None,
             to_emails: &to,
@@ -999,8 +1015,12 @@ mod tests {
             body: &EmailBody::plain("hi"),
             attachments: &[],
         })
-        .expect_err("CRLF subject must fail");
-        assert!(matches!(err, AppError::InvalidInput(_)), "{err}");
+        .expect("multiline subject should sanitize cleanly");
+        let mime = String::from_utf8_lossy(&msg.formatted()).into_owned();
+        assert!(
+            !mime.contains("\r\nBcc:"),
+            "sanitized subject must not inject a Bcc header:\n{mime}"
+        );
 
         let mut body = EmailBody::with_html("hi", "<p><img src=\"cid:x\"></p>");
         body.inline_images.push(EmailAttachment {

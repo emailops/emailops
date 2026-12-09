@@ -150,15 +150,17 @@ impl Database {
     /// Delete a rule and every attachment it collected in one transaction;
     /// returns the stored file paths for the caller to remove from disk.
     pub fn delete_attachment_rule_with_attachments(&self, rule_id: &str, account_id: &str) -> Result<Vec<String>> {
+        use rusqlite::OptionalExtension;
         let mut conn = self.connection();
         let tx = conn.transaction()?;
-        let owned: bool = tx
+        let owned = tx
             .query_row(
                 "SELECT 1 FROM attachment_rules WHERE id = ?1 AND account_id = ?2",
                 params![rule_id, account_id],
                 |_| Ok(()),
             )
-            .is_ok();
+            .optional()?
+            .is_some();
         if !owned {
             tx.commit()?;
             return Ok(Vec::new());

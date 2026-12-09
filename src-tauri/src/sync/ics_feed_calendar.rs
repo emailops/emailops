@@ -810,14 +810,28 @@ pub fn expand_events(cal: &ParsedCalendar, window_start: i64, window_end: i64) -
         }
 
         let Some(starts) = occurrences(master, &body, window_start, window_end, default_tz, &cal.fixed_zones) else {
-            crate::services::logger::log(
-                "error",
-                "sync",
-                format!(
-                    "calendar feed: could not expand the recurrence of event '{}'; showing its first occurrence only",
-                    body.uid
-                ),
-            );
+            let is_high_freq = master.first_value("RRULE").is_some_and(|r| {
+                r.to_ascii_uppercase().contains("FREQ=SECONDLY") || r.to_ascii_uppercase().contains("FREQ=MINUTELY")
+            });
+            if is_high_freq {
+                crate::services::logger::log(
+                    "warn",
+                    "sync",
+                    format!(
+                        "calendar feed: skipping high-frequency RRULE for event '{}'; showing its first occurrence only",
+                        body.uid
+                    ),
+                );
+            } else {
+                crate::services::logger::log(
+                    "error",
+                    "sync",
+                    format!(
+                        "calendar feed: could not expand the recurrence of event '{}'; showing its first occurrence only",
+                        body.uid
+                    ),
+                );
+            }
             if overlaps(body.start, body.end, window_start, window_end) {
                 out.push(body.instance(body.uid.clone(), body.start, body.end, None));
             }

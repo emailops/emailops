@@ -1881,4 +1881,62 @@ mod schema_parity_tests {
         drop((r0, r1, r2));
         handle.join().unwrap();
     }
+
+    #[test]
+    fn escape_like_matches_wildcards_literally_and_ownership_guards_isolation() {
+        assert_eq!(escape_like(r"100%_a\b"), r"100\%\_a\\b");
+
+        let db = Database::new_for_testing().expect("test db");
+        db.seed_test_account_with_provider("acc-a", "gmail");
+        db.seed_test_account_with_provider("acc-b", "gmail");
+
+        // Attachment rule owned by acc-a cannot be deleted by acc-b.
+        let rule = crate::models::AttachmentRule {
+            id: "rule-1".into(),
+            account_id: "acc-a".into(),
+            name: "Invoices".into(),
+            sender_email_pattern: Some("billing@example.com".into()),
+            subject_pattern: None,
+            filename_pattern: None,
+            tags: vec![],
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+            keep_latest_per_thread: false,
+        };
+        db.insert_attachment_rule(&rule).unwrap();
+        let wrong_paths = db.delete_attachment_rule_with_attachments("rule-1", "acc-b").unwrap();
+        assert!(wrong_paths.is_empty());
+        assert!(db.get_attachment_rule("rule-1").unwrap().is_some());
+
+        // thread_sizes scopes counts by (account_id, thread_id).
+        let make_email = |id: &str, acc: &str| crate::models::Email {
+            id: id.into(),
+            account_id: acc.into(),
+            thread_id: "shared-thread".into(),
+            message_id: Some(format!("<{id}@example.test>")),
+            subject: "100% literal".into(),
+            sender: "Alice".into(),
+            sender_email: "alice@example.test".into(),
+            recipients: vec!["me@example.test".into()],
+            cc: vec![],
+            body: "<p>hi</p>".into(),
+            snippet: "hi".into(),
+            timestamp: 1_700_000_000,
+            is_read: false,
+            triage_status: Some("inbox".into()),
+            category: "primary".into(),
+            mailbox: "inbox".into(),
+            is_sent: false,
+            references: None,
+            is_starred: false,
+            size_bytes: None,
+            has_attachments: None,
+            headers: None,
+        };
+        db.insert_emails_batch(&[make_email("e-a1", "acc-a"), make_email("e-b1", "acc-b")])
+            .unwrap();
+        let sizes = db.thread_sizes(&[("acc-a", "shared-thread")]).unwrap();
+        assert_eq!(sizes.get(&("acc-a".into(), "shared-thread".into())), Some(&1));
+    }
 }

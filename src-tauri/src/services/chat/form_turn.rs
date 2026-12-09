@@ -140,6 +140,7 @@ pub fn form_fill_trace(
         budget: None,
         answer_truncated: false,
         draft: None,
+        referenced_attachment_ids: Vec::new(),
     })
 }
 

@@ -167,6 +167,9 @@ pub struct ToolOutput {
     pub effects: Vec<ToolEffect>,
     pub email_refs: Vec<String>,
     pub draft_refs: Vec<String>,
+    /// Attachment `ns/id` keys (`meta/<id>` or `attach/<id>`) emitted by
+    /// `get_attachments`, aggregated onto `ChatTrace.referenced_attachment_ids`.
+    pub attachment_refs: Vec<String>,
 }
 
 impl ToolOutput {
@@ -179,6 +182,7 @@ impl ToolOutput {
             effects: Vec::new(),
             email_refs: Vec::new(),
             draft_refs: Vec::new(),
+            attachment_refs: Vec::new(),
         }
     }
 
@@ -192,6 +196,7 @@ impl ToolOutput {
             effects: Vec::new(),
             email_refs: refs,
             draft_refs: Vec::new(),
+            attachment_refs: Vec::new(),
         }
     }
 
@@ -205,7 +210,14 @@ impl ToolOutput {
             effects: Vec::new(),
             email_refs: Vec::new(),
             draft_refs: drafts,
+            attachment_refs: Vec::new(),
         }
+    }
+
+    /// Attach `attachment://<ns>/<id>` allowlist keys produced by this tool.
+    pub fn with_attachment_refs(mut self, attachment_refs: Vec<String>) -> Self {
+        self.attachment_refs = attachment_refs;
+        self
     }
 }
 

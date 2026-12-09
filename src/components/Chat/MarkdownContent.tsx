@@ -122,10 +122,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   // Set, not Array, so the link handlers' lookups are O(1).
   const emailAllowSet = useMemo(() => new Set(emailRefAllowlist ?? []), [emailRefAllowlist]);
   const draftAllowSet = useMemo(() => new Set(draftRefAllowlist ?? []), [draftRefAllowlist]);
-  const attachmentAllowSet = useMemo(
-    () => (attachmentRefAllowlist ? new Set(attachmentRefAllowlist) : null),
-    [attachmentRefAllowlist],
-  );
+  const attachmentAllowSet = useMemo(() => new Set(attachmentRefAllowlist ?? []), [attachmentRefAllowlist]);
   const processedContent = useMemo(() => preprocessContent(content), [content]);
   const addLog = useLogStore((s) => s.addLog);
 
@@ -173,7 +170,7 @@ export const MarkdownContent = memo(function MarkdownContent({
               return <>{children}</>;
             }
             const refKey = `${rawNs}/${id}`;
-            if (attachmentAllowSet && !attachmentAllowSet.has(refKey)) {
+            if (!attachmentAllowSet.has(refKey)) {
               pendingWarnings.current.push(
                 `Dropping attachment://${refKey} — not in this turn's attachment allowlist.`,
               );

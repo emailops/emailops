@@ -137,14 +137,19 @@ pub fn verify_main_password(db: &Database, password: &str, now: i64) -> Result<b
         .get_preference(LAST_FAILED_AT_KEY)?
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    // Clamp negative elapsed time (clock rollback) to 0 so a backward clock
-    // jump cannot turn a 30 s lockout into a multi-year lockout.
+    let lockout = lockout_secs(failures);
+    // If the wall clock moved backward past `last_failed_at`, rebase the stored
+    // failure timestamp to `now` so the lockout lasts `lockout` seconds from
+    // `now` instead of pinning the user out until the clock catches up.
     let elapsed = if now >= last_failed_at {
         now.saturating_sub(last_failed_at)
     } else {
+        if lockout > 0 {
+            db.set_preference(LAST_FAILED_AT_KEY, &now.to_string())?;
+        }
         0
     };
-    let wait = lockout_secs(failures).saturating_sub(elapsed);
+    let wait = lockout.saturating_sub(elapsed);
     if wait > 0 {
         return Err(AppError::AuthError(format!(
             "Too many incorrect attempts. Try again in {wait} s."
@@ -170,9 +175,58 @@ pub fn verify_main_password(db: &Database, password: &str, now: i64) -> Result<b
 /// screen is only shown at start-up, so once true it stays true until quit.
 static SESSION_UNLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+const HAS_PASSWORD_UNKNOWN: u8 = 0;
+const HAS_PASSWORD_NO: u8 = 1;
+const HAS_PASSWORD_YES: u8 = 2;
+
+/// In-memory mirror of whether `MAIN_PASSWORD_KEY` is configured so the
+/// synchronous Tauri IPC invoke handler never hits SQLite on the main thread.
+static HAS_PASSWORD_CACHE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(HAS_PASSWORD_UNKNOWN);
+
 /// Record that the lock screen was passed (or the password just set).
 pub fn mark_session_unlocked() {
-    SESSION_UNLOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
+    SESSION_UNLOCKED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Update the in-memory main-password presence cache when a password is set or
+/// removed at runtime.
+pub fn set_has_password_cache(has_password: bool) {
+    HAS_PASSWORD_CACHE.store(
+        if has_password {
+            HAS_PASSWORD_YES
+        } else {
+            HAS_PASSWORD_NO
+        },
+        std::sync::atomic::Ordering::Release,
+    );
+}
+
+/// Populate the in-memory lock cache once at startup from SQLite so subsequent
+/// IPC dispatch checks never touch the database.
+pub fn init_lock_state(db: &Database) -> Result<()> {
+    let has_password = db.get_preference(MAIN_PASSWORD_KEY)?.is_some_and(|v| !v.is_empty());
+    set_has_password_cache(has_password);
+    Ok(())
+}
+
+/// Zero-I/O lock check for the synchronous Tauri IPC dispatch hook.
+/// Checks `SESSION_UNLOCKED` first so unlocked sessions and users without a
+/// main password pay two atomic loads and zero SQLite reads.
+pub fn is_app_locked_fast() -> bool {
+    if SESSION_UNLOCKED.load(std::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    HAS_PASSWORD_CACHE.load(std::sync::atomic::Ordering::Acquire) == HAS_PASSWORD_YES
+}
+
+/// Enforce the backend IPC lock policy for app command `cmd`.
+pub fn check_ipc_command_lock(cmd: &str, locked: bool) -> Result<()> {
+    if locked && !is_command_allowed_while_locked(cmd) {
+        return Err(AppError::AuthError(
+            "Application is locked. Unlock with the main password first.".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Pure rule: the app is locked when a main password exists and this session
@@ -185,11 +239,11 @@ pub fn app_locked(has_main_password: bool, session_unlocked: bool) -> bool {
 /// could reveal mail content outside the window — desktop notifications —
 /// checks this and hides the content while locked.
 pub fn is_app_locked(db: &Database) -> Result<bool> {
+    if SESSION_UNLOCKED.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(false);
+    }
     let has_password = db.get_preference(MAIN_PASSWORD_KEY)?.is_some_and(|v| !v.is_empty());
-    Ok(app_locked(
-        has_password,
-        SESSION_UNLOCKED.load(std::sync::atomic::Ordering::Relaxed),
-    ))
+    Ok(app_locked(has_password, false))
 }
 
 /// Tests only: start from a locked session, holding the guard that every test
@@ -199,7 +253,8 @@ pub fn is_app_locked(db: &Database) -> Result<bool> {
 fn locked_session_for_testing() -> std::sync::MutexGuard<'static, ()> {
     static M: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = M.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    SESSION_UNLOCKED.store(false, std::sync::atomic::Ordering::Relaxed);
+    SESSION_UNLOCKED.store(false, std::sync::atomic::Ordering::Release);
+    HAS_PASSWORD_CACHE.store(HAS_PASSWORD_UNKNOWN, std::sync::atomic::Ordering::Release);
     guard
 }
 
@@ -233,7 +288,7 @@ mod lock_state_tests {
     }
 
     #[test]
-    fn clock_rollback_does_not_inflate_lockout_duration() {
+    fn clock_rollback_rebases_lockout_and_recovers_after_wait() {
         let _guard = super::locked_session_for_testing();
         let db = crate::db::Database::new_for_testing().unwrap();
         let hash = super::hash_password("correct-pw").unwrap();
@@ -241,11 +296,49 @@ mod lock_state_tests {
         db.set_preference(super::FAILED_ATTEMPTS_KEY, "5").unwrap();
         db.set_preference(super::LAST_FAILED_AT_KEY, "1000000").unwrap();
 
-        // Clock jumped backward by 100_000 s: wait must stay bounded by lockout_secs(5) == 30 s.
+        // Clock jumped backward by 100_000 s: wait must be exactly 30 s (not 100030 s),
+        // and the stored timestamp must rebase to 900_000 so 31 s later succeeds.
         let err = super::verify_main_password(&db, "wrong", 900_000)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("30 s"), "unexpected lockout message: {err}");
+        assert_eq!(
+            err,
+            "Authentication failed: Too many incorrect attempts. Try again in 30 s."
+        );
+        assert_eq!(
+            db.get_preference(super::LAST_FAILED_AT_KEY).unwrap().as_deref(),
+            Some("900000")
+        );
+
+        assert!(super::verify_main_password(&db, "correct-pw", 900_031).unwrap());
+    }
+
+    #[test]
+    fn fast_ipc_lock_check_tracks_startup_unlock_and_removal_without_db_reads() {
+        let _guard = super::locked_session_for_testing();
+        let db = crate::db::Database::new_for_testing().unwrap();
+
+        // No password configured -> unlocked immediately.
+        super::init_lock_state(&db).unwrap();
+        assert!(!super::is_app_locked_fast());
+        assert!(super::check_ipc_command_lock("get_emails", super::is_app_locked_fast()).is_ok());
+
+        // Password configured -> locked until session unlocked.
+        let hash = super::hash_password("secret-pw").unwrap();
+        db.set_preference(super::MAIN_PASSWORD_KEY, &hash).unwrap();
+        super::init_lock_state(&db).unwrap();
+        assert!(super::is_app_locked_fast());
+        assert!(super::check_ipc_command_lock("get_emails", super::is_app_locked_fast()).is_err());
+        assert!(super::check_ipc_command_lock("verify_main_password", super::is_app_locked_fast()).is_ok());
+
+        // Unlock -> all commands allowed.
+        super::mark_session_unlocked();
+        assert!(!super::is_app_locked_fast());
+        assert!(super::check_ipc_command_lock("get_emails", super::is_app_locked_fast()).is_ok());
+
+        // Clearing the password also updates the cache.
+        super::set_has_password_cache(false);
+        assert!(!super::is_app_locked_fast());
     }
 }
 

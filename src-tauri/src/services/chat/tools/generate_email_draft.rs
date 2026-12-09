@@ -183,6 +183,7 @@ fn check_thread_freshness(ctx: &ToolCtx<'_>, inbound: &crate::models::Email) -> 
         effects: Vec::new(),
         email_refs: thread.iter().map(|e| e.id.clone()).collect(),
         draft_refs: Vec::new(),
+        attachment_refs: Vec::new(),
     })
 }
 
@@ -279,6 +280,7 @@ async fn generate_reply_draft(
                 // (re-open-the-draft) renders without being dropped by the
                 // validator.
                 draft_refs: vec![draft_id],
+                attachment_refs: Vec::new(),
             }
         }
         Err(e) => ToolOutput::text(format!(
@@ -347,6 +349,7 @@ async fn generate_new_draft(ctx: &ToolCtx<'_>, to: &[String], subject: &str, ins
                 email_refs: Vec::new(),
                 // The freshly-saved draft is the one the LLM should chip up.
                 draft_refs: vec![draft_id],
+                attachment_refs: Vec::new(),
             }
         }
         Err(e) => ToolOutput::text(format!(

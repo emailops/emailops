@@ -257,10 +257,9 @@ fn extract_bare_urls(text: &str) -> Vec<String> {
             continue;
         }
         // Skip URLs that are the value of an href — already captured, and
-        // counting them twice would inflate link density.
+        // counting them twice would inflate link density (including `href = "..."`).
         let preceded_by_href = lower[..start]
-            .trim_end()
-            .trim_end_matches(['"', '\'', '='])
+            .trim_end_matches(|c: char| matches!(c, '"' | '\'' | '=') || c.is_ascii_whitespace())
             .ends_with("href");
         let url: String = rest
             .chars()
@@ -800,5 +799,20 @@ mod tests {
     fn a_markdown_link_or_an_html_image_is_not_a_markdown_image() {
         let body = r#"See [the docs](https://docs.example) <img src="https://cdn.example/logo.png">"#;
         assert!(!analyse("", body, &[]).markdown_remote_image);
+    }
+
+    #[test]
+    fn uppercase_urls_are_detected_and_spaced_href_is_not_double_counted() {
+        assert_eq!(
+            extract_bare_urls("Visit HTTPS://EXAMPLE.COM/path now"),
+            vec!["HTTPS://EXAMPLE.COM/path"]
+        );
+        let html = r#"<a href = "https://example.com/one">Click</a>"#;
+        assert_eq!(extract_hrefs(html), vec!["https://example.com/one"]);
+        assert!(
+            extract_bare_urls(html).is_empty(),
+            "spaced href attribute must not be double-counted as a bare URL"
+        );
+        assert!(has_markdown_remote_image("![px](HTTPS://TRACKER.EXAMPLE/x.png)"));
     }
 }

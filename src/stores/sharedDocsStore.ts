@@ -247,13 +247,14 @@ export const useSharedDocsStore = create<SharedDocsStore>((set, get) => {
       const seq = ++searchSeq;
       dispatch({ type: 'searchStarted', query });
       if (!query.trim()) return;
-      const accountId = requireAccount();
+      let accountId: string | null = null;
       try {
+        accountId = requireAccount();
         const results = await api.searchSharedDocs(accountId, query);
         if (seq !== searchSeq || get().accountId !== accountId) return;
         dispatch({ type: 'searched', query, results });
       } catch (err) {
-        if (seq !== searchSeq || get().accountId !== accountId) return;
+        if (seq !== searchSeq || (accountId !== null && get().accountId !== accountId)) return;
         dispatch({ type: 'failed', error: errorText(err) });
       }
     },

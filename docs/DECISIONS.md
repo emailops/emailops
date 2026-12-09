@@ -5196,3 +5196,20 @@ against another)* — it keeps both checks but moves the trust to a name the use
 left out for now, the relay works with `unencrypted` and no login. *Allowing a login over
 `unencrypted` with a warning, or only to localhost* — the password would travel in clear
 (or depend on the host check); no reported setup needs it.
+
+## 2026-12-08 — Main password lock enforced in the Tauri IPC handler via an atomic cache
+
+**Decision:** All Tauri application IPC commands outside the minimal unlock/bootstrap
+allowlist (`has_main_password`, `verify_main_password`, `get_system_locale`,
+`get_system_region`, plus `get_pref` restricted to `ui_language` and `ui_theme`) are
+rejected with `AppError::AuthError` while the app is locked. The lock check in the
+synchronous `.invoke_handler(...)` wrapper reads two process-wide atomics
+(`SESSION_UNLOCKED` and `HAS_PASSWORD_CACHE`, populated once during `setup()` and updated
+on password set/remove) so IPC dispatch never performs SQLite I/O on the main thread.
+**Context:** Relying solely on the frontend `LockGate` left ~200 Tauri commands callable
+before unlock, while reading SQLite synchronously inside `invoke_handler` would block the
+UI thread whenever the read pool is busy.
+**Rejected:** *Querying SQLite on every `invoke`* — violates the main-thread I/O rule in
+`commands/mod.rs` and stalls the UI under sync/search load. *Checking the lock manually in
+every command handler* — easy to forget on new commands; centralizing in
+`lock_guarded_handler` makes new commands fail closed by default.

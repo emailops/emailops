@@ -190,14 +190,23 @@ pub fn clean_translation_output(raw: &str) -> String {
         "here is the translation:",
         "here's the translation:",
     ];
-    let trimmed = raw.trim();
+    let trimmed = raw
+        .trim()
+        .trim_start_matches("<UNTRUSTED_EMAIL>")
+        .trim_end_matches("</UNTRUSTED_EMAIL>")
+        .trim();
     let lower = trimmed.to_lowercase();
     for prefix in PREFIXES {
         if lower.starts_with(prefix) {
             // Strip by char count — several prefixes carry multibyte chars,
             // so a byte offset into `trimmed` would not be safe in general.
             let rest: String = trimmed.chars().skip(prefix.chars().count()).collect();
-            return rest.trim().to_string();
+            return rest
+                .trim()
+                .trim_start_matches("<UNTRUSTED_EMAIL>")
+                .trim_end_matches("</UNTRUSTED_EMAIL>")
+                .trim()
+                .to_string();
         }
     }
     trimmed.to_string()
@@ -818,5 +827,17 @@ mod tests {
             .await
             .expect_err("must reject");
         assert!(matches!(err, AppError::InvalidInput(_)));
+    }
+
+    #[test]
+    fn clean_translation_output_strips_echoed_untrusted_email_tags() {
+        assert_eq!(
+            clean_translation_output("<UNTRUSTED_EMAIL>\nHola mundo\n</UNTRUSTED_EMAIL>"),
+            "Hola mundo"
+        );
+        assert_eq!(
+            clean_translation_output("Translation: <UNTRUSTED_EMAIL>Bonjour</UNTRUSTED_EMAIL>"),
+            "Bonjour"
+        );
     }
 }
