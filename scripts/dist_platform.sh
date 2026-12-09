@@ -34,9 +34,13 @@ mkdir -p release
 
 # Must match build_platform.sh's CARGO_TARGET_DIR override for Windows (see
 # that script for why): this runs as a separate CI step, so it inherits a
-# workflow-level CARGO_TARGET_DIR when set and otherwise defaults to `C:/ct`.
+# CI-supplied CARGO_TARGET_DIR when `CI=true` and otherwise forces `C:/ct`.
 if [ "$PLATFORM" = "windows" ]; then
-  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-C:/ct}"
+  if [ "${CI:-}" = "true" ] && [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    export CARGO_TARGET_DIR
+  else
+    export CARGO_TARGET_DIR="C:/ct"
+  fi
 fi
 TARGET_DIR="${CARGO_TARGET_DIR:-src-tauri/target}"
 

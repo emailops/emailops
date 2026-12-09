@@ -90,11 +90,17 @@ esac
 # controls where cargo (and everything nested under it) puts its build output,
 # and that's the overwhelming majority of the path length — point it at a
 # short, fixed location instead of the default `target/` under the checkout.
-# Respect a caller-supplied CARGO_TARGET_DIR (CI sets `<workspace-drive>/ct`
-# before `Swatinem/rust-cache` so the cache action and Cargo point at the exact
-# same short directory; local Windows runs default to `C:/ct`).
+# Respect a CI-supplied CARGO_TARGET_DIR (CI sets `<workspace-drive>/ct` before
+# `Swatinem/rust-cache` so the cache action and Cargo point at the exact same
+# short directory). Outside CI, always force `C:/ct` so an ambient long
+# CARGO_TARGET_DIR on a dev machine or test VM cannot reintroduce the C1041
+# path-length error.
 if [ "$PLATFORM" = "windows" ]; then
-  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-C:/ct}"
+  if [ "${CI:-}" = "true" ] && [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    export CARGO_TARGET_DIR
+  else
+    export CARGO_TARGET_DIR="C:/ct"
+  fi
 fi
 TARGET_DIR="${CARGO_TARGET_DIR:-src-tauri/target}"
 

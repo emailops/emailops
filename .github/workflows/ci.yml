@@ -29,20 +29,16 @@ on:
   # against any branch, without paying for it on every pull request.
   workflow_dispatch:
 
-# Cancel superseded in-flight runs when a new commit is pushed to a PR branch,
-# without ever cancelling pushes to main or manual dispatches.
+# Cancel superseded in-flight runs when a new commit is pushed to a PR branch.
+# Non-PR runs (pushes to main, manual dispatches) use a unique run_id group so
+# back-to-back merges neither cancel each other nor serialize in a queue.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Swatinem/rust-cache discards target/<profile>/incremental/ on save, so
-  # src-tauri/.cargo/config.toml's `incremental = true` (meant for local dev)
-  # can never hit in CI and only burns CPU + Windows NTFS I/O writing throwaway
-  # dep-graph files.
-  CARGO_INCREMENTAL: "0"
 
 jobs:
   lint-frontend:
@@ -82,8 +78,8 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev
 
       # tauri-build validates bundle.resources at cargo-check time. The bundled
       # Nomic GGUF is gitignored (fetched on demand by `make fetch-bundled-models`).
@@ -131,8 +127,8 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev mold
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev mold
 
       # See lint-backend job for rationale.
       - name: Placeholder bundled model (skip download on Linux CI)
@@ -158,10 +154,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Exclude workspace and Cargo from Windows Defender
-        shell: pwsh
-        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo"
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -209,11 +201,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Exclude workspace and Cargo from Windows Defender
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo"
-
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
@@ -226,8 +213,8 @@ jobs:
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev cmake
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev cmake
 
       # MSVC and CMake are preinstalled on windows-latest; this only asserts it.
       - name: Verify toolchain (Windows)
@@ -257,12 +244,6 @@ jobs:
     name: Bundle (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    env:
-      # PR bundle jobs validate packaging config, resource staging and linkage;
-      # shipped optimized binaries are built by release.yml. Skipping -O3 LLVM
-      # optimization cuts the single-crate `emailops` compile from ~3-5 min down
-      # to ~30-60s while keeping `debug_assertions = false`.
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -284,7 +265,7 @@ jobs:
       # before rust-cache (and pointing rust-cache's `workspaces` at the same
       # `<drive>:\ct` directory) ensures Windows bundle builds actually hit and
       # save their compiled Rust cache instead of cold-compiling on every run.
-      - name: Configure Windows build directory and Defender exclusions
+      - name: Configure Windows build directory
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -293,7 +274,6 @@ jobs:
           $targetWin = "$drive\ct"
           New-Item -ItemType Directory -Force -Path $targetWin | Out-Null
           "CARGO_TARGET_DIR=$targetDir" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $targetWin, "$env:USERPROFILE\.cargo"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -315,22 +295,10 @@ jobs:
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
 
       - run: npm ci
-
-      # PR bundles build with NO_DEFAULT_FEATURES=1 (no embedded llama.cpp), so
-      # the binary cannot load the 80 MB Nomic GGUF. Staging a tiny placeholder
-      # skips the HuggingFace download in fetch_bundled_models.sh and avoids
-      # compressing 80 MB of incompressible weights into .deb/.AppImage/.msi/NSIS
-      # on every PR (~60-80s saved per platform). release.yml still downloads
-      # and SHA-256 verifies the real model.
-      - name: Placeholder bundled model (skip download on PR bundle)
-        shell: bash
-        run: |
-          mkdir -p src-tauri/resources/models
-          printf 'ci-placeholder\n' > src-tauri/resources/models/nomic-embed-text-v1.5-q4_k_m.gguf
 
       # Invoke the same Makefile targets developers run locally, so CI and
       # local builds cannot drift apart. They require a POSIX shell, which is

@@ -1,26 +1,26 @@
 """Performance and safety invariants of .github/workflows/ci.yml.
 
-Guards the optimizations that keep PR CI fast (~5 min instead of ~35 min):
+Guards the optimizations that keep PR CI fast without sacrificing safety:
 - Every GitHub Action stays pinned to a 40-character commit SHA.
-- In-flight PR runs cancel when a new commit is pushed; `main` runs never cancel.
-- Independent Linux test and bundle jobs start in parallel instead of serializing
-  behind lint jobs.
-- Windows `bundle` aligns `CARGO_TARGET_DIR` with `Swatinem/rust-cache` so Cargo
-  actually reuses cached dependency artifacts instead of cold-compiling on every run.
-- Windows jobs exclude build directories from Windows Defender real-time scanning.
+- In-flight PR runs cancel superseded commits in a per-PR group, while non-PR
+  runs (`main`, `workflow_dispatch`) get unique `github.run_id` groups so
+  back-to-back merges neither cancel each other nor serialize.
+- Independent Linux test and bundle jobs start in parallel instead of
+  serializing behind lint jobs.
+- Windows `bundle` aligns `CARGO_TARGET_DIR` (`<drive>/ct`) with
+  `Swatinem/rust-cache` (`workspaces` clamping to `<drive>:\\ct`) so Cargo
+  actually reuses cached dependency artifacts instead of cold-compiling.
+- `bundle` uploads installable PR artifacts, so it must never substitute a
+  placeholder GGUF or override release optimization.
 - `security` uses a SHA-256-verified prebuilt `cargo-audit` binary instead of
   compiling it from source on every run.
-- `lint-backend` runs `cargo fmt` before slow steps and drops the redundant plain
-  `cargo check --no-default-features` already covered by `clippy --tests`.
+- `lint-backend` runs `cargo fmt` before slow steps and drops the redundant
+  plain `cargo check --no-default-features` already covered by `clippy --tests`.
 - `test` runs `--features desktop` in a single compile+test pass (covering the
   `command_future_budget` guard without compiling the crate twice).
-- Top-level `CARGO_INCREMENTAL=0` avoids writing throwaway incremental caches that
-  `Swatinem/rust-cache` strips on save.
-- PR `bundle` skips `-O3` LLVM optimization and uses a placeholder GGUF (since
-  `NO_DEFAULT_FEATURES=1` disables `llamacpp`); `release.yml` keeps full `-O3`
-  and the real SHA-256-verified GGUF.
 """
 
+import ntpath
 import re
 from pathlib import Path
 
@@ -52,12 +52,23 @@ def test_every_action_is_pinned_to_a_commit_sha():
     assert unpinned == []
 
 
-def test_pr_runs_cancel_superseded_commits_without_cancelling_main():
+def test_pr_runs_cancel_superseded_commits_without_cancelling_or_queuing_main():
     conc = _workflow().get("concurrency")
     assert isinstance(conc, dict), "ci.yml must define top-level concurrency"
-    assert conc.get("group"), "concurrency.group must be non-empty"
-    cancel = str(conc.get("cancel-in-progress", ""))
-    assert "pull_request" in cancel, "cancel-in-progress must scope cancellation to pull_request events"
+
+    group = str(conc.get("group", ""))
+    assert "github.event_name == 'pull_request'" in group, (
+        "concurrency.group must branch on pull_request so non-PR runs do not share a group"
+    )
+    assert "github.event.pull_request.number" in group, "PR runs must group by pull_request.number"
+    assert "github.run_id" in group, (
+        "non-PR runs must use github.run_id so back-to-back pushes to main never cancel or queue"
+    )
+
+    cancel = str(conc.get("cancel-in-progress", "")).strip()
+    assert cancel == "${{ github.event_name == 'pull_request' }}", (
+        f"cancel-in-progress must be strictly scoped to pull_request, got: {cancel!r}"
+    )
 
 
 def test_test_and_bundle_do_not_serialize_behind_lint():
@@ -69,29 +80,42 @@ def test_test_and_bundle_do_not_serialize_behind_lint():
 def test_bundle_windows_caches_its_short_cargo_target_dir():
     steps = _jobs()["bundle"]["steps"]
     env_idx = next(
-        (i for i, s in enumerate(steps) if "CARGO_TARGET_DIR=" in s.get("run", "")),
+        (
+            i
+            for i, s in enumerate(steps)
+            if "CARGO_TARGET_DIR=" in s.get("run", "") and "GITHUB_ENV" in s.get("run", "")
+        ),
         None,
     )
     cache_idx = next(
         (i for i, s in enumerate(steps) if s.get("uses", "").startswith("Swatinem/rust-cache@")),
         None,
     )
-    assert env_idx is not None, "bundle must export CARGO_TARGET_DIR before rust-cache for Windows"
+    assert env_idx is not None, "bundle must export CARGO_TARGET_DIR to GITHUB_ENV before rust-cache for Windows"
     assert cache_idx is not None
     assert env_idx < cache_idx, "CARGO_TARGET_DIR must be exported BEFORE Swatinem/rust-cache runs"
 
-    workspaces = steps[cache_idx].get("with", {}).get("workspaces", "")
-    assert "/ct" in workspaces or "ct" in workspaces, (
-        "Swatinem/rust-cache workspaces must point Windows at the short /ct target dir"
+    workspaces = str(steps[cache_idx].get("with", {}).get("workspaces", ""))
+    match = re.search(r"src-tauri\s*->\s*([^\s'\"]+)", workspaces)
+    assert match is not None, f"expected 'src-tauri -> <relative>' in workspaces, got: {workspaces!r}"
+    rel_target = match.group(1)
+    # Match Swatinem/rust-cache's `path.join(root, target)` semantics on Windows
+    # (walking up past the drive root clamps at `<drive>:\\ct`).
+    resolved = ntpath.normpath(ntpath.join(r"D:\a\emailops\emailops\src-tauri", rel_target))
+    assert resolved == r"D:\ct", (
+        f"Swatinem/rust-cache target {rel_target!r} resolved to {resolved!r}, expected D:\\ct"
     )
 
 
-def test_windows_jobs_exclude_build_dirs_from_defender():
-    jobs = _jobs()
-    for job_name in ("test-windows", "compile-llamacpp", "bundle"):
-        runs = "\n".join(_step_runs(jobs[job_name]))
-        assert "Add-MpPreference" in runs and "-ExclusionPath" in runs, (
-            f"{job_name} should exclude build directories from Windows Defender"
+def test_bundle_ships_real_model_and_release_optimization():
+    bundle = _jobs()["bundle"]
+    assert "CARGO_PROFILE_RELEASE_OPT_LEVEL" not in bundle.get("env", {}), (
+        "bundle uploads installable PR artifacts and must keep normal release optimization"
+    )
+    for step in bundle.get("steps", []):
+        assert "CARGO_PROFILE_RELEASE_OPT_LEVEL" not in step.get("env", {})
+        assert "nomic-embed-text-v1.5-q4_k_m.gguf" not in step.get("run", ""), (
+            "bundle must never pack a placeholder GGUF into uploaded installers"
         )
 
 
@@ -126,36 +150,3 @@ def test_linux_tests_cover_desktop_in_a_single_cargo_test_pass():
     assert "--features desktop" in cargo_test_steps[0], (
         "Single cargo test pass must include --features desktop to exercise command_future_budget and commands/"
     )
-
-
-def test_ci_disables_incremental_compilation():
-    # Swatinem/rust-cache drops target/<profile>/incremental/ on save, so
-    # leaving incremental=true from src-tauri/.cargo/config.toml only burns CPU
-    # and Windows NTFS I/O on throwaway files.
-    env = _workflow().get("env", {})
-    assert str(env.get("CARGO_INCREMENTAL")) == "0"
-
-
-def test_pr_bundle_skips_llvm_release_optimization():
-    bundle = _jobs()["bundle"]
-    env = bundle.get("env", {})
-    assert str(env.get("CARGO_PROFILE_RELEASE_OPT_LEVEL")) == "0", (
-        "PR bundle job only validates packaging; skip -O3 LLVM optimization (release.yml builds shipped binaries)"
-    )
-
-
-def test_pr_bundle_uses_placeholder_model_since_llamacpp_is_disabled():
-    steps = _jobs()["bundle"]["steps"]
-    placeholder_idx = next(
-        (i for i, s in enumerate(steps) if "nomic-embed-text-v1.5-q4_k_m.gguf" in s.get("run", "")),
-        None,
-    )
-    build_idx = next(
-        (i for i, s in enumerate(steps) if "make build-" in s.get("run", "")),
-        None,
-    )
-    assert placeholder_idx is not None, (
-        "PR bundle builds with NO_DEFAULT_FEATURES=1 and should use a placeholder GGUF instead of downloading/compressing 80 MB"
-    )
-    assert build_idx is not None
-    assert placeholder_idx < build_idx, "Placeholder GGUF must be created before make build- runs fetch_bundled_models.sh"
