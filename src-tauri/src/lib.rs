@@ -492,6 +492,26 @@ fn report_backups(checked: models::error::Result<services::backup::Checked>) {
     }
 }
 
+/// Wraps Tauri's generated IPC invoke handler to enforce the backend main-password
+/// lock across app commands outside the minimal unlock/bootstrap allowlist.
+/// Uses the in-memory atomic cache populated at startup so IPC dispatch never
+/// touches SQLite on the main thread.
+#[cfg(feature = "desktop")]
+fn lock_guarded_handler<R, F>(inner: F) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
+where
+    R: tauri::Runtime,
+    F: Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+{
+    move |invoke| {
+        let cmd = invoke.message.command();
+        if let Err(err) = services::password::check_ipc_command_lock(cmd, services::password::is_app_locked_fast()) {
+            invoke.resolver.reject(err);
+            return true;
+        }
+        inner(invoke)
+    }
+}
+
 #[allow(clippy::expect_used)]
 #[cfg(feature = "desktop")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -627,6 +647,13 @@ pub fn run() {
                 "[startup] [{:.0}ms] database initialized",
                 t.elapsed().as_secs_f64() * 1000.0
             );
+
+            // Populate the lock-state cache once before the window loads so the
+            // synchronous IPC invoke handler never hits SQLite. Fail closed on error.
+            if let Err(e) = services::password::init_lock_state(&db) {
+                eprintln!("[startup] Warning: failed to initialize lock state cache: {e}");
+                services::password::set_has_password_cache(true);
+            }
 
             // Persist app_data_dir so services that only have &Database can
             // resolve on-disk paths (e.g. llama.cpp model files) without access
@@ -900,7 +927,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(app_commands!(tauri::generate_handler))
+        .invoke_handler(lock_guarded_handler(app_commands!(tauri::generate_handler)))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app_handle, event| {

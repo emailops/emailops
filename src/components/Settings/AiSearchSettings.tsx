@@ -52,17 +52,22 @@ export function AiSearchSettings({ activeAccountId }: AiSearchSettingsProps) {
       setLoading(false);
       return;
     }
+    let cancelled = false;
     setLoading(true);
+    setError(null);
     void (async () => {
       try {
         const cfg = await api.getEmbeddingsConfig(activeAccountId);
-        setConfig(cfg);
+        if (!cancelled) setConfig(cfg);
       } catch (e) {
-        setError(errorText(e));
+        if (!cancelled) setError(errorText(e));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [activeAccountId]);
 
   const toggleCategory = (id: EmailCategory) => {

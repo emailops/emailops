@@ -60,7 +60,9 @@ impl Tool for GetAttachmentsTool {
         // `meta/<id>` for email_attachment_meta (canonical) and
         // `attach/<id>` for the rule-matched `attachments` table.
         let mut out = String::new();
+        let mut attachment_refs = Vec::new();
         for m in &metas {
+            attachment_refs.push(format!("meta/{}", m.id));
             out.push_str(&format!(
                 "- filename=\"{}\" mime={} size={} link=[{}](attachment://meta/{})\n",
                 m.filename, m.mime_type, m.file_size, m.filename, m.id,
@@ -70,6 +72,7 @@ impl Tool for GetAttachmentsTool {
             if metas.iter().any(|m| m.filename == a.filename) {
                 continue;
             }
+            attachment_refs.push(format!("attach/{}", a.id));
             out.push_str(&format!(
                 "- filename=\"{}\" mime={} size={} tags={} link=[{}](attachment://attach/{})\n",
                 a.filename,
@@ -81,9 +84,7 @@ impl Tool for GetAttachmentsTool {
             ));
         }
         // The LLM is told to mention the parent email when explaining the
-        // attachments — whitelist it so the corresponding `email://EMAIL_ID`
-        // link survives validation. The other attachment IDs use the
-        // `attachment://` scheme so they go through a different validator.
-        Ok(ToolOutput::text_with_email_refs(out, vec![email_id.to_string()]))
+        // attachments — whitelist both the email and every attachment key it saw.
+        Ok(ToolOutput::text_with_email_refs(out, vec![email_id.to_string()]).with_attachment_refs(attachment_refs))
     }
 }

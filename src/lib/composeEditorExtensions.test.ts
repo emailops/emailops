@@ -549,3 +549,45 @@ describe('composeEditorExtensions — clear formatting', () => {
     editor.destroy();
   });
 });
+
+describe('composeEditorExtensions — security hardening', () => {
+  it('strips target from links while preserving remote image srcs and CSS in getHTML()', () => {
+    const html = roundTrip(
+      '<p style="background-image: url(https://cdn.example/bg.png);"><a href="https://example.com" target="_blank">link</a>' +
+        '<img src="https://cdn.example/logo.png" alt="Logo">' +
+        '<img src="data:image/png;base64,AAAA" alt="inline">' +
+        '<img src="cid:logo@example" alt="cid"></p>',
+    );
+    const body = parse(html);
+    expect(body.querySelector('a')?.getAttribute('target')).toBeNull();
+    const imgs = Array.from(body.querySelectorAll('img'));
+    expect(imgs.map((el) => el.getAttribute('src'))).toEqual([
+      'https://cdn.example/logo.png',
+      'data:image/png;base64,AAAA',
+      'cid:logo@example',
+    ]);
+    expect(html).toContain('cdn.example/bg.png');
+  });
+
+  it('blocks remote image fetches in the live editor DOM via a placeholder NodeView', () => {
+    const mount = document.createElement('div');
+    const editor = new Editor({
+      element: mount,
+      extensions: composeEditorExtensions,
+      content:
+        '<p><img src="https://tracker.example/pixel.gif" alt="pixel">' +
+        '<img src="data:image/png;base64,AAAA" alt="inline" width="150" height="40">' +
+        '<img src="cid:logo@example" alt="cid"></p>',
+    });
+    const domImgs = Array.from(mount.querySelectorAll('img'));
+    expect(domImgs.map((el) => el.getAttribute('src'))).toEqual(['data:image/png;base64,AAAA', 'cid:logo@example']);
+    expect(domImgs[0].getAttribute('width')).toBe('150');
+    expect(domImgs[0].getAttribute('height')).toBe('40');
+    const placeholder = mount.querySelector('[data-remote-image-placeholder="true"]');
+    expect(placeholder).not.toBeNull();
+    expect(placeholder?.textContent).toBe('pixel');
+    // Underlying serialized HTML still preserves the original remote src.
+    expect(editor.getHTML()).toContain('https://tracker.example/pixel.gif');
+    editor.destroy();
+  });
+});

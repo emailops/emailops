@@ -94,6 +94,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   onOpenAttachment,
   emailRefAllowlist,
   draftRefAllowlist,
+  attachmentRefAllowlist,
 }: {
   content: string;
   sources: ChatMessageSource[];
@@ -109,6 +110,8 @@ export const MarkdownContent = memo(function MarkdownContent({
   emailRefAllowlist?: string[];
   /** Same shape as `emailRefAllowlist` but for `draft://DRAFT_ID` links. */
   draftRefAllowlist?: string[];
+  /** Optional allowlist of `ns/id` keys (e.g. `meta/att-1`) permitted for `attachment://` links. */
+  attachmentRefAllowlist?: string[];
 }) {
   const [confirmUrl, setConfirmUrl] = useState<string | null>(null);
   const byNumber = useMemo(() => {
@@ -119,6 +122,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   // Set, not Array, so the link handlers' lookups are O(1).
   const emailAllowSet = useMemo(() => new Set(emailRefAllowlist ?? []), [emailRefAllowlist]);
   const draftAllowSet = useMemo(() => new Set(draftRefAllowlist ?? []), [draftRefAllowlist]);
+  const attachmentAllowSet = useMemo(() => new Set(attachmentRefAllowlist ?? []), [attachmentRefAllowlist]);
   const processedContent = useMemo(() => preprocessContent(content), [content]);
   const addLog = useLogStore((s) => s.addLog);
 
@@ -159,11 +163,23 @@ export const MarkdownContent = memo(function MarkdownContent({
           const rest = href.slice('attachment://'.length);
           const slash = rest.indexOf('/');
           if (slash !== -1) {
-            const ns = rest.slice(0, slash) as 'meta' | 'attach';
-            const id = rest.slice(slash + 1);
+            const rawNs = rest.slice(0, slash);
+            const id = rest.slice(slash + 1).trim();
+            if ((rawNs !== 'meta' && rawNs !== 'attach') || !id) {
+              pendingWarnings.current.push(`Dropping invalid attachment://${rest} link.`);
+              return <>{children}</>;
+            }
+            const refKey = `${rawNs}/${id}`;
+            if (!attachmentAllowSet.has(refKey)) {
+              pendingWarnings.current.push(
+                `Dropping attachment://${refKey} — not in this turn's attachment allowlist.`,
+              );
+              return <>{children}</>;
+            }
             const label = typeof children === 'string' ? children : String(children);
-            return <AttachmentChip label={label} onOpen={() => onOpenAttachment?.(ns, id)} />;
+            return <AttachmentChip label={label} onOpen={() => onOpenAttachment?.(rawNs, id)} />;
           }
+          return <>{children}</>;
         }
         if (href?.startsWith('email://')) {
           const emailId = href.slice('email://'.length).trim();
@@ -317,7 +333,7 @@ export const MarkdownContent = memo(function MarkdownContent({
         );
       },
     }),
-    [byNumber, emailAllowSet, draftAllowSet, accountId, onOpenEmail, onOpenAttachment],
+    [byNumber, emailAllowSet, draftAllowSet, attachmentAllowSet, accountId, onOpenEmail, onOpenAttachment],
   );
 
   return (

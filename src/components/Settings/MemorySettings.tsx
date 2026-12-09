@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
@@ -58,26 +58,50 @@ export function MemorySettings({
   const [newExcluded, setNewExcluded] = useState('');
   const [newExcludedTag, setNewExcludedTag] = useState('');
   const addLog = useLogStore((s) => s.addLog);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: load the global memory config once when the panel mounts.
   useEffect(() => {
     void loadConfig();
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-    };
   }, []);
 
   useEffect(() => {
-    if (!activeAccountId) return;
-    void refreshStatus();
-    // Poll while a backfill is running so remaining/running updates live.
-    pollRef.current = setInterval(() => {
-      void refreshStatus();
-    }, 3000);
+    if (!activeAccountId) {
+      setStatus({ running: false, remaining: 0 });
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const s = await api.getMemoryBackfillStatus(activeAccountId);
+        if (!cancelled) setStatus(s);
+      } catch {
+        // non-fatal
+      }
+    })();
     return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
+      cancelled = true;
     };
   }, [activeAccountId]);
+
+  useEffect(() => {
+    if (!activeAccountId || !status.running) return;
+    let cancelled = false;
+    // Poll only while a backfill is actively running so remaining/running updates live.
+    const id = setInterval(() => {
+      void (async () => {
+        try {
+          const s = await api.getMemoryBackfillStatus(activeAccountId);
+          if (!cancelled) setStatus(s);
+        } catch {
+          // non-fatal
+        }
+      })();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [activeAccountId, status.running]);
 
   async function loadConfig() {
     setLoading(true);
@@ -89,16 +113,6 @@ export function MemorySettings({
       setError(t('settings:memory.loadFailed', { error: errorText(e) }));
     } finally {
       setLoading(false);
-    }
-  }
-
-  async function refreshStatus() {
-    if (!activeAccountId) return;
-    try {
-      const s = await api.getMemoryBackfillStatus(activeAccountId);
-      setStatus(s);
-    } catch {
-      // non-fatal
     }
   }
 

@@ -24,7 +24,9 @@
 //! updates or leave the cache ahead of the persisted state.
 
 use std::collections::HashMap;
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
+
+use zeroize::Zeroizing;
 
 use crate::models::error::{AppError, Result};
 use crate::services::keychain;
@@ -36,9 +38,45 @@ pub const VAULT_ACCOUNT: &str = "vault";
 
 const VAULT_VERSION: u32 = 1;
 
+/// Secret value stored inside the in-memory vault cache. Wrapped in
+/// [`Zeroizing`] so every clone or drop wipes its heap buffer (CASA/DASA 1.2.3).
+#[derive(Clone, Default)]
+struct SecretString(Zeroizing<String>);
+
+impl SecretString {
+    fn new(value: String) -> Self {
+        Self(Zeroizing::new(value))
+    }
+
+    fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl zeroize::Zeroize for SecretString {
+    fn zeroize(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for SecretString {}
+
+impl serde::Serialize for SecretString {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SecretString {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Ok(Self::new(s))
+    }
+}
+
 /// service → account → secret. Values are the exact strings callers used to
 /// store as standalone keychain items, so migration is a pure move.
-type Entries = HashMap<String, HashMap<String, String>>;
+type Entries = HashMap<String, HashMap<String, SecretString>>;
 
 #[derive(serde::Deserialize)]
 struct VaultData {
@@ -53,10 +91,24 @@ struct VaultDataRef<'a> {
     entries: &'a Entries,
 }
 
-/// In-memory copy of the vault. `None` until first use; populated from the
-/// keychain item exactly once per process, so after startup no keychain read
-/// (and therefore no authorization prompt) happens again.
-static VAULT: std::sync::LazyLock<RwLock<Option<Entries>>> = std::sync::LazyLock::new(|| RwLock::new(None));
+/// Per-user in-memory copies of the vault, keyed by the active task-local
+/// `UserId` (`None` for desktop/CLI). Isolating per user prevents cross-user
+/// secret reads or overwrites when multiple users share one server process.
+type VaultSlot = Arc<RwLock<Option<Entries>>>;
+static VAULTS: std::sync::LazyLock<RwLock<HashMap<Option<String>, VaultSlot>>> =
+    std::sync::LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn current_vault_slot() -> VaultSlot {
+    let user_id = crate::runtime::ctx::try_user_id();
+    {
+        let map = VAULTS.read().unwrap_or_else(PoisonError::into_inner);
+        if let Some(slot) = map.get(&user_id) {
+            return Arc::clone(slot);
+        }
+    }
+    let mut map = VAULTS.write().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(map.entry(user_id).or_insert_with(|| Arc::new(RwLock::new(None))))
+}
 
 fn is_vault_location(service: &str, account: &str) -> bool {
     service == VAULT_SERVICE && account == VAULT_ACCOUNT
@@ -115,10 +167,11 @@ fn delete_legacy_best_effort(service: &str, account: &str) {
 /// keychain item when the vault has no entry, so already-configured clients
 /// keep working across the upgrade without re-authenticating.
 pub fn get(service: &str, account: &str) -> Result<Option<String>> {
-    let mut cache = VAULT.write().unwrap_or_else(PoisonError::into_inner);
+    let slot = current_vault_slot();
+    let mut cache = slot.write().unwrap_or_else(PoisonError::into_inner);
     let entries = loaded(&mut cache)?;
     if let Some(v) = entries.get(service).and_then(|m| m.get(account)) {
-        return Ok(Some(v.clone()));
+        return Ok(Some(v.as_str().to_string()));
     }
     if is_vault_location(service, account) {
         // Never treat the vault item itself as a legacy entry — that would
@@ -132,7 +185,7 @@ pub fn get(service: &str, account: &str) -> Result<Option<String>> {
     updated
         .entry(service.to_string())
         .or_default()
-        .insert(account.to_string(), legacy.clone());
+        .insert(account.to_string(), SecretString::new(legacy.clone()));
     // Persist before deleting the legacy item: if this write fails the only
     // copy of the secret must survive for the next attempt.
     persist(&updated)?;
@@ -144,13 +197,14 @@ pub fn get(service: &str, account: &str) -> Result<Option<String>> {
 /// Store a secret in the vault (single keychain write), clearing any stale
 /// legacy standalone item so it can't shadow the vault later.
 pub fn set(service: &str, account: &str, value: &str) -> Result<()> {
-    let mut cache = VAULT.write().unwrap_or_else(PoisonError::into_inner);
+    let slot = current_vault_slot();
+    let mut cache = slot.write().unwrap_or_else(PoisonError::into_inner);
     let entries = loaded(&mut cache)?;
     let mut updated = entries.clone();
     updated
         .entry(service.to_string())
         .or_default()
-        .insert(account.to_string(), value.to_string());
+        .insert(account.to_string(), SecretString::new(value.to_string()));
     persist(&updated)?;
     *entries = updated;
     if !is_vault_location(service, account) {
@@ -162,7 +216,8 @@ pub fn set(service: &str, account: &str, value: &str) -> Result<()> {
 /// Delete a secret from the vault and any legacy standalone item. Idempotent,
 /// mirroring OS keychain delete semantics.
 pub fn delete(service: &str, account: &str) -> Result<()> {
-    let mut cache = VAULT.write().unwrap_or_else(PoisonError::into_inner);
+    let slot = current_vault_slot();
+    let mut cache = slot.write().unwrap_or_else(PoisonError::into_inner);
     let entries = loaded(&mut cache)?;
     let mut updated = entries.clone();
     let removed = updated
@@ -186,8 +241,8 @@ pub fn delete(service: &str, account: &str) -> Result<()> {
 /// Simulates a process restart in tests.
 #[cfg(test)]
 pub fn reset_for_testing() {
-    let mut cache = VAULT.write().unwrap_or_else(PoisonError::into_inner);
-    *cache = None;
+    let mut map = VAULTS.write().unwrap_or_else(PoisonError::into_inner);
+    map.clear();
 }
 
 // ── Tests (written first — TDD) ───────────────────────────────────────────────
@@ -374,6 +429,57 @@ mod tests {
         assert!(kc.get_password("emailops", "vault").unwrap().is_some());
         assert_eq!(get("emailops", "acct-1").unwrap(), Some("tok".into()));
     }
+
+    #[test]
+    fn vaults_are_isolated_across_user_contexts() {
+        use crate::db::Database;
+        use crate::runtime::core::AppCore;
+        use crate::runtime::ctx::{self, UserCtx};
+        use crate::services::events::VecEventSink;
+        use crate::services::logger::VecLogger;
+
+        let _guard = seam_test_lock();
+        reset_for_testing();
+
+        let make_ctx = |uid: &str| {
+            let db = Arc::new(Database::new_for_testing().unwrap());
+            let core = Arc::new(AppCore::for_testing(db));
+            let kc = Arc::new(InMemoryKeychain::new());
+            let uctx = UserCtx::new(
+                uid,
+                core,
+                Arc::new(VecEventSink::new()),
+                Arc::new(VecLogger::new()),
+                kc.clone(),
+            );
+            (uctx, kc)
+        };
+        let (ctx_a, kc_a) = make_ctx("user-a");
+        let (ctx_b, kc_b) = make_ctx("user-b");
+
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        rt.block_on(async {
+            ctx::scope(ctx_a.clone(), async {
+                set("emailops", "acct-1", "secret-a").unwrap();
+                assert_eq!(get("emailops", "acct-1").unwrap(), Some("secret-a".into()));
+            })
+            .await;
+
+            ctx::scope(ctx_b.clone(), async {
+                assert_eq!(get("emailops", "acct-1").unwrap(), None);
+                set("emailops", "acct-2", "secret-b").unwrap();
+                assert_eq!(get("emailops", "acct-1").unwrap(), None);
+                assert_eq!(get("emailops", "acct-2").unwrap(), Some("secret-b".into()));
+            })
+            .await;
+        });
+
+        // Verify user B's keychain never absorbed user A's secret.
+        let blob_b = kc_b.get_password("emailops", "vault").unwrap().unwrap();
+        assert!(!blob_b.contains("secret-a"));
+        let blob_a = kc_a.get_password("emailops", "vault").unwrap().unwrap();
+        assert!(!blob_a.contains("secret-b"));
+    }
 }
 
 #[cfg(test)]
@@ -383,6 +489,7 @@ mod zeroize_tests {
     #[test]
     fn credential_types_are_wiped_from_memory_when_dropped() {
         // CASA/DASA 1.2.3: secrets do not linger in freed heap memory.
+        wipes_on_drop::<super::SecretString>();
         wipes_on_drop::<crate::models::OAuthTokens>();
         wipes_on_drop::<crate::sync::imap::ImapCredentials>();
     }

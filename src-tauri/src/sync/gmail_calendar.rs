@@ -174,9 +174,18 @@ impl GoogleCalendarClient {
 #[async_trait]
 impl CalendarProvider for GoogleCalendarClient {
     async fn list_calendars(&self) -> Result<Vec<ProviderCalendar>> {
+        const MAX_PAGES: usize = 500;
         let mut calendars = Vec::new();
         let mut page_token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
+        let mut pages = 0usize;
         loop {
+            pages += 1;
+            if pages > MAX_PAGES {
+                return Err(AppError::SyncError(format!(
+                    "Google Calendar list exceeded pagination limit ({MAX_PAGES} pages)"
+                )));
+            }
             let mut url = format!("{}/users/me/calendarList?maxResults=250", self.base_url);
             if let Some(token) = &page_token {
                 url.push_str(&format!("&pageToken={}", urlencoding::encode(token)));
@@ -199,9 +208,16 @@ impl CalendarProvider for GoogleCalendarClient {
             page_token = page
                 .get("nextPageToken")
                 .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
                 .map(|s| s.to_string());
-            if page_token.is_none() {
-                break;
+            match &page_token {
+                Some(t) if !seen.insert(t.clone()) => {
+                    return Err(AppError::SyncError(
+                        "Google Calendar list returned a repeated nextPageToken".to_string(),
+                    ));
+                }
+                None => break,
+                _ => {}
             }
         }
         Ok(calendars)
@@ -213,11 +229,20 @@ impl CalendarProvider for GoogleCalendarClient {
         window_start: i64,
         window_end: i64,
     ) -> Result<Vec<ProviderCalendarEvent>> {
+        const MAX_PAGES: usize = 500;
         let time_min = epoch_to_rfc3339(window_start)?;
         let time_max = epoch_to_rfc3339(window_end)?;
         let mut events = Vec::new();
         let mut page_token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
+        let mut pages = 0usize;
         loop {
+            pages += 1;
+            if pages > MAX_PAGES {
+                return Err(AppError::SyncError(format!(
+                    "Google Calendar events exceeded pagination limit ({MAX_PAGES} pages)"
+                )));
+            }
             let mut url = format!(
                 "{}/calendars/{}/events?singleEvents=true&maxResults=250&timeMin={}&timeMax={}",
                 self.base_url,
@@ -246,9 +271,16 @@ impl CalendarProvider for GoogleCalendarClient {
             page_token = page
                 .get("nextPageToken")
                 .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
                 .map(|s| s.to_string());
-            if page_token.is_none() {
-                break;
+            match &page_token {
+                Some(t) if !seen.insert(t.clone()) => {
+                    return Err(AppError::SyncError(
+                        "Google Calendar events returned a repeated nextPageToken".to_string(),
+                    ));
+                }
+                None => break,
+                _ => {}
             }
         }
         Ok(events)

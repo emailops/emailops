@@ -5196,3 +5196,47 @@ against another)* — it keeps both checks but moves the trust to a name the use
 left out for now, the relay works with `unencrypted` and no login. *Allowing a login over
 `unencrypted` with a warning, or only to localhost* — the password would travel in clear
 (or depend on the host check); no reported setup needs it.
+
+## 2026-12-08 — Main password lock enforced in the Tauri IPC handler via an atomic cache
+
+**Decision:** All Tauri application IPC commands outside the minimal unlock/bootstrap
+allowlist (`has_main_password`, `verify_main_password`, `get_system_locale`,
+`get_system_region`, plus `get_pref` restricted to `ui_language` and `ui_theme`) are
+rejected with `AppError::AuthError` while the app is locked. The lock check in the
+synchronous `.invoke_handler(...)` wrapper reads two process-wide atomics
+(`SESSION_UNLOCKED` and `HAS_PASSWORD_CACHE`, populated once during `setup()` and updated
+on password set/remove) so IPC dispatch never performs SQLite I/O on the main thread.
+**Context:** Relying solely on the frontend `LockGate` left ~200 Tauri commands callable
+before unlock, while reading SQLite synchronously inside `invoke_handler` would block the
+UI thread whenever the read pool is busy.
+**Rejected:** *Querying SQLite on every `invoke`* — violates the main-thread I/O rule in
+`commands/mod.rs` and stalls the UI under sync/search load. *Checking the lock manually in
+every command handler* — easy to forget on new commands; centralizing in
+`lock_guarded_handler` makes new commands fail closed by default.
+
+## 2026-12-09 — Chat `attachment://` links fail closed against per-turn tool allowlists
+
+**Decision:** `MarkdownContent` enforces an explicit allowlist on `attachment://<ns>/<id>`
+links (`meta/<id>` and `attach/<id>`), populated exclusively from `get_attachments` tool
+outputs in `ChatTrace.referenced_attachment_ids` and passed by `MessageBubble`. Links whose
+id is absent from the turn's allowlist — including messages persisted before this field
+existed — render as plain text instead of clickable attachment chips.
+**Context:** Without an allowlist, a prompt-injected or hallucinated `attachment://` link
+could trick the user into opening an arbitrary attachment from the account in the OS
+default application. Mirroring the existing fail-closed behavior of `email://` and
+`draft://` keeps all three chat URI schemes consistent without requiring a DB migration.
+**Rejected:** *Allowing any `attachment://` link when `referencedAttachmentIds` is absent* —
+would let streaming/legacy/malformed traces bypass the allowlist check.
+
+## 2026-12-09 — Chat NEW-mode drafts open the composer for review without auto-sending
+
+**Decision:** `generate_email_draft` in NEW mode validates recipient/subject syntax and saves
+a local draft that opens in the composer, without adding an extra pre-draft confirmation
+prompt when a recipient address came from mailbox content rather than verbatim user text.
+**Context:** Asking the assistant to "draft an email to the vendor from the latest invoice"
+legitimately takes the recipient from email content. Because the tool only saves a draft and
+never sends mail, the user explicitly reviews the `To` field in the open composer before
+pressing Send.
+**Rejected:** *Prompting for a separate confirmation whenever a recipient does not appear
+verbatim in the user's message* — adds friction to the common "draft to the sender/contact
+mentioned in this email" workflow without preventing any irreversible action.

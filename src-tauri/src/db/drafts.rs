@@ -344,7 +344,7 @@ impl Database {
     /// knows exactly which revision of the content it is sending. `None` when
     /// the draft no longer exists.
     pub fn draft_for_push(&self, draft_id: &str) -> Result<Option<(Draft, i64)>> {
-        let conn = self.connection();
+        let conn = self.reader();
         let found = conn
             .query_row(
                 &format!("SELECT {DRAFT_COLUMNS}, dirty FROM drafts WHERE id = ?1"),

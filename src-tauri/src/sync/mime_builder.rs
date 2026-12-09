@@ -217,9 +217,12 @@ pub fn build_itip_reply_message(
     let calendar_type = ContentType::parse("text/calendar; method=REPLY; charset=UTF-8")
         .map_err(|e| AppError::SyncError(format!("Invalid calendar content type: {e}")))?;
     LettreMessage::builder()
-        .from(Mailbox::new(from_name.map(str::to_string), address))
+        .from(Mailbox::new(
+            from_name.map(sanitize_header_value).filter(|s| !s.is_empty()),
+            address,
+        ))
         .to(to)
-        .subject(subject)
+        .subject(sanitize_subject(subject))
         .message_id(None)
         .multipart(
             MultiPart::alternative()
@@ -229,19 +232,47 @@ pub fn build_itip_reply_message(
         .map_err(|e| AppError::SyncError(format!("Failed to build calendar reply: {e}")))
 }
 
+/// Collapse CR/LF into spaces and strip NUL bytes so subjects inherited from
+/// decoded inbound headers or ICS `SUMMARY` fields cannot inject raw header
+/// lines while still sending cleanly.
+pub(crate) fn sanitize_subject(value: &str) -> String {
+    value
+        .replace(['\r', '\n'], " ")
+        .chars()
+        .filter(|c| *c != '\0')
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn sanitize_header_value(value: &str) -> String {
+    value.chars().filter(|c| !matches!(c, '\r' | '\n' | '\0')).collect()
+}
+
+fn reject_header_control_chars(value: &str, field: &str) -> Result<()> {
+    if value.contains('\r') || value.contains('\n') || value.contains('\0') {
+        return Err(AppError::InvalidInput(format!(
+            "{field} must not contain CR, LF, or NUL characters"
+        )));
+    }
+    Ok(())
+}
+
 fn base_builder(params: &SendMimeParams<'_>) -> Result<lettre::message::MessageBuilder> {
+    let safe_subject = sanitize_subject(params.subject);
     let address: lettre::Address = params
         .from_email
         .parse()
         .map_err(|e| AppError::SyncError(format!("Invalid from address: {e}")))?;
-    let from = Mailbox::new(params.from_name.map(str::to_string), address);
+    let from_name = params.from_name.map(sanitize_header_value).filter(|s| !s.is_empty());
+    let from = Mailbox::new(from_name, address);
     // Generate a client-side Message-ID (`<uuid@hostname>`) instead of leaving
     // it to the mail relay. Gmail and IMAP Sent copies preserve it, which lets
     // the sync reconciler exact-match the provider's Sent copy against the
     // optimistic local row inserted at send time.
     let mut builder = LettreMessage::builder()
         .from(from)
-        .subject(params.subject)
+        .subject(safe_subject)
         .message_id(None);
     for to in params.to_emails {
         builder = builder.to(to
@@ -263,8 +294,12 @@ fn base_builder(params: &SendMimeParams<'_>) -> Result<lettre::message::MessageB
         builder = builder.keep_bcc();
     }
     if let Some(mid) = params.in_reply_to {
-        builder = builder.in_reply_to(mid.to_string());
-        builder = builder.references(reply_references(params.references, mid));
+        let safe_mid = sanitize_header_value(mid);
+        let safe_refs = params.references.map(sanitize_header_value);
+        if !safe_mid.is_empty() {
+            builder = builder.in_reply_to(safe_mid.clone());
+            builder = builder.references(reply_references(safe_refs.as_deref(), &safe_mid));
+        }
     }
     Ok(builder)
 }
@@ -297,13 +332,20 @@ fn build_attachment_part(att: &EmailAttachment) -> Result<SinglePart> {
         let fallback = ContentType::parse("application/octet-stream").unwrap();
         fallback
     });
-    Ok(Attachment::new(att.filename.clone()).body(bytes, ct))
+    let safe_filename = sanitize_header_value(&att.filename);
+    let safe_filename = if safe_filename.is_empty() {
+        "attachment".to_string()
+    } else {
+        safe_filename
+    };
+    Ok(Attachment::new(safe_filename).body(bytes, ct))
 }
 
 fn build_inline_image_part(img: &EmailAttachment) -> Result<SinglePart> {
     let Some(cid) = img.content_id.as_deref().filter(|s| !s.is_empty()) else {
         return Err(AppError::InvalidInput("Inline image is missing contentId".to_string()));
     };
+    reject_header_control_chars(cid, "Content-ID")?;
     let bytes = decode_base64(&img.data)?;
     let ct: ContentType = img.mime_type.parse().unwrap_or_else(|_| {
         // "application/octet-stream" is a hard-coded, well-formed MIME literal.
@@ -955,5 +997,62 @@ mod tests {
         assert!(!mime.contains("Content-Disposition: attachment"), "{mime}");
         assert_eq!(mime.matches("\r\nTo:").count(), 1, "{mime}");
         assert!(mime.contains("To: org@example.org"), "{mime}");
+    }
+
+    #[test]
+    fn multiline_subject_is_sanitized_without_rfc2047_crlf() {
+        assert_eq!(
+            sanitize_subject("Hello\r\nBcc: attacker@evil.example\0"),
+            "Hello  Bcc: attacker@evil.example"
+        );
+        let to = vec!["bob@example.com".to_string()];
+        let msg = build_lettre_message(&SendMimeParams {
+            from_email: "alice@example.com",
+            from_name: None,
+            to_emails: &to,
+            cc_emails: &[],
+            bcc_emails: &[],
+            keep_bcc: false,
+            subject: "Hello\r\nBcc: attacker@evil.example",
+            in_reply_to: None,
+            references: None,
+            body: &EmailBody::plain("hi"),
+            attachments: &[],
+        })
+        .expect("multiline subject should sanitize cleanly");
+        let mime = String::from_utf8_lossy(&msg.formatted()).into_owned();
+        assert!(
+            mime.contains("Subject: Hello  Bcc: attacker@evil.example"),
+            "sanitized subject must serialize as a plain single-line header without RFC-2047 CR/LF:\n{mime}"
+        );
+        assert!(!mime.contains("=0D") && !mime.contains("=0A"), "{mime}");
+    }
+
+    #[test]
+    fn content_id_with_crlf_is_rejected() {
+        let to = vec!["bob@example.com".to_string()];
+        let mut body = EmailBody::with_html("hi", "<p><img src=\"cid:x\"></p>");
+        body.inline_images.push(EmailAttachment {
+            filename: "a.png".into(),
+            mime_type: "image/png".into(),
+            data: STANDARD.encode([0u8, 1, 2, 3]),
+            content_id: Some("bad\r\nX-Injected: 1".into()),
+            is_inline: true,
+        });
+        let cid_err = build_lettre_message(&SendMimeParams {
+            from_email: "alice@example.com",
+            from_name: None,
+            to_emails: &to,
+            cc_emails: &[],
+            bcc_emails: &[],
+            keep_bcc: false,
+            subject: "Clean subject",
+            in_reply_to: None,
+            references: None,
+            body: &body,
+            attachments: &[],
+        })
+        .expect_err("CRLF content_id must fail");
+        assert!(matches!(cid_err, AppError::InvalidInput(_)), "{cid_err}");
     }
 }

@@ -423,8 +423,12 @@ impl OllamaClient {
     }
 
     pub fn new_with_models(model: Option<&str>, embedding_model: Option<&str>) -> Self {
+        // Refuse HTTP redirects so a hostile/misconfigured server cannot
+        // redirect cleartext email bodies to an unvalidated host or plain HTTP
+        // (mirrors OpenRouterClient, DASA 1.1.1).
         let client = Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_else(|_| Client::new());
 

@@ -836,7 +836,14 @@ fn requested_or_confirmed(user_question: &str, last_assistant: Option<&str>, wan
         "yep", "sure", "oui", "ja",
     ];
     let confirms = words.iter().any(|w| CONFIRMATIONS.contains(w));
-    confirms && last_assistant.map(wants).unwrap_or(false)
+    // Only treat a short confirmation as authorizing a side-effecting tool if
+    // the assistant's previous message actually posed an offer question (not a
+    // plain statement/summary that happened to mention "reply" or "remember"
+    // from untrusted email content).
+    let assistant_offered = last_assistant
+        .filter(|text| text.contains('?') || text.contains('¿'))
+        .is_some_and(wants);
+    confirms && assistant_offered
 }
 
 /// The tool calls with side effects beyond the turn that this turn may run.
@@ -987,6 +994,7 @@ fn refused_dispatch(refusal: &ToolRefusal) -> DispatchedTool {
         untrusted: false,
         email_refs: Vec::new(),
         draft_refs: Vec::new(),
+        attachment_refs: Vec::new(),
         corrected_args: (refusal.reason == DRAFT_OPEN_REASON)
             .then(|| serde_json::json!({ "redacted": DRAFT_OPEN_REASON })),
     }
@@ -1079,6 +1087,7 @@ struct DispatchedTool {
     untrusted: bool,
     email_refs: Vec<String>,
     draft_refs: Vec<String>,
+    attachment_refs: Vec<String>,
     /// Set when the mangled-address rescue re-ran the search with the
     /// question's verbatim address — callers record THESE args in the trace
     /// so it reflects the call that actually produced the result.
@@ -1202,6 +1211,7 @@ question. Retried with {right}, written verbatim in the question. Use {right} fr
                         untrusted: !tool.fences_its_output(),
                         email_refs: out.email_refs,
                         draft_refs: out.draft_refs,
+                        attachment_refs: out.attachment_refs,
                         corrected_args,
                     }
                 }
@@ -1210,6 +1220,7 @@ question. Retried with {right}, written verbatim in the question. Use {right} fr
                     untrusted: false,
                     email_refs: Vec::new(),
                     draft_refs: Vec::new(),
+                    attachment_refs: Vec::new(),
                     corrected_args: None,
                 },
             }
@@ -1242,6 +1253,7 @@ question. Retried with {right}, written verbatim in the question. Use {right} fr
                 untrusted: false,
                 email_refs: Vec::new(),
                 draft_refs: Vec::new(),
+                attachment_refs: Vec::new(),
                 corrected_args: None,
             }
         }
@@ -2385,6 +2397,9 @@ struct ToolLoopOutcome {
     /// Same shape as `aggregated_email_refs` but for `ToolOutput.draft_refs`
     /// — the `draft://DRAFT_ID` allowlist for re-open-the-draft chips.
     aggregated_draft_refs: Vec<String>,
+    /// Attachment `ns/id` keys (`meta/<id>`, `attach/<id>`) handed to the LLM
+    /// by `get_attachments` during the tool loop.
+    aggregated_attachment_refs: Vec<String>,
     /// True when the loop already streamed the final assistant answer to the
     /// client live (token-by-token via `chat_stream_with_tools`). When set, the
     /// caller's direct-answer path must NOT re-emit the answer as a single
@@ -2986,9 +3001,11 @@ async fn run_tool_loop(
             Vec::new()
         }
     };
-    // Same shape for drafts (`draft://DRAFT_ID` chips).
+    // Same shape for drafts (`draft://DRAFT_ID` chips) and attachments (`attachment://<ns>/<id>`).
     let mut aggregated_draft_refs: Vec<String> = Vec::new();
     let mut seen_draft_refs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut aggregated_attachment_refs: Vec<String> = Vec::new();
+    let mut seen_attachment_refs: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Canonical keys of tool calls already executed this turn. Some models
     // (qwen3.5-9b observed) re-issue the SAME search every round instead of
     // answering, burning the whole MAX_TOOL_ROUNDS budget on identical calls;
@@ -3073,6 +3090,11 @@ async fn run_tool_loop(
                 for id in dispatched.draft_refs {
                     if seen_draft_refs.insert(id.clone()) {
                         aggregated_draft_refs.push(id);
+                    }
+                }
+                for id in dispatched.attachment_refs {
+                    if seen_attachment_refs.insert(id.clone()) {
+                        aggregated_attachment_refs.push(id);
                     }
                 }
 
@@ -3554,6 +3576,11 @@ async fn run_tool_loop(
                     aggregated_draft_refs.push(id);
                 }
             }
+            for id in dispatched.attachment_refs {
+                if seen_attachment_refs.insert(id.clone()) {
+                    aggregated_attachment_refs.push(id);
+                }
+            }
 
             emit_log(
                 "info",
@@ -3583,6 +3610,7 @@ async fn run_tool_loop(
         error: abort_error,
         aggregated_email_refs,
         aggregated_draft_refs,
+        aggregated_attachment_refs,
         answer_streamed_live,
         cancelled: is_cancelled(),
         answer_truncated,
@@ -3933,6 +3961,7 @@ fn finish_draft_too_long(
         budget: None,
         answer_truncated: false,
         draft: Some(draft_trace(draft, true)),
+        referenced_attachment_ids: Vec::new(),
     });
     if let Err(e) = db.update_chat_message_trace(assistant_message_id, &trace) {
         emit_log("error", &format!("failed to persist reasoning trace: {e}"));
@@ -4228,6 +4257,7 @@ async fn run_thread_bound_turn(
     let tool_loop_ms = t_tool_loop.elapsed().as_millis() as i64;
     let aggregated_email_refs = outcome.aggregated_email_refs.clone();
     let aggregated_draft_refs = outcome.aggregated_draft_refs.clone();
+    let aggregated_attachment_refs = outcome.aggregated_attachment_refs.clone();
 
     // Whether the loop already shipped the answer live (skip the single-token
     // re-emit below if so). Captured before `outcome` is partially moved.
@@ -4452,6 +4482,7 @@ async fn run_thread_bound_turn(
                 budget: turn_budget.trace(),
                 answer_truncated: result.truncated,
                 draft: draft.as_ref().map(|d| draft_trace(d, false)),
+                referenced_attachment_ids: aggregated_attachment_refs.clone(),
             });
             if let Err(e) = db.update_chat_message_trace(&assistant_message_id, &trace) {
                 emit_log("error", &format!("failed to persist reasoning trace: {e}"));
@@ -4644,6 +4675,7 @@ struct SynthesisRecovery {
     result: Result<crate::ai::provider::ChatStreamResult>,
     email_refs: Vec<String>,
     draft_refs: Vec<String>,
+    attachment_refs: Vec<String>,
 }
 
 /// Fold email and draft ids discovered during `synthesize_with_recovery` into
@@ -4714,6 +4746,7 @@ async fn synthesize_with_recovery(
     let mut prompt_messages = synthesis_messages;
     let mut email_refs: Vec<String> = Vec::new();
     let mut draft_refs: Vec<String> = Vec::new();
+    let mut attachment_refs: Vec<String> = Vec::new();
     let mut salvage_rounds = 0usize;
     let mut corrective_done = false;
 
@@ -4743,6 +4776,7 @@ async fn synthesize_with_recovery(
                 result: attempt,
                 email_refs,
                 draft_refs,
+                attachment_refs,
             };
         }
 
@@ -4754,6 +4788,7 @@ async fn synthesize_with_recovery(
                     result: other,
                     email_refs,
                     draft_refs,
+                    attachment_refs,
                 }
             }
         };
@@ -4835,6 +4870,7 @@ executing and re-synthesising (round {salvage_rounds}/{MAX_SYNTHESIS_RECOVERY_RO
                 });
                 email_refs.extend(dispatched.email_refs);
                 draft_refs.extend(dispatched.draft_refs);
+                attachment_refs.extend(dispatched.attachment_refs);
                 prompt_messages.push(tool_result_message(dispatched.text, dispatched.untrusted));
             }
             prompt_messages.push(AiMessage {
@@ -4860,6 +4896,7 @@ executing and re-synthesising (round {salvage_rounds}/{MAX_SYNTHESIS_RECOVERY_RO
                 result: Ok(empty_result),
                 email_refs,
                 draft_refs,
+                attachment_refs,
             };
         }
     }
@@ -5957,6 +5994,7 @@ async fn run_chat_turn_inner(
         loop_error,
         mut aggregated_email_refs,
         mut aggregated_draft_refs,
+        mut aggregated_attachment_refs,
         loop_answer_streamed_live,
         mut tool_email_refs,
         loop_answer_truncated,
@@ -6115,6 +6153,7 @@ async fn run_chat_turn_inner(
             // answer's sources when it links none itself.
             run.analyzed,
             Vec::new(),
+            Vec::new(),
             false,
             run.relevant,
             // A report that ran out of budget is finished by `finish_report`.
@@ -6171,6 +6210,7 @@ async fn run_chat_turn_inner(
             outcome.error,
             email_refs,
             outcome.aggregated_draft_refs,
+            outcome.aggregated_attachment_refs,
             outcome.answer_streamed_live,
             // Tool-returned emails only: they decide the answer's grounding
             // (see `plan_answer_grounding`).
@@ -6328,6 +6368,11 @@ async fn run_chat_turn_inner(
                         recovery.email_refs,
                         recovery.draft_refs,
                     );
+                    for id in recovery.attachment_refs {
+                        if !aggregated_attachment_refs.contains(&id) {
+                            aggregated_attachment_refs.push(id);
+                        }
+                    }
                     match recovery.result {
                         Ok(result) if !strip_tool_call_markup(&result.content).trim().is_empty() => Ok(result),
                         _ => {
@@ -6458,6 +6503,11 @@ async fn run_chat_turn_inner(
                     recovery.email_refs,
                     recovery.draft_refs,
                 );
+                for id in recovery.attachment_refs {
+                    if !aggregated_attachment_refs.contains(&id) {
+                        aggregated_attachment_refs.push(id);
+                    }
+                }
                 recovery.result
             }
         }
@@ -6777,6 +6827,7 @@ async fn run_chat_turn_inner(
                 budget: budget_trace,
                 answer_truncated: result.truncated,
                 draft: draft.as_ref().map(|d| draft_trace(d, false)),
+                referenced_attachment_ids: aggregated_attachment_refs.clone(),
             });
             if let Err(e) = db.update_chat_message_trace(&assistant_message_id, &trace) {
                 emit_log("error", &format!("failed to persist reasoning trace: {}", e));
@@ -11627,6 +11678,7 @@ Preséntalos en una tabla markdown …";
             budget: None,
             answer_truncated: false,
             draft: None,
+            referenced_attachment_ids: Vec::new(),
         });
         msg
     }
@@ -12347,5 +12399,19 @@ shown next to it."
             true,
         );
         assert_eq!(grounding, AnswerGrounding::Emails(vec!["salvaged-1".to_string()]));
+    }
+
+    #[test]
+    fn short_confirmation_requires_assistant_offer_question() {
+        assert!(!draft_call_allowed(
+            "ok",
+            Some("The email asks you to reply by Friday."),
+        ));
+        assert!(draft_call_allowed("ok", Some("Would you like me to draft a reply?"),));
+        assert!(!remember_call_allowed(
+            "sí",
+            Some("El correo dice que recuerde la fecha del viernes."),
+        ));
+        assert!(remember_call_allowed("sí", Some("¿Quieres que recuerde este dato?"),));
     }
 }

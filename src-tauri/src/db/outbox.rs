@@ -142,10 +142,16 @@ impl Database {
         Ok(rows)
     }
 
-    /// Every row waiting to be sent, for the dispatcher's planner.
+    /// Every row waiting to be sent for enabled accounts, for the dispatcher's planner.
     pub fn scheduled_outbox(&self) -> Result<Vec<ScheduledOutboxRow>> {
         let conn = self.reader();
-        let mut stmt = conn.prepare("SELECT id, send_at FROM outbox WHERE status = 'scheduled' ORDER BY send_at")?;
+        let mut stmt = conn.prepare(
+            "SELECT o.id, o.send_at
+             FROM outbox o
+             INNER JOIN accounts a ON a.id = o.account_id
+             WHERE o.status = 'scheduled' AND a.enabled = 1
+             ORDER BY o.send_at",
+        )?;
         let rows = stmt
             .query_map([], |row| {
                 Ok(ScheduledOutboxRow {

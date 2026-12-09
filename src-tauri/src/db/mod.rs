@@ -250,6 +250,23 @@ pub struct Database {
 /// scores say (mirrors `StoredJunkVerdict::is_flagged`).
 ///
 /// `{alias}` is the `emails` alias to correlate against.
+/// Escape SQLite `LIKE` wildcard characters (`\`, `%`, `_`) for use with
+/// `LIKE ? ESCAPE '\'` so literal `%` and `_` in user queries never match
+/// arbitrary substrings.
+pub fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub(crate) fn exclude_junk_sql(alias: &str, hide_graymail: bool) -> String {
     let kinds = if hide_graymail {
         "('spam', 'phishing', 'graymail')"
@@ -462,7 +479,8 @@ impl Database {
         if let Some(pool) = &self.read_pool {
             pool.for_each(|conn| {
                 conn.execute_batch(
-                    "PRAGMA foreign_keys = ON;
+                    "PRAGMA query_only = ON;
+                     PRAGMA foreign_keys = ON;
                      PRAGMA busy_timeout = 5000;
                      PRAGMA cache_size = -32000;
                      PRAGMA mmap_size = 268435456;",
@@ -1862,5 +1880,87 @@ mod schema_parity_tests {
 
         drop((r0, r1, r2));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn escape_like_prevents_wildcard_matching_in_sqlite_query() {
+        assert_eq!(escape_like(r"100%_a\b"), r"100\%\_a\\b");
+
+        let db = Database::new_for_testing().expect("test db");
+        let conn = db.reader();
+        let pat = format!("%{}%", escape_like("100%_ok"));
+        let matches_literal: bool = conn
+            .query_row("SELECT 'prefix 100%_ok suffix' LIKE ?1 ESCAPE '\\'", [&pat], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let matches_wildcard: bool = conn
+            .query_row("SELECT 'prefix 1000Xok suffix' LIKE ?1 ESCAPE '\\'", [&pat], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(matches_literal);
+        assert!(!matches_wildcard);
+    }
+
+    #[test]
+    fn delete_attachment_rule_enforces_account_ownership() {
+        let db = Database::new_for_testing().expect("test db");
+        db.seed_test_account_with_provider("acc-a", "gmail");
+        db.seed_test_account_with_provider("acc-b", "gmail");
+
+        let rule = crate::models::AttachmentRule {
+            id: "rule-1".into(),
+            account_id: "acc-a".into(),
+            name: "Invoices".into(),
+            sender_email_pattern: Some("billing@example.com".into()),
+            subject_pattern: None,
+            filename_pattern: None,
+            tags: vec![],
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+            keep_latest_per_thread: false,
+        };
+        db.insert_attachment_rule(&rule).unwrap();
+        let wrong_paths = db.delete_attachment_rule_with_attachments("rule-1", "acc-b").unwrap();
+        assert!(wrong_paths.is_empty());
+        assert!(db.get_attachment_rule("rule-1").unwrap().is_some());
+    }
+
+    #[test]
+    fn thread_sizes_scopes_counts_by_account() {
+        let db = Database::new_for_testing().expect("test db");
+        db.seed_test_account_with_provider("acc-a", "gmail");
+        db.seed_test_account_with_provider("acc-b", "gmail");
+
+        let make_email = |id: &str, acc: &str| crate::models::Email {
+            id: id.into(),
+            account_id: acc.into(),
+            thread_id: "shared-thread".into(),
+            message_id: Some(format!("<{id}@example.test>")),
+            subject: "100% literal".into(),
+            sender: "Alice".into(),
+            sender_email: "alice@example.test".into(),
+            recipients: vec!["me@example.test".into()],
+            cc: vec![],
+            body: "<p>hi</p>".into(),
+            snippet: "hi".into(),
+            timestamp: 1_700_000_000,
+            is_read: false,
+            triage_status: Some("inbox".into()),
+            category: "primary".into(),
+            mailbox: "inbox".into(),
+            is_sent: false,
+            references: None,
+            is_starred: false,
+            size_bytes: None,
+            has_attachments: None,
+            headers: None,
+        };
+        db.insert_emails_batch(&[make_email("e-a1", "acc-a"), make_email("e-b1", "acc-b")])
+            .unwrap();
+        let sizes = db.thread_sizes(&[("acc-a", "shared-thread")]).unwrap();
+        assert_eq!(sizes.get(&("acc-a".into(), "shared-thread".into())), Some(&1));
     }
 }

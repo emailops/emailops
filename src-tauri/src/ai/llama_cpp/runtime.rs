@@ -298,17 +298,11 @@ pub(crate) fn backend() -> &'static LlamaBackend {
         // loaded afterwards would never be seen.
         #[cfg(feature = "dynamic-backends")]
         load_dynamic_backends();
-        // `BackendAlreadyInitialized` is not an error in practice — it means
-        // the crate's global was initialised by another path (tests, etc.).
-        LlamaBackend::init().unwrap_or_else(|_| {
-            // If the backend was already initialised, we still need a proof token.
-            // Create a dummy one — the backend itself remains intact.
-            // SAFETY: We're in a single-threaded init context; the backend IS
-            // initialised at this point.
-            // Fail-fast: backend is required for any inference; no recovery possible.
-            #[allow(clippy::expect_used)]
-            LlamaBackend::init().expect("LlamaBackend unexpectedly unavailable")
-        })
+        // `LLAMA_BACKEND` is a `OnceLock`, so this initializer runs at most
+        // once per process. Do not call `LlamaBackend::init()` a second time
+        // inside an error handler (that guaranteed a panic).
+        #[allow(clippy::expect_used)]
+        LlamaBackend::init().expect("LlamaBackend::init failed")
     })
 }
 

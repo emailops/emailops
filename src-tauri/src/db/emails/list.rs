@@ -190,8 +190,8 @@ pub(crate) fn build_list_query(
         match subject_fts_query(subject) {
             Some(query) => text_queries.push(query),
             None => {
-                conditions.push(format!("e2.subject LIKE ?{idx}"));
-                binds.push(Box::new(format!("%{subject}%")));
+                conditions.push(format!("e2.subject LIKE ?{idx} ESCAPE '\\'"));
+                binds.push(Box::new(format!("%{}%", crate::db::escape_like(subject))));
                 idx += 1;
             }
         }
@@ -258,13 +258,13 @@ pub(crate) fn build_list_query(
         idx += 1;
     }
     if let Some(to) = &plan.to {
-        conditions.push(format!("e2.recipients_json LIKE ?{idx}"));
-        binds.push(Box::new(format!("%{to}%")));
+        conditions.push(format!("e2.recipients_json LIKE ?{idx} ESCAPE '\\'"));
+        binds.push(Box::new(format!("%{}%", crate::db::escape_like(to))));
         idx += 1;
     }
     if let Some(cc) = &plan.cc {
-        conditions.push(format!("e2.cc_json LIKE ?{idx}"));
-        binds.push(Box::new(format!("%{cc}%")));
+        conditions.push(format!("e2.cc_json LIKE ?{idx} ESCAPE '\\'"));
+        binds.push(Box::new(format!("%{}%", crate::db::escape_like(cc))));
         idx += 1;
     }
     if let Some(domain) = &plan.domain {
@@ -274,9 +274,9 @@ pub(crate) fn build_list_query(
     }
     if let Some(ext) = &plan.attachment_ext {
         conditions.push(format!(
-            "EXISTS (SELECT 1 FROM email_attachment_meta am WHERE am.email_id = e2.id AND LOWER(am.filename) LIKE ?{idx})"
+            "EXISTS (SELECT 1 FROM email_attachment_meta am WHERE am.email_id = e2.id AND LOWER(am.filename) LIKE ?{idx} ESCAPE '\\')"
         ));
-        binds.push(Box::new(format!("%.{}", ext.to_lowercase())));
+        binds.push(Box::new(format!("%.{}", crate::db::escape_like(&ext.to_lowercase()))));
         idx += 1;
     }
     match plan.has_attachment {

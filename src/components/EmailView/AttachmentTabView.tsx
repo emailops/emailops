@@ -13,10 +13,15 @@ interface AttachmentTabViewProps {
 
 export function AttachmentTabView({ tab, onClose }: AttachmentTabViewProps) {
   const { t } = useTranslation(['attachments', 'common']);
+  // Normalize MIME parameters (e.g. `text/html; charset=utf-8` -> `text/html`)
+  // so parameterized HTML/XHTML and SVG/images never bypass the safe renderers.
+  const baseMime = tab.mimeType.split(';')[0].trim().toLowerCase();
+  const isHtmlLike = baseMime === 'text/html' || baseMime === 'application/xhtml+xml';
+  const isImage = baseMime.startsWith('image/');
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-white">
       <div className="flex items-center gap-2 px-4 py-2 border-b border-gray-200 flex-shrink-0 bg-gray-50">
-        <AttachmentIcon mimeType={tab.mimeType} />
+        <AttachmentIcon mimeType={baseMime} />
         <span className="text-sm font-medium text-gray-700 truncate flex-1">{tab.filename}</span>
         {!tab.isLoading && tab.dataUrl && (
           <button
@@ -57,13 +62,13 @@ export function AttachmentTabView({ tab, onClose }: AttachmentTabViewProps) {
           <div className="flex items-center justify-center h-full">
             <p className="text-sm text-gray-500">{t('attachments:viewer.loadFailed')}</p>
           </div>
-        ) : tab.mimeType === 'text/plain' || tab.mimeType === 'text/markdown' ? (
+        ) : baseMime === 'text/plain' || baseMime === 'text/markdown' ? (
           <pre className="w-full h-full overflow-auto p-6 text-sm text-gray-700 whitespace-pre-wrap font-mono leading-relaxed">
             {decodeDataUrlText(tab.dataUrl)}
           </pre>
-        ) : tab.mimeType === 'application/pdf' ? (
+        ) : baseMime === 'application/pdf' ? (
           <PdfViewer key={tab.id} dataUrl={tab.dataUrl} title={tab.filename} />
-        ) : isDocxAttachment(tab.mimeType, tab.filename) ? (
+        ) : isDocxAttachment(baseMime, tab.filename) ? (
           <DocxViewer
             key={tab.id}
             dataUrl={tab.dataUrl}
@@ -71,14 +76,20 @@ export function AttachmentTabView({ tab, onClose }: AttachmentTabViewProps) {
             accountId={tab.accountId}
             senderEmail={tab.senderEmail}
           />
-        ) : tab.mimeType === 'text/html' ? (
+        ) : isHtmlLike ? (
           <div className="h-full overflow-auto p-4">
             <EmailBody html={decodeDataUrlText(tab.dataUrl)} accountId={tab.accountId} senderEmail={tab.senderEmail} />
           </div>
+        ) : isImage ? (
+          // Render images (including SVG) via `<img>`, never an iframe: browsers
+          // disable script execution and external subresource loads inside
+          // `<img>` SVGs, preventing remote tracking beacons.
+          <div className="w-full h-full overflow-auto flex items-center justify-center p-4">
+            <img src={tab.dataUrl} alt={tab.filename} className="max-w-full max-h-full object-contain" />
+          </div>
         ) : (
           // The MIME type is whatever the sender declared, so anything framed
-          // here is untrusted: SVG, XHTML or a type the WebView sniffs as
-          // markup could run script. An empty sandbox applies every restriction
+          // here is untrusted. An empty sandbox applies every restriction
           // (scripts, forms, popups, same-origin) yet still renders static content.
           <iframe
             src={tab.dataUrl}

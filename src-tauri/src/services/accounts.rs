@@ -38,21 +38,37 @@ fn build_oauth_provider(
 
 const KEYRING_SERVICE: &str = "emailops";
 
-// In-memory token cache to reduce keyring access
-static TOKEN_CACHE: std::sync::LazyLock<RwLock<HashMap<String, OAuthTokens>>> =
+// In-memory token cache to reduce keyring access, scoped by active UserId
+// (`None` on desktop/CLI, `Some(uid)` in multi-user server requests) so two
+// users in the same process never share cached tokens or refresh locks.
+type ScopedAccountKey = (Option<String>, String);
+
+fn scoped_account_key(account_id: &str) -> ScopedAccountKey {
+    (crate::runtime::ctx::try_user_id(), account_id.to_string())
+}
+
+static TOKEN_CACHE: std::sync::LazyLock<RwLock<HashMap<ScopedAccountKey, OAuthTokens>>> =
     std::sync::LazyLock::new(|| RwLock::new(HashMap::new()));
 static TOKEN_DB: std::sync::LazyLock<RwLock<Option<Arc<Database>>>> = std::sync::LazyLock::new(|| RwLock::new(None));
 /// Per-account singleflight locks serialising OAuth token refreshes across
 /// mail sync, calendar sync, UI commands, and concurrent 401 retries so
 /// rotating refresh tokens (Azure AD / Microsoft) are never redeemed twice
 /// concurrently or overwritten out of order.
-static OAUTH_REFRESH_LOCKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+static OAUTH_REFRESH_LOCKS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ScopedAccountKey, Arc<tokio::sync::Mutex<()>>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+fn credential_db() -> Option<Arc<Database>> {
+    if let Some(core) = crate::runtime::ctx::try_core() {
+        return Some(Arc::clone(&core.db));
+    }
+    TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
 
 fn refresh_lock_for(account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
     let mut map = OAUTH_REFRESH_LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
     Arc::clone(
-        map.entry(account_id.to_string())
+        map.entry(scoped_account_key(account_id))
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
     )
 }
@@ -738,19 +754,18 @@ pub fn warm_token_cache(db: &Arc<Database>) {
 }
 
 pub fn get_tokens(account_id: &str) -> Result<OAuthTokens> {
+    let cache_key = scoped_account_key(account_id);
     // Check cache first
     {
         let cache = TOKEN_CACHE.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some(tokens) = cache.get(account_id) {
+        if let Some(tokens) = cache.get(&cache_key) {
             return Ok(tokens.clone());
         }
     }
 
-    let json = if use_dev_tokens() {
+    let json = zeroize::Zeroizing::new(if use_dev_tokens() {
         // Read from SQLite
-        let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
-        let db = db_ref
-            .as_ref()
+        let db = credential_db()
             .ok_or_else(|| AppError::KeyringError("DB not initialized for dev token storage".to_string()))?;
         // Missing dev-token row → user-recoverable: needs re-auth.
         db.get_dev_tokens(account_id)?.ok_or_else(|| AppError::NeedsReauth {
@@ -769,14 +784,14 @@ pub fn get_tokens(account_id: &str) -> Result<OAuthTokens> {
                 });
             }
         }
-    };
+    });
 
     let tokens: OAuthTokens = serde_json::from_str(&json).map_err(AppError::JsonError)?;
 
     // Store in cache
     {
         let mut cache = TOKEN_CACHE.write().unwrap_or_else(PoisonError::into_inner);
-        cache.insert(account_id.to_string(), tokens.clone());
+        cache.insert(cache_key, tokens.clone());
     }
 
     Ok(tokens)
@@ -786,24 +801,19 @@ pub fn store_tokens(account_id: &str, tokens: &OAuthTokens) -> Result<()> {
     // A token refresh still in flight when its account is removed would
     // otherwise re-create the credential right after `remove_account` cleared
     // it, leaving a live secret for an account that no longer exists.
-    {
-        let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some(db) = db_ref.as_ref() {
-            if db.get_account(account_id)?.is_none() {
-                return Err(AppError::NotFound(format!(
-                    "Account {account_id} no longer exists; not storing its tokens"
-                )));
-            }
+    if let Some(db) = credential_db() {
+        if db.get_account(account_id)?.is_none() {
+            return Err(AppError::NotFound(format!(
+                "Account {account_id} no longer exists; not storing its tokens"
+            )));
         }
     }
 
-    let json = serde_json::to_string(tokens)?;
+    let json = zeroize::Zeroizing::new(serde_json::to_string(tokens)?);
 
     if use_dev_tokens() {
         // Store in SQLite
-        let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
-        let db = db_ref
-            .as_ref()
+        let db = credential_db()
             .ok_or_else(|| AppError::KeyringError("DB not initialized for dev token storage".to_string()))?;
         db.store_dev_tokens(account_id, &json)?;
     } else {
@@ -814,7 +824,7 @@ pub fn store_tokens(account_id: &str, tokens: &OAuthTokens) -> Result<()> {
     // Update cache
     {
         let mut cache = TOKEN_CACHE.write().unwrap_or_else(PoisonError::into_inner);
-        cache.insert(account_id.to_string(), tokens.clone());
+        cache.insert(scoped_account_key(account_id), tokens.clone());
     }
 
     Ok(())
@@ -824,12 +834,11 @@ fn delete_tokens(account_id: &str) -> Result<()> {
     // Remove from cache
     {
         let mut cache = TOKEN_CACHE.write().unwrap_or_else(PoisonError::into_inner);
-        cache.remove(account_id);
+        cache.remove(&scoped_account_key(account_id));
     }
 
     if use_dev_tokens() {
-        let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some(db) = db_ref.as_ref() {
+        if let Some(db) = credential_db() {
             db.delete_dev_tokens(account_id)?;
         }
     } else {
@@ -858,30 +867,30 @@ fn settings_row(creds: &ImapCredentials) -> ImapSettingsRow {
 
 pub fn get_imap_credentials(account_id: &str) -> Result<ImapCredentials> {
     if use_dev_tokens() {
-        let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
-        let db = db_ref
-            .as_ref()
+        let db = credential_db()
             .ok_or_else(|| AppError::KeyringError("DB not initialized for dev credential storage".to_string()))?;
-        let json = db
-            .get_dev_imap_creds(account_id)?
-            .ok_or_else(|| AppError::NeedsReauth {
-                account_id: account_id.to_string(),
-            })?;
+        let json =
+            zeroize::Zeroizing::new(
+                db.get_dev_imap_creds(account_id)?
+                    .ok_or_else(|| AppError::NeedsReauth {
+                        account_id: account_id.to_string(),
+                    })?,
+            );
         return serde_json::from_str(&json).map_err(AppError::JsonError);
     }
-    let json = super::secrets_vault::get(IMAP_KEYRING_PREFIX, account_id)?.ok_or_else(|| AppError::NeedsReauth {
-        account_id: account_id.to_string(),
-    })?;
+    let json = zeroize::Zeroizing::new(super::secrets_vault::get(IMAP_KEYRING_PREFIX, account_id)?.ok_or_else(
+        || AppError::NeedsReauth {
+            account_id: account_id.to_string(),
+        },
+    )?);
     serde_json::from_str(&json).map_err(AppError::JsonError)
 }
 
 pub fn store_imap_credentials(account_id: &str, creds: &ImapCredentials) -> Result<()> {
     crate::sync::imap::check_smtp_options(creds)?;
-    let json = serde_json::to_string(creds)?;
+    let json = zeroize::Zeroizing::new(serde_json::to_string(creds)?);
     if use_dev_tokens() {
-        let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
-        let db = db_ref
-            .as_ref()
+        let db = credential_db()
             .ok_or_else(|| AppError::KeyringError("DB not initialized for dev credential storage".to_string()))?;
         // Mirror non-secret fields to imap_account_settings so the re-auth
         // dialog can pre-fill them even if dev_imap_creds is later cleared.
@@ -892,8 +901,7 @@ pub fn store_imap_credentials(account_id: &str, creds: &ImapCredentials) -> Resu
     // Mirror non-secret fields to imap_account_settings (see comment above).
     // Done after the keychain write so a keychain failure short-circuits before
     // we record settings for an account whose password we couldn't save.
-    let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
-    if let Some(db) = db_ref.as_ref() {
+    if let Some(db) = credential_db() {
         db.upsert_imap_settings(account_id, &settings_row(creds))?;
     }
     Ok(())
@@ -1136,8 +1144,7 @@ pub fn backfill_imap_settings(db: &Arc<Database>) {
 
 fn delete_imap_credentials(account_id: &str) -> Result<()> {
     if use_dev_tokens() {
-        let db_ref = TOKEN_DB.read().unwrap_or_else(PoisonError::into_inner);
-        if let Some(db) = db_ref.as_ref() {
+        if let Some(db) = credential_db() {
             db.delete_dev_imap_creds(account_id)?;
         }
         return Ok(());

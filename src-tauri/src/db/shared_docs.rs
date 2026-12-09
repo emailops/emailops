@@ -451,15 +451,17 @@ impl Database {
     pub fn delete_shared_doc(&self, account_id: &str, doc_id: &str, now: i64) -> Result<()> {
         let conn = self.connection();
         let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT OR REPLACE INTO shared_doc_tombstones (account_id, doc_id, deleted_at) VALUES (?1, ?2, ?3)",
-            params![account_id, doc_id, now],
-        )?;
-        tx.execute("DELETE FROM shared_docs_fts WHERE doc_id = ?1", params![doc_id])?;
-        tx.execute(
+        let affected = tx.execute(
             "DELETE FROM shared_docs WHERE id = ?1 AND account_id = ?2",
             params![doc_id, account_id],
         )?;
+        if affected > 0 {
+            tx.execute("DELETE FROM shared_docs_fts WHERE doc_id = ?1", params![doc_id])?;
+            tx.execute(
+                "INSERT OR REPLACE INTO shared_doc_tombstones (account_id, doc_id, deleted_at) VALUES (?1, ?2, ?3)",
+                params![account_id, doc_id, now],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -822,5 +824,18 @@ mod tests {
         let hotel = ids("\"hotel\"*");
         assert_eq!(hotel.len(), 2);
         assert!(ids("\"zebra\"*").is_empty());
+    }
+
+    #[test]
+    fn delete_shared_doc_ignores_wrong_account_without_touching_fts_or_tombstones() {
+        let db = db();
+        insert(&db, "d1", "acc-1", 10);
+        db.index_shared_doc("d1", "Budget", "quarterly numbers").unwrap();
+
+        db.delete_shared_doc("acc-2", "d1", 20).unwrap();
+
+        assert!(db.get_shared_doc("d1").unwrap().is_some());
+        assert!(!db.shared_doc_deleted("acc-2", "d1").unwrap());
+        assert_eq!(db.search_shared_docs("acc-1", "Budget", 10).unwrap().len(), 1);
     }
 }

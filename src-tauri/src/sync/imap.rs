@@ -310,9 +310,14 @@ fn smtp_transport(creds: &ImapCredentials) -> Result<lettre::AsyncSmtpTransport<
 /// unencrypted.
 fn negotiate_starttls<S: std::io::Read + std::io::Write>(stream: &mut S) -> std::io::Result<()> {
     use std::io;
+    use std::time::{Duration, Instant};
 
+    const MAX_STARTTLS_LINES: usize = 64;
+    const STARTTLS_DEADLINE: Duration = Duration::from_secs(15);
+
+    let deadline = Instant::now() + STARTTLS_DEADLINE;
     let greeting = read_imap_line(stream)?;
-    if !greeting.starts_with("* OK") {
+    if !greeting.to_ascii_uppercase().starts_with("* OK") {
         return Err(io::Error::new(
             io::ErrorKind::ConnectionRefused,
             format!("unexpected IMAP greeting: {greeting}"),
@@ -320,18 +325,29 @@ fn negotiate_starttls<S: std::io::Read + std::io::Write>(stream: &mut S) -> std:
     }
     stream.write_all(b"a0 STARTTLS\r\n")?;
     stream.flush()?;
-    loop {
+    for _ in 0..MAX_STARTTLS_LINES {
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "IMAP STARTTLS negotiation timed out",
+            ));
+        }
         let line = read_imap_line(stream)?;
-        if line.starts_with("a0 OK") {
+        let upper = line.to_ascii_uppercase();
+        if upper.starts_with("A0 OK") {
             return Ok(());
         }
-        if line.starts_with("a0 ") {
+        if upper.starts_with("A0 ") {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 format!("server refused STARTTLS: {line}"),
             ));
         }
     }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "IMAP STARTTLS exceeded maximum untagged response lines",
+    ))
 }
 
 /// One CRLF-terminated response line, read a byte at a time so nothing past
@@ -2212,6 +2228,7 @@ impl EmailProvider for ImapClient {
                     }
 
                     let uids: Vec<u32> = items.iter().map(|(_, uid)| *uid).collect();
+                    let mut session_healthy = true;
                     match imap_search::uid_fetch_body_batch(&mut session, &uids) {
                         Ok(bodies) => {
                             for (index, uid) in items {
@@ -2223,11 +2240,15 @@ impl EmailProvider for ImapClient {
                             }
                         }
                         Err(e) => {
+                            session_healthy = false;
                             let message = e.to_string();
                             for (index, _) in items {
                                 out.push((*index, Err(AppError::SyncError(message.clone()))));
                             }
                         }
+                    }
+                    if !session_healthy {
+                        return out;
                     }
                 }
 
@@ -2578,7 +2599,9 @@ impl EmailProvider for ImapClient {
                     imap_search::describe_error(&e)
                 ))
             });
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await
@@ -2600,7 +2623,9 @@ impl EmailProvider for ImapClient {
                     imap_search::describe_error(&e)
                 ))
             });
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await
@@ -2621,7 +2646,9 @@ impl EmailProvider for ImapClient {
                     imap_search::describe_error(&e)
                 ))
             });
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await
@@ -2647,7 +2674,9 @@ impl EmailProvider for ImapClient {
                     "IMAP {folder:?} folder not found on server"
                 )))
             };
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await
@@ -2673,7 +2702,9 @@ impl EmailProvider for ImapClient {
                     "IMAP {folder:?} folder not found on server"
                 )))
             };
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await
@@ -2702,7 +2733,9 @@ impl EmailProvider for ImapClient {
                 AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
             })?;
             let result = Self::archive_uid_blocking(&mut session, &source, uid, expected_id.as_deref());
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await
@@ -2737,7 +2770,9 @@ impl EmailProvider for ImapClient {
                 AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
             })?;
             let result = Self::spam_uid_blocking(&mut session, &source, uid, expected_id.as_deref());
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await
@@ -2780,7 +2815,9 @@ impl EmailProvider for ImapClient {
                 AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
             })?;
             let result = Self::trash_uid_blocking(&mut session, &source, uid, expected_id.as_deref());
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await
@@ -2827,7 +2864,9 @@ impl EmailProvider for ImapClient {
                     AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
                 })?;
                 let result = Self::delete_forever_on_session(&mut session, &expected, &targets);
-                slot.checkin(session);
+                if result.is_ok() {
+                    slot.checkin(session);
+                }
                 result
             })
             .await
@@ -2910,7 +2949,9 @@ impl EmailProvider for ImapClient {
                     "IMAP {folder_for_select:?} folder not found on server"
                 )))
             };
-            slot.checkin(session);
+            if result.is_ok() {
+                slot.checkin(session);
+            }
             result
         })
         .await

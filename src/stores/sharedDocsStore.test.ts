@@ -139,4 +139,11 @@ describe('opening a document from elsewhere', () => {
     expect(state.openRequests).toBe(1);
     expect(state.docs[0].id).toBe('n');
   });
+
+  it('dispatches failed instead of rejecting when search runs without an active account', async () => {
+    const { useSharedDocsStore } = await import('./sharedDocsStore');
+    useSharedDocsStore.setState({ accountId: null, error: null });
+    await expect(useSharedDocsStore.getState().search('budget')).resolves.toBeUndefined();
+    expect(useSharedDocsStore.getState().error).toBeTruthy();
+  });
 });

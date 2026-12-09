@@ -652,7 +652,7 @@ impl GmailClient {
             query_parts.push("-in:spam -in:trash".to_string());
         }
         if !query_parts.is_empty() {
-            url.push_str(&format!("&q={}", query_parts.join("%20")));
+            url.push_str(&format!("&q={}", urlencoding::encode(&query_parts.join(" "))));
         }
 
         let response = self.send_get_with_retry(&url, "list messages").await?;
@@ -1916,9 +1916,18 @@ impl EmailProvider for GmailClient {
     /// sync stores those too, and the backfill is marked done after this),
     /// ids only.
     async fn list_message_ids_with_attachments(&self) -> Result<Option<Vec<String>>> {
+        const MAX_PAGES: usize = 500;
         let mut ids = Vec::new();
         let mut token: Option<String> = None;
+        let mut seen_tokens = std::collections::HashSet::new();
+        let mut pages = 0usize;
         loop {
+            pages += 1;
+            if pages > MAX_PAGES {
+                return Err(AppError::SyncError(format!(
+                    "Gmail attachment listing exceeded pagination limit ({MAX_PAGES} pages)"
+                )));
+            }
             let (refs, next) = self
                 .list_messages_scoped(
                     500,
@@ -1932,7 +1941,14 @@ impl EmailProvider for GmailClient {
                 .await?;
             ids.extend(refs.into_iter().map(|r| r.id));
             match next.filter(|t| !t.is_empty()) {
-                Some(t) => token = Some(t),
+                Some(t) => {
+                    if !seen_tokens.insert(t.clone()) {
+                        return Err(AppError::SyncError(
+                            "Gmail attachment listing returned a repeated pageToken".to_string(),
+                        ));
+                    }
+                    token = Some(t);
+                }
                 None => return Ok(Some(ids)),
             }
         }

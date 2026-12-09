@@ -175,27 +175,30 @@ impl Database {
             return Ok(vec![]);
         }
         let conn = self.reader();
-        let placeholders: Vec<String> = (1..=email_ids.len()).map(|i| format!("?{i}")).collect();
-        let sql = format!(
-            "SELECT email_id, tag_type, tag_value, confidence, created_at
-             FROM email_tags WHERE email_id IN ({})",
-            placeholders.join(",")
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let params: Vec<&dyn rusqlite::ToSql> = email_ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
-        let tags = stmt
-            .query_map(params.as_slice(), |row| {
-                Ok(EmailTag {
-                    email_id: row.get(0)?,
-                    tag_type: row.get(1)?,
-                    tag_value: row.get(2)?,
-                    confidence: row.get(3)?,
-                    created_at: row.get(4)?,
-                })
-            })?
-            .filter_map(|r| r.ok())
-            .collect();
-        Ok(tags)
+        let mut all_tags = Vec::new();
+        for chunk in email_ids.chunks(500) {
+            let placeholders: Vec<String> = (1..=chunk.len()).map(|i| format!("?{i}")).collect();
+            let sql = format!(
+                "SELECT email_id, tag_type, tag_value, confidence, created_at
+                 FROM email_tags WHERE email_id IN ({})",
+                placeholders.join(",")
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let params: Vec<&dyn rusqlite::ToSql> = chunk.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+            let tags = stmt
+                .query_map(params.as_slice(), |row| {
+                    Ok(EmailTag {
+                        email_id: row.get(0)?,
+                        tag_type: row.get(1)?,
+                        tag_value: row.get(2)?,
+                        confidence: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                })?
+                .filter_map(|r| r.ok());
+            all_tags.extend(tags);
+        }
+        Ok(all_tags)
     }
 
     /// Get email IDs that don't have classification tags yet.

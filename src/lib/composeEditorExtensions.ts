@@ -31,6 +31,7 @@ import {
 import StarterKit from '@tiptap/starter-kit';
 import { dropUnreadableColors } from './pastedColors';
 
+/**
 /** Attributes carried verbatim: parsed from and rendered to the same HTML attribute. */
 function verbatim(...names: string[]): Attributes {
   return Object.fromEntries(names.map((name) => [name, { default: null }]));
@@ -416,14 +417,53 @@ export const composeEditorExtensions: Extensions = [
     },
   }),
   Underline,
-  Link.configure({
+  // Align with docSchema.ts: strip `target` so tauri-plugin-shell cannot open
+  // `<a target="_blank">` clicks directly without ExternalLinkDialog confirmation.
+  Link.extend({
+    addAttributes() {
+      const { target: _target, ...attributes } = this.parent?.() ?? {};
+      return attributes;
+    },
+  }).configure({
     openOnClick: false,
     autolink: true,
-    HTMLAttributes: { rel: 'noopener noreferrer' },
+    HTMLAttributes: { rel: 'noopener noreferrer', target: null },
   }),
-  // Inline images. Tiptap stores them as data: URLs until we extract
-  // them at send time via `prepareOutgoingHtml`.
-  Image.configure({
+  // Inline images: keep `src` intact in the ProseMirror document so `getHTML()`
+  // never destroys hosted signature logos or synced provider drafts, while
+  // rendering remote URLs as a non-fetching placeholder in the live editor DOM.
+  Image.extend({
+    addNodeView() {
+      return ({ node }) => {
+        const src = typeof node.attrs.src === 'string' ? node.attrs.src : '';
+        const isLocalInline = src.startsWith('data:image/') || src.startsWith('cid:');
+        if (isLocalInline) {
+          const img = document.createElement('img');
+          img.className = 'max-w-full h-auto rounded';
+          img.src = src;
+          if (typeof node.attrs.alt === 'string') img.alt = node.attrs.alt;
+          if (typeof node.attrs.title === 'string') img.title = node.attrs.title;
+          if (node.attrs.width != null) img.setAttribute('width', String(node.attrs.width));
+          if (node.attrs.height != null) img.setAttribute('height', String(node.attrs.height));
+          return { dom: img };
+        }
+        const placeholder = document.createElement('span');
+        placeholder.setAttribute('data-remote-image-placeholder', 'true');
+        placeholder.className =
+          'inline-flex items-center px-2 py-0.5 rounded border border-dashed border-gray-300 bg-gray-50 text-xs text-gray-500';
+        placeholder.title = src;
+        const alt = typeof node.attrs.alt === 'string' ? node.attrs.alt.trim() : '';
+        let hostLabel = '';
+        try {
+          hostLabel = new URL(src).hostname;
+        } catch {
+          hostLabel = '';
+        }
+        placeholder.textContent = alt || hostLabel || 'IMG';
+        return { dom: placeholder };
+      };
+    },
+  }).configure({
     allowBase64: true,
     HTMLAttributes: { class: 'max-w-full h-auto rounded' },
   }),
@@ -471,7 +511,14 @@ export const composeEditorExtensions: Extensions = [
   }),
   TextStyle.extend({
     addAttributes() {
-      return { style: { default: null, parseHTML: inheritedTextStyle } };
+      return {
+        style: {
+          default: null,
+          parseHTML: (el: HTMLElement) => inheritedTextStyle(el),
+          renderHTML: (attrs: Record<string, unknown>) =>
+            typeof attrs.style === 'string' && attrs.style ? { style: attrs.style } : {},
+        },
+      };
     },
     parseHTML() {
       return [{ tag: 'span', getAttrs: (element) => (element.hasAttribute('style') ? null : false) }, { tag: 'font' }];

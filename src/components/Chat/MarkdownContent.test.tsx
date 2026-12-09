@@ -231,4 +231,20 @@ describe('MarkdownContent — hallucination warning de-dup', () => {
     expect(addLogMock).toHaveBeenCalledWith('warn', 'chat', expect.stringContaining('Dropping email://x-1'));
     expect(addLogMock).toHaveBeenCalledWith('warn', 'chat', expect.stringContaining('Dropping draft://y-2'));
   });
+
+  it('drops invalid attachment:// namespaces and enforces attachmentRefAllowlist', () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContent
+        content="[bad](attachment://evil/id-1) [unlisted](attachment://meta/id-2) [ok](attachment://meta/id-3)"
+        sources={[]}
+        accountId="acc-1"
+        attachmentRefAllowlist={['meta/id-3']}
+      />,
+    );
+    expect(html).not.toContain('attachment://evil/id-1');
+    expect(html).not.toContain('attachment://meta/id-2');
+    expect(html).toContain('bad');
+    expect(html).toContain('unlisted');
+    expect(html).toContain('title="Open ok"');
+  });
 });

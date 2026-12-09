@@ -4,6 +4,13 @@ use tauri::{AppHandle, Emitter, State};
 #[tauri::command]
 pub async fn get_pref(state: State<'_, AppState>, key: String) -> Result<Option<String>, AppError> {
     ensure_pref_key_readable(&key)?;
+    if crate::services::password::is_app_locked(&state.db)?
+        && !crate::services::password::is_pref_allowed_while_locked(&key)
+    {
+        return Err(AppError::AuthError(
+            "Application is locked. Unlock with the main password first.".to_string(),
+        ));
+    }
     state.db.get_preference(&key)
 }
 

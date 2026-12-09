@@ -183,6 +183,7 @@ fn check_thread_freshness(ctx: &ToolCtx<'_>, inbound: &crate::models::Email) -> 
         effects: Vec::new(),
         email_refs: thread.iter().map(|e| e.id.clone()).collect(),
         draft_refs: Vec::new(),
+        attachment_refs: Vec::new(),
     })
 }
 
@@ -279,6 +280,7 @@ async fn generate_reply_draft(
                 // (re-open-the-draft) renders without being dropped by the
                 // validator.
                 draft_refs: vec![draft_id],
+                attachment_refs: Vec::new(),
             }
         }
         Err(e) => ToolOutput::text(format!(
@@ -294,6 +296,14 @@ async fn generate_reply_draft(
 /// New-email path: skip the inbound lookup and the thread context; the
 /// service builds a "compose new" prompt. Save and emit OpenComposer.
 async fn generate_new_draft(ctx: &ToolCtx<'_>, to: &[String], subject: &str, instructions: Option<&str>) -> ToolOutput {
+    if subject.contains('\r') || subject.contains('\n') || subject.contains('\0') {
+        return ToolOutput::text("Draft rejected: subject must not contain newline or NUL characters.");
+    }
+    for addr in to {
+        if addr.contains('\r') || addr.contains('\n') || addr.contains('\0') || !addr.contains('@') {
+            return ToolOutput::text(format!("Draft rejected: invalid recipient address '{addr}'."));
+        }
+    }
     let result = match emails::generate_new_draft(ctx.db, ctx.account_id, to, subject, instructions, None).await {
         Ok(r) => r,
         Err(e) => return ToolOutput::text(format!("Draft generation failed: {e}")),
@@ -339,6 +349,7 @@ async fn generate_new_draft(ctx: &ToolCtx<'_>, to: &[String], subject: &str, ins
                 email_refs: Vec::new(),
                 // The freshly-saved draft is the one the LLM should chip up.
                 draft_refs: vec![draft_id],
+                attachment_refs: Vec::new(),
             }
         }
         Err(e) => ToolOutput::text(format!(

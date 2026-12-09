@@ -241,7 +241,12 @@ async fn deliver_reply(
     // bare "x" depending on the account. `reply_subject` is idempotent, so an
     // already-prefixed subject is untouched. Outlook's `/reply` sets the prefix
     // server-side and ignores ours.
-    let subject = crate::sync::mime_builder::reply_subject(subject.unwrap_or(&email.subject));
+    let raw_subject = crate::sync::mime_builder::reply_subject(subject.unwrap_or(&email.subject));
+    // Replies inherit the parent email's decoded subject, which can legally
+    // contain folded newlines from RFC 5322 headers — collapse CR/LF to spaces
+    // instead of failing the reply, while still rejecting NUL and empty recipients.
+    let subject = crate::sync::mime_builder::sanitize_subject(&raw_subject);
+    validate_new_email(&to, &cc, &bcc, &subject)?;
     let recipients: Vec<String> = to.iter().chain(&cc).chain(&bcc).cloned().collect();
     let (attachments, shared_docs) =
         crate::services::shared_docs::resolve_doc_refs(db, &account, attachments, &recipients)?;
@@ -353,10 +358,10 @@ pub(crate) fn validate_new_email(
             "At least one recipient (To, Cc or Bcc) is required".to_string(),
         ));
     }
-    // Guard: reject headers with embedded newlines to prevent header injection.
-    if subject.contains('\n') || subject.contains('\r') {
+    // Guard: reject headers with embedded CR/LF/NUL to prevent header injection.
+    if subject.contains('\n') || subject.contains('\r') || subject.contains('\0') {
         return Err(AppError::InvalidInput(
-            "Subject must not contain newline characters".to_string(),
+            "Subject must not contain newline or NUL characters".to_string(),
         ));
     }
     Ok(())

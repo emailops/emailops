@@ -167,6 +167,9 @@ pub struct ToolOutput {
     pub effects: Vec<ToolEffect>,
     pub email_refs: Vec<String>,
     pub draft_refs: Vec<String>,
+    /// Attachment `ns/id` keys (`meta/<id>` or `attach/<id>`) emitted by
+    /// `get_attachments`, aggregated onto `ChatTrace.referenced_attachment_ids`.
+    pub attachment_refs: Vec<String>,
 }
 
 impl ToolOutput {
@@ -179,6 +182,7 @@ impl ToolOutput {
             effects: Vec::new(),
             email_refs: Vec::new(),
             draft_refs: Vec::new(),
+            attachment_refs: Vec::new(),
         }
     }
 
@@ -192,6 +196,7 @@ impl ToolOutput {
             effects: Vec::new(),
             email_refs: refs,
             draft_refs: Vec::new(),
+            attachment_refs: Vec::new(),
         }
     }
 
@@ -205,7 +210,14 @@ impl ToolOutput {
             effects: Vec::new(),
             email_refs: Vec::new(),
             draft_refs: drafts,
+            attachment_refs: Vec::new(),
         }
+    }
+
+    /// Attach `attachment://<ns>/<id>` allowlist keys produced by this tool.
+    pub fn with_attachment_refs(mut self, attachment_refs: Vec<String>) -> Self {
+        self.attachment_refs = attachment_refs;
+        self
     }
 }
 
@@ -3726,6 +3738,76 @@ mod tests {
         assert!(out.contains("invoice.pdf"), "output was: {}", out);
         assert!(out.contains("attachment://meta/att-1"), "output was: {}", out);
         assert!(out.contains("application/pdf"), "output was: {}", out);
+
+        // Also assert that the tool populates `attachment_refs` for the turn allowlist.
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let tool = get_attachments::GetAttachmentsTool;
+        let ctx = ToolCtx {
+            db: &db,
+            account_id: "acc",
+            categories: &[],
+            page: None,
+        };
+        let raw = rt
+            .block_on(tool.execute(&ctx, arg(serde_json::json!({ "email_id": "e1" }))))
+            .unwrap();
+        assert_eq!(raw.attachment_refs, vec!["meta/att-1".to_string()]);
+    }
+
+    #[test]
+    fn get_attachments_populates_attach_namespace_refs_for_rule_matched_files() {
+        let db = tools_test_db();
+        seed_email(&db, "e1", "acc", "t1", "A", "a@x.com", "s", "b", 1);
+        let rule = crate::models::AttachmentRule {
+            id: "rule-1".into(),
+            account_id: "acc".into(),
+            name: "Invoices".into(),
+            sender_email_pattern: Some("a@x.com".into()),
+            subject_pattern: None,
+            filename_pattern: None,
+            tags: vec!["invoice".into()],
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+            keep_latest_per_thread: false,
+        };
+        db.insert_attachment_rule(&rule).unwrap();
+        db.insert_attachment(&crate::models::Attachment {
+            id: "dl-1".into(),
+            account_id: "acc".into(),
+            email_id: "e1".into(),
+            rule_id: "rule-1".into(),
+            rule_name: None,
+            gmail_attachment_id: String::new(),
+            filename: "receipt.pdf".into(),
+            mime_type: "application/pdf".into(),
+            file_size: 42,
+            file_path: "attachments/acc/receipt.pdf".into(),
+            tags: vec!["invoice".into()],
+            sender_email: "a@x.com".into(),
+            subject: "s".into(),
+            email_timestamp: 1,
+            created_at: 1,
+        })
+        .unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let tool = get_attachments::GetAttachmentsTool;
+        let ctx = ToolCtx {
+            db: &db,
+            account_id: "acc",
+            categories: &[],
+            page: None,
+        };
+        let raw = rt
+            .block_on(tool.execute(&ctx, arg(serde_json::json!({ "email_id": "e1" }))))
+            .unwrap();
+        assert!(
+            raw.text.contains("attachment://attach/dl-1"),
+            "output was: {}",
+            raw.text
+        );
+        assert_eq!(raw.attachment_refs, vec!["attach/dl-1".to_string()]);
     }
 
     #[test]

@@ -150,16 +150,34 @@ impl Database {
     /// Delete a rule and every attachment it collected in one transaction;
     /// returns the stored file paths for the caller to remove from disk.
     pub fn delete_attachment_rule_with_attachments(&self, rule_id: &str, account_id: &str) -> Result<Vec<String>> {
+        use rusqlite::OptionalExtension;
         let mut conn = self.connection();
         let tx = conn.transaction()?;
+        let owned = tx
+            .query_row(
+                "SELECT 1 FROM attachment_rules WHERE id = ?1 AND account_id = ?2",
+                params![rule_id, account_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !owned {
+            tx.commit()?;
+            return Ok(Vec::new());
+        }
+        // Collect paths BEFORE deleting the rule, because `attachments.rule_id`
+        // cascades on delete.
         let paths = {
-            let mut stmt = tx.prepare("SELECT file_path FROM attachments WHERE rule_id = ?1")?;
+            let mut stmt = tx.prepare("SELECT file_path FROM attachments WHERE rule_id = ?1 AND account_id = ?2")?;
             let paths = stmt
-                .query_map(params![rule_id], |row| row.get(0))?
+                .query_map(params![rule_id, account_id], |row| row.get(0))?
                 .collect::<rusqlite::Result<Vec<String>>>()?;
             paths
         };
-        tx.execute("DELETE FROM attachments WHERE rule_id = ?1", params![rule_id])?;
+        tx.execute(
+            "DELETE FROM attachments WHERE rule_id = ?1 AND account_id = ?2",
+            params![rule_id, account_id],
+        )?;
         tx.execute(
             "DELETE FROM attachment_rules WHERE id = ?1 AND account_id = ?2",
             params![rule_id, account_id],
@@ -402,13 +420,18 @@ impl Database {
 
     /// Delete all attachments for a rule. Returns the file_paths for disk cleanup.
     pub fn delete_attachments_for_rule(&self, rule_id: &str) -> Result<Vec<String>> {
-        let conn = self.connection();
-        let mut stmt = conn.prepare("SELECT file_path FROM attachments WHERE rule_id = ?1")?;
-        let paths: Vec<String> = stmt
-            .query_map(params![rule_id], |row| row.get(0))?
-            .filter_map(|r| r.ok())
-            .collect();
-        conn.execute("DELETE FROM attachments WHERE rule_id = ?1", params![rule_id])?;
+        let mut conn = self.connection();
+        let tx = conn.transaction()?;
+        let paths: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT file_path FROM attachments WHERE rule_id = ?1")?;
+            let rows = stmt
+                .query_map(params![rule_id], |row| row.get(0))?
+                .filter_map(|r| r.ok())
+                .collect();
+            rows
+        };
+        tx.execute("DELETE FROM attachments WHERE rule_id = ?1", params![rule_id])?;
+        tx.commit()?;
         Ok(paths)
     }
 

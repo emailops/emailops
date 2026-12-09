@@ -1018,6 +1018,8 @@ export interface ChatTrace {
   answerTruncated?: boolean;
   /** The user's draft rode in this turn: its size, never its text. */
   draft?: DraftTrace | null;
+  /** Attachment `ns/id` keys handed to the LLM by `get_attachments` this turn. */
+  referencedAttachmentIds?: string[];
 }
 
 /** Mirrors `DraftKind`: which composer a draft in the chat's context comes from. */

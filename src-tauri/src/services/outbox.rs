@@ -136,11 +136,6 @@ fn prepare_message(db: &Database, mut message: OutgoingMessage) -> Result<Outgoi
     message.body_html = body.html;
     message.inline_images = body.inline_images;
 
-    if message.to.is_empty() {
-        return Err(AppError::InvalidInput(
-            "At least one recipient (To) is required".to_string(),
-        ));
-    }
     if db.get_account(&message.account_id)?.is_none() {
         return Err(AppError::NotFound(format!("Account {} not found", message.account_id)));
     }
@@ -152,6 +147,8 @@ fn prepare_message(db: &Database, mut message: OutgoingMessage) -> Result<Outgoi
             message.subject = crate::sync::mime_builder::reply_subject(&parent.subject);
         }
     }
+    // Delegate recipient (To/Cc/Bcc, including Bcc-only) and header validation
+    // to `validate_new_email` so scheduled/undo sends match immediate sends.
     crate::services::emails::validate_new_email(&message.to, &message.cc, &message.bcc, &message.subject)?;
     Ok(message)
 }
@@ -324,9 +321,15 @@ pub async fn dispatch_due_outbox(
 ) -> Result<OutboxUpdated> {
     let due = due_outbox(now, &db.scheduled_outbox()?);
     let mut update = OutboxUpdated::default();
+    let mut loop_err: Option<AppError> = None;
     for id in due {
-        let Some(payload) = db.claim_outbox(&id, now)? else {
-            continue; // cancelled, rescheduled or taken by another pass meanwhile
+        let payload = match db.claim_outbox(&id, now) {
+            Ok(Some(p)) => p,
+            Ok(None) => continue, // cancelled, rescheduled or taken by another pass meanwhile
+            Err(e) => {
+                loop_err = Some(e);
+                break;
+            }
         };
         match send_claimed(db, &payload, providers).await {
             Ok((message, thread_id)) => {
@@ -344,7 +347,14 @@ pub async fn dispatch_due_outbox(
             }
             Err((account_id, e)) => {
                 let text = e.to_string();
-                db.mark_outbox_failed(&id, &text, now)?;
+                if let Err(mark_err) = db.mark_outbox_failed(&id, &text, now) {
+                    logger::log(
+                        "error",
+                        "sync",
+                        format!("Failed to mark outbox row as failed: {mark_err}"),
+                    );
+                    loop_err = Some(mark_err);
+                }
                 logger::log("error", "sync", format!("A queued message could not be sent: {text}"));
                 update.failed.push(OutboxFailed {
                     id,
@@ -352,6 +362,9 @@ pub async fn dispatch_due_outbox(
                     interrupted: false,
                     message: text,
                 });
+                if loop_err.is_some() {
+                    break;
+                }
             }
         }
     }
@@ -359,8 +372,13 @@ pub async fn dispatch_due_outbox(
         Ok(_) => {}
         Err(e) => logger::log("debug", "sync", format!("Could not prune finished outbox rows: {e}")),
     }
+    // Always emit partial progress before returning any DB error so rows
+    // already sent or failed in this pass are reflected in the UI.
     if !update.is_empty() {
         crate::services::events::emit(OUTBOX_UPDATED_EVENT, &update);
+    }
+    if let Some(err) = loop_err {
+        return Err(err);
     }
     Ok(update)
 }
@@ -388,18 +406,113 @@ async fn send_claimed(
 
 // ── Waking the dispatcher ────────────────────────────────────────────────────
 
-/// Wakes the dispatcher loop between its periodic ticks.
-pub fn dispatcher_waker() -> &'static tokio::sync::Notify {
-    static WAKER: OnceLock<tokio::sync::Notify> = OnceLock::new();
-    WAKER.get_or_init(tokio::sync::Notify::new)
+fn dispatcher_waker_arc() -> &'static Arc<tokio::sync::Notify> {
+    static WAKER: OnceLock<Arc<tokio::sync::Notify>> = OnceLock::new();
+    WAKER.get_or_init(|| Arc::new(tokio::sync::Notify::new()))
 }
 
-/// Wake the dispatcher at `send_at`, so an undo window that closes sends the
-/// message right away instead of at the next periodic tick.
-pub fn wake_dispatcher_at(send_at: i64, now: i64) {
-    let delay = u64::try_from(send_at - now).unwrap_or(0);
+/// Wakes the dispatcher loop between its periodic ticks.
+pub fn dispatcher_waker() -> &'static tokio::sync::Notify {
+    dispatcher_waker_arc().as_ref()
+}
+
+/// Bounded queue of upcoming wake times driven by a single timer task, so
+/// concurrent undo-sends each fire on time without leaking unbounded sleep
+/// tasks for far-future schedules.
+struct WakeQueue {
+    /// Upcoming wake instants (Unix epoch seconds), capped to avoid unbounded growth.
+    pending: std::collections::BTreeSet<i64>,
+    /// Currently armed wake instant, if a timer task is sleeping on it.
+    armed_at: Option<i64>,
+    /// Monotonic generation used to supersede an older timer when an earlier
+    /// wake time arrives, without requiring `tokio::task::JoinHandle` directly.
+    generation: u64,
+    /// Cancels the currently sleeping timer task immediately when superseded.
+    cancel: Option<Arc<tokio::sync::Notify>>,
+}
+
+impl WakeQueue {
+    fn new() -> Self {
+        Self {
+            pending: std::collections::BTreeSet::new(),
+            armed_at: None,
+            generation: 0,
+            cancel: None,
+        }
+    }
+}
+
+fn wake_queue() -> &'static Arc<std::sync::Mutex<WakeQueue>> {
+    static QUEUE: OnceLock<Arc<std::sync::Mutex<WakeQueue>>> = OnceLock::new();
+    QUEUE.get_or_init(|| Arc::new(std::sync::Mutex::new(WakeQueue::new())))
+}
+
+const MAX_PENDING_WAKES: usize = 64;
+const MAX_WAKE_DELAY_SECS: u64 = 3600;
+
+fn arm_next_wake_locked(
+    queue: &Arc<std::sync::Mutex<WakeQueue>>,
+    q: &mut WakeQueue,
+    waker: &Arc<tokio::sync::Notify>,
+    now: i64,
+) {
+    // Drop already-due entries and anything beyond the 1-hour horizon.
+    let horizon = now.saturating_add(MAX_WAKE_DELAY_SECS as i64);
+    let Some(&next_wake) = q.pending.iter().next() else {
+        q.armed_at = None;
+        q.cancel = None;
+        return;
+    };
+    if next_wake > horizon {
+        q.armed_at = None;
+        q.cancel = None;
+        return;
+    }
+    if q.armed_at == Some(next_wake) {
+        return;
+    }
+    if let Some(prev_cancel) = q.cancel.take() {
+        prev_cancel.notify_one();
+    }
+    q.generation = q.generation.wrapping_add(1);
+    let my_gen = q.generation;
+    let cancel = Arc::new(tokio::sync::Notify::new());
+    q.armed_at = Some(next_wake);
+    q.cancel = Some(Arc::clone(&cancel));
+    let delay_secs = u64::try_from(next_wake.saturating_sub(now)).unwrap_or(0);
+    let queue_bg = Arc::clone(queue);
+    let waker_bg = Arc::clone(waker);
+
+    crate::runtime::spawn::spawn(async move {
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_secs(delay_secs)) => {}
+            _ = cancel.notified() => return,
+        }
+        let should_notify = {
+            let mut q = queue_bg.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if q.generation != my_gen {
+                false
+            } else {
+                q.pending.retain(|&t| t > next_wake);
+                q.armed_at = None;
+                q.cancel = None;
+                arm_next_wake_locked(&queue_bg, &mut q, &waker_bg, next_wake);
+                true
+            }
+        };
+        if should_notify {
+            waker_bg.notify_one();
+        }
+    });
+}
+
+fn schedule_wake(queue: &Arc<std::sync::Mutex<WakeQueue>>, waker: &Arc<tokio::sync::Notify>, send_at: i64, now: i64) {
+    let delay = u64::try_from(send_at.saturating_sub(now)).unwrap_or(0);
     if delay == 0 {
-        dispatcher_waker().notify_one();
+        waker.notify_one();
+        return;
+    }
+    if delay > MAX_WAKE_DELAY_SECS {
         return;
     }
     // Only meaningful inside a runtime (the app); a caller without one (a sync
@@ -407,11 +520,27 @@ pub fn wake_dispatcher_at(send_at: i64, now: i64) {
     if tokio::runtime::Handle::try_current().is_err() {
         return;
     }
-    crate::runtime::spawn::spawn(async move {
-        // One extra second so the row is due by the dispatcher's own clock.
-        tokio::time::sleep(std::time::Duration::from_secs(delay + 1)).await;
-        dispatcher_waker().notify_one();
-    });
+    // One extra second so the row is due by the dispatcher's own clock.
+    let wake_at = send_at.saturating_add(1);
+    let mut q = queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if q.pending.len() >= MAX_PENDING_WAKES {
+        if let Some(&last) = q.pending.iter().next_back() {
+            if wake_at >= last {
+                return;
+            }
+            q.pending.remove(&last);
+        }
+    }
+    q.pending.insert(wake_at);
+    arm_next_wake_locked(queue, &mut q, waker, now);
+}
+
+/// Wake the dispatcher at `send_at`, so an undo window that closes sends the
+/// message right away instead of at the next periodic tick. Keeps at most one
+/// timer task alive while still waking on time for consecutive undo-sends;
+/// far-future sends (> 1 h) are handled by the periodic tick.
+pub fn wake_dispatcher_at(send_at: i64, now: i64) {
+    schedule_wake(wake_queue(), dispatcher_waker_arc(), send_at, now);
 }
 
 #[cfg(test)]
@@ -1157,6 +1286,59 @@ mod tests {
         assert!(
             events.iter().any(|e| e["sent"][0]["accountId"] == "acc-1"),
             "{events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bcc_only_outbox_message_is_accepted_and_disabled_accounts_are_skipped() {
+        let (db, _fake) = setup();
+        let mut msg = new_message();
+        msg.to.clear();
+        msg.bcc = vec!["secret@example.com".to_string()];
+        let entry = queue(&db, msg, OutboxSchedule::Undo { delay_secs: 5 }).await;
+        assert_eq!(db.scheduled_outbox().unwrap().len(), 1);
+        assert_eq!(db.scheduled_outbox().unwrap()[0].id, entry.id);
+
+        // Disabling the account hides its scheduled outbox rows from dispatch.
+        db.connection()
+            .execute("UPDATE accounts SET enabled = 0 WHERE id = 'acc-1'", [])
+            .unwrap();
+        assert!(db.scheduled_outbox().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn overlapping_undo_wakes_both_fire_via_single_timer_queue() {
+        // Isolated queue + waker so parallel tests cannot contribute spurious permits,
+        // while still exercising the real `crate::runtime::spawn::spawn` path.
+        let queue = Arc::new(std::sync::Mutex::new(WakeQueue::new()));
+        let waker = Arc::new(tokio::sync::Notify::new());
+        let started = std::time::Instant::now();
+
+        let first = waker.notified();
+        tokio::pin!(first);
+        first.as_mut().enable();
+
+        // Two consecutive undo-sends: +1s (wakes at +2s) and +2s (wakes at +3s).
+        schedule_wake(&queue, &waker, NOW + 1, NOW);
+        schedule_wake(&queue, &waker, NOW + 2, NOW);
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), &mut first)
+            .await
+            .expect("first undo wake must fire");
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(1800),
+            "first wake fired too early ({:?})",
+            started.elapsed()
+        );
+
+        let second = waker.notified();
+        tokio::time::timeout(std::time::Duration::from_secs(3), second)
+            .await
+            .expect("second overlapping undo wake must also fire on time");
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(2800),
+            "second wake fired too early ({:?})",
+            started.elapsed()
         );
     }
 }

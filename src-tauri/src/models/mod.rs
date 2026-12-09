@@ -1548,6 +1548,11 @@ pub struct ChatTrace {
     /// text. `None` on a turn without one and on traces written before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<DraftTrace>,
+    /// Attachment `ns/id` keys (`meta/<id>` or `attach/<id>`) handed to the LLM
+    /// by `get_attachments` during this turn. Feeds the frontend's
+    /// `attachment://` allowlist validator.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub referenced_attachment_ids: Vec<String>,
 }
 
 /// One thing the context budget cut from a chat prompt so it fits the window

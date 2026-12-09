@@ -169,10 +169,22 @@ impl Database {
     }
 
     pub fn update_lens(&self, lens_id: &str, input: &UpdateLensInput) -> Result<Lens> {
-        let existing = self.get_lens(lens_id)?;
+        let mut conn = self.connection();
+        let tx = conn.transaction()?;
+        let existing: Lens = tx
+            .query_row(
+                "SELECT id, name, icon, template_key, account_id, scope_json, schema_json, \
+                        prompt_text, prompt_version, model_provider, model_name, \
+                        is_enabled, sort_order, created_at, updated_at \
+                 FROM lenses WHERE id = ?1",
+                params![lens_id],
+                row_to_lens,
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound(format!("Lens {lens_id} not found")))?;
 
-        // Bump prompt_version when prompt or schema changes — drives the
-        // "N rows need re-extraction" banner.
+        // Bump prompt_version atomically inside the write transaction when prompt
+        // or schema changes — drives the "N rows need re-extraction" banner.
         let new_prompt = input.prompt_text.clone().unwrap_or(existing.prompt_text.clone());
         let new_schema = input.schema.clone().unwrap_or(existing.schema.clone());
         let prompt_changed = new_prompt != existing.prompt_text;
@@ -207,8 +219,7 @@ impl Database {
         let scope_json = serde_json::to_string(&new_scope)?;
         let schema_json = serde_json::to_string(&new_schema)?;
 
-        let conn = self.connection();
-        conn.execute(
+        tx.execute(
             "UPDATE lenses SET name = ?1, icon = ?2, account_id = ?3, scope_json = ?4, \
                                 schema_json = ?5, prompt_text = ?6, prompt_version = ?7, \
                                 model_provider = ?8, model_name = ?9, is_enabled = ?10, \
@@ -230,6 +241,7 @@ impl Database {
                 lens_id,
             ],
         )?;
+        tx.commit()?;
         drop(conn);
         self.get_lens(lens_id)
     }
@@ -309,11 +321,7 @@ impl Database {
         Ok(
             match schema_json.and_then(|s| serde_json::from_str::<crate::models::lens::LensSchema>(&s).ok()) {
                 Some(schema) => {
-                    let ukey = schema
-                        .columns
-                        .iter()
-                        .find(|c| c.is_unique_key)
-                        .map(|c| format!("$.{}", c.key));
+                    let ukey = schema.columns.iter().find(|c| c.is_unique_key).map(|c| c.key.clone());
                     let cols = schema.columns.into_iter().map(|c| (c.key, c.column_type)).collect();
                     (ukey, cols)
                 }
@@ -409,7 +417,7 @@ impl Database {
         // can't be spliced into the ORDER BY clause, and to pick the right
         // numeric/text comparator for the sort key.
         use crate::models::lens::LensColumnType;
-        let (unique_key_path, schema_cols) = self.lens_schema_cols(lens_id)?;
+        let (unique_key, schema_cols) = self.lens_schema_cols(lens_id)?;
 
         // Build the ORDER BY fragment. The column expression is one of:
         //   - `email_timestamp` (default / "emailTimestamp" key)
@@ -456,11 +464,11 @@ impl Database {
         let limit = limit.clamp(1, 1000);
 
         // Fixed binds first (?1 lens, ?2 limit, ?3 offset, and ?4 the
-        // unique-key path when there is one), then one per filter value.
+        // unique-key column name when there is one), then one per filter value.
         let mut binds: Vec<rusqlite::types::Value> =
             vec![lens_id.to_string().into(), limit.into(), offset.max(0).into()];
-        if let Some(path) = &unique_key_path {
-            binds.push(path.clone().into());
+        if let Some(key) = &unique_key {
+            binds.push(key.clone().into());
         }
         let mut filter_sql = String::new();
         if let Some(acct) = account_id {
@@ -472,15 +480,12 @@ impl Database {
             let value = effective_value_sql(&f.key);
             let mut alternatives: Vec<String> = Vec::new();
             if !f.values.is_empty() {
-                let placeholders: Vec<String> = f
-                    .values
-                    .iter()
-                    .map(|v| {
-                        binds.push(v.clone().into());
-                        format!("?{}", binds.len())
-                    })
-                    .collect();
-                alternatives.push(format!("{value} IN ({})", placeholders.join(", ")));
+                // Pass filter values as a single JSON array parameter via
+                // `json_each` so arbitrarily large column selections never hit
+                // SQLite's parameter limit.
+                let values_json = serde_json::to_string(&f.values)?;
+                binds.push(values_json.into());
+                alternatives.push(format!("{value} IN (SELECT value FROM json_each(?{}))", binds.len()));
             }
             if f.include_empty {
                 alternatives.push(format!("NULLIF({value}, '') IS NULL"));
@@ -492,7 +497,7 @@ impl Database {
             filter_sql.push_str(&format!(" AND ({})", alternatives.join(" OR ")));
         }
 
-        let rows: Vec<LensRow> = if unique_key_path.is_some() {
+        let rows: Vec<LensRow> = if unique_key.is_some() {
             // Deduplicate by unique-key column value using ROW_NUMBER().
             // COALESCE(NULLIF(..., ''), email_id) keeps null/empty values as
             // separate rows rather than collapsing them all into one.
@@ -502,7 +507,7 @@ impl Database {
                           r.prompt_version, r.email_timestamp, r.extracted_at, r.status, r.error_message, \
                           e.subject, e.sender, e.sender_email, \
                           ROW_NUMBER() OVER ( \
-                            PARTITION BY COALESCE(NULLIF(json_extract(r.extracted_json, ?4), ''), r.email_id) \
+                            PARTITION BY COALESCE(NULLIF((SELECT value FROM json_each(r.extracted_json) WHERE key = ?4), ''), r.email_id) \
                             ORDER BY r.email_timestamp DESC \
                           ) AS rn \
                    FROM lens_rows r \
@@ -1779,5 +1784,39 @@ mod run_failure_tests {
         let db = Database::new_for_testing().expect("test db");
         let lens = db.create_lens(&sample_input()).unwrap().id;
         assert!(db.list_lens_run_failures(&lens, "nope").unwrap().is_empty());
+    }
+
+    #[test]
+    fn unique_key_with_dot_space_or_quote_deduplicates_rows() {
+        let db = Database::new_for_testing().expect("test db");
+        let mut input = sample_input();
+        input.schema = crate::models::lens::LensSchema {
+            columns: vec![crate::models::lens::LensColumn {
+                key: r#"a."b c"#.into(),
+                label: "Invoice #".into(),
+                column_type: crate::models::lens::LensColumnType::String,
+                description: "Unique invoice key".into(),
+                enum_values: None,
+                required: false,
+                is_unique_key: true,
+            }],
+        };
+        let lens = db.create_lens(&input).unwrap().id;
+        db.seed_test_account_with_provider("acc1", "gmail");
+        row(&db, &lens, "e1", "ok", None, 100);
+        row(&db, &lens, "e2", "ok", None, 200);
+        let payload = serde_json::json!({ r#"a."b c"#: "INV-42" }).to_string();
+        db.upsert_lens_row(&lens, "e1", "acc1", &payload, 1, 100, "ok", None)
+            .unwrap();
+        db.upsert_lens_row(&lens, "e2", "acc1", &payload, 1, 200, "ok", None)
+            .unwrap();
+
+        let page = db.get_lens_rows(&lens, None, 50, 0).unwrap();
+        assert_eq!(
+            page.rows.len(),
+            1,
+            "rows sharing dotted/quoted/spaced unique key must deduplicate to 1"
+        );
+        assert_eq!(page.rows[0].email_id, "e2");
     }
 }

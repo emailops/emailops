@@ -163,7 +163,14 @@ export const useSharedDocsStore = create<SharedDocsStore>((set, get) => {
     if (!accountId) throw new Error('No account selected');
     return accountId;
   };
+  let reloadSeq = 0;
+  let foldersSeq = 0;
+  let searchSeq = 0;
+
   const upsert = (doc: SharedDoc) => {
+    // Ignore responses from an account that is no longer active so an
+    // in-flight mutation from Account A never injects into Account B's list.
+    if (doc.accountId !== get().accountId) return doc;
     dispatch({ type: 'upserted', doc });
     return doc;
   };
@@ -172,16 +179,23 @@ export const useSharedDocsStore = create<SharedDocsStore>((set, get) => {
     ...initialSharedDocsState,
     setAccount: async (accountId) => {
       if (accountId === get().accountId) return;
+      reloadSeq++;
+      foldersSeq++;
+      searchSeq++;
       dispatch({ type: 'accountChanged', accountId });
       await Promise.all([get().reload(), get().reloadFolders()]);
     },
     reload: async () => {
       const { accountId } = get();
       if (!accountId) return;
+      const seq = ++reloadSeq;
       dispatch({ type: 'loading' });
       try {
-        dispatch({ type: 'loaded', accountId, docs: await api.listSharedDocs(accountId) });
+        const docs = await api.listSharedDocs(accountId);
+        if (seq !== reloadSeq || get().accountId !== accountId) return;
+        dispatch({ type: 'loaded', accountId, docs });
       } catch (err) {
+        if (seq !== reloadSeq || get().accountId !== accountId) return;
         dispatch({ type: 'failed', error: errorText(err) });
       }
     },
@@ -192,16 +206,23 @@ export const useSharedDocsStore = create<SharedDocsStore>((set, get) => {
     accept: async (docId) => upsert(await api.acceptSharedDoc(requireAccount(), docId)),
     leave: async (docId) => upsert(await api.leaveSharedDoc(requireAccount(), docId)),
     deleteDoc: async (docId) => {
-      await api.deleteSharedDoc(requireAccount(), docId);
-      dispatch({ type: 'removed', docId });
+      const accountId = requireAccount();
+      await api.deleteSharedDoc(accountId, docId);
+      if (get().accountId === accountId) {
+        dispatch({ type: 'removed', docId });
+      }
     },
     reloadFolders: async () => {
       const { accountId } = get();
       if (!accountId) return;
+      const seq = ++foldersSeq;
       try {
         const folders = await api.listDocFolders(accountId);
-        if (get().accountId === accountId) dispatch({ type: 'foldersLoaded', folders });
+        if (seq === foldersSeq && get().accountId === accountId) {
+          dispatch({ type: 'foldersLoaded', folders });
+        }
       } catch (err) {
+        if (seq !== foldersSeq || get().accountId !== accountId) return;
         dispatch({ type: 'failed', error: errorText(err) });
       }
     },
@@ -223,11 +244,17 @@ export const useSharedDocsStore = create<SharedDocsStore>((set, get) => {
     moveDoc: async (docId, folderId) => upsert(await api.moveSharedDoc(requireAccount(), docId, folderId)),
     requestOpen: (doc) => dispatch({ type: 'openRequested', doc }),
     search: async (query) => {
+      const seq = ++searchSeq;
       dispatch({ type: 'searchStarted', query });
       if (!query.trim()) return;
+      let accountId: string | null = null;
       try {
-        dispatch({ type: 'searched', query, results: await api.searchSharedDocs(requireAccount(), query) });
+        accountId = requireAccount();
+        const results = await api.searchSharedDocs(accountId, query);
+        if (seq !== searchSeq || get().accountId !== accountId) return;
+        dispatch({ type: 'searched', query, results });
       } catch (err) {
+        if (seq !== searchSeq || (accountId !== null && get().accountId !== accountId)) return;
         dispatch({ type: 'failed', error: errorText(err) });
       }
     },

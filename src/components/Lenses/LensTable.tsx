@@ -1,9 +1,9 @@
 // Lens table — renders rows grouped or flat, with sortable column headers
 // and inline-editable cells. Extracted from LensesView.tsx.
 
-import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { Fragment, useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ExternalLinkDialog } from '@/components/shared/ExternalLinkDialog';
 import { Select } from '@/components/shared/Select';
 import { useFormatters } from '@/hooks/useFormatters';
 import type { LensColumn, LensColumnFilter, LensRow, LensSortSpec } from '@/types';
@@ -131,20 +131,7 @@ function Cell({ column, value, hasOverride }: CellProps) {
       if (plan.kind === 'text') {
         return <span className={`${cls} break-all`}>{plan.text}</span>;
       }
-      return (
-        <button
-          type="button"
-          className="text-blue-600 hover:underline break-all text-left"
-          onClick={(e) => {
-            e.stopPropagation();
-            // Hand off to the OS browser instead of navigating the app's own
-            // webview away from the running app.
-            openExternal(plan.href).catch((err) => console.error('Failed to open URL:', err));
-          }}
-        >
-          {plan.href}
-        </button>
-      );
+      return <UrlCellButton href={plan.href} />;
     }
     case 'string':
     case 'text':
@@ -155,6 +142,25 @@ function Cell({ column, value, hasOverride }: CellProps) {
 }
 
 // Inline-editable wrapper around a Cell.
+function UrlCellButton({ href }: { href: string }) {
+  const [confirmUrl, setConfirmUrl] = useState<string | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="text-blue-600 hover:underline break-all text-left"
+        onClick={(e) => {
+          e.stopPropagation();
+          setConfirmUrl(href);
+        }}
+      >
+        {href}
+      </button>
+      {confirmUrl && <ExternalLinkDialog url={confirmUrl} onClose={() => setConfirmUrl(null)} />}
+    </>
+  );
+}
+
 interface EditableCellProps {
   column: LensColumn;
   value: unknown;

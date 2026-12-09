@@ -260,6 +260,9 @@ impl Database {
                 sql.push_str(&format!(" AND account_id = ?{}", next_idx));
                 params_vec.push(Box::new(acc.to_string()));
                 next_idx += 1;
+            } else {
+                // Unified search must not surface emails belonging to disabled accounts.
+                sql.push_str(" AND account_id IN (SELECT id FROM accounts WHERE enabled = 1)");
             }
             if let Some(cats) = categories.filter(|c| !c.is_empty()) {
                 let cat_phs: Vec<String> = (0..cats.len()).map(|i| format!("?{}", next_idx + i)).collect();
@@ -474,10 +477,12 @@ impl Database {
             sql.push_str(&format!(" AND e.account_id = ?{}", param_idx));
             params_vec.push(Box::new(acc.to_string()));
             param_idx += 1;
+        } else {
+            sql.push_str(" AND e.account_id IN (SELECT id FROM accounts WHERE enabled = 1)");
         }
 
         if let Some(sender) = sender_email_eq {
-            sql.push_str(&format!(" AND e.sender_email = ?{}", param_idx));
+            sql.push_str(&format!(" AND e.sender_email = ?{} COLLATE NOCASE", param_idx));
             params_vec.push(Box::new(sender.to_string()));
             param_idx += 1;
         }

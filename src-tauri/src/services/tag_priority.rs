@@ -160,28 +160,26 @@ fn write_priority_deltas(
 /// init's one-shot runs earlier (before any company tags exist) and sees
 /// nothing.
 pub fn backfill_account(db: &Arc<Database>, account_id: &str) -> Result<u32> {
-    // Guard: skip accounts that already have priorities. Cheap existence check.
-    {
-        let conn = db.reader();
-        let has_rows: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tag_priority WHERE account_id = ?1 LIMIT 1)",
-            rusqlite::params![account_id],
-            |row| row.get(0),
-        )?;
-        if has_rows {
-            return Ok(0);
-        }
-    }
-
     let now = chrono::Utc::now().timestamp();
     let conn = db.connection();
     let tx = conn.unchecked_transaction()?;
+    // Check existence inside the write transaction to avoid TOCTOU races, and
+    // use INSERT OR IGNORE defensively against concurrent updates.
+    let has_rows: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tag_priority WHERE account_id = ?1 LIMIT 1)",
+        rusqlite::params![account_id],
+        |row| row.get(0),
+    )?;
+    if has_rows {
+        tx.commit()?;
+        return Ok(0);
+    }
     // TRIM both sides so the backfill matches `update_from_new_emails`'s
     // trim+lowercase comparison — otherwise a sender_email with trailing
     // whitespace would be miscounted as inbound here but outbound in the
     // incremental path.
     let written = tx.execute(
-        "INSERT INTO tag_priority
+        "INSERT OR IGNORE INTO tag_priority
              (account_id, tag_type, tag_value, sent_count, received_count, last_activity_at, updated_at)
          SELECT e.account_id, t.tag_type, t.tag_value,
                 SUM(CASE WHEN LOWER(TRIM(e.sender_email)) = LOWER(TRIM(a.email)) THEN 1 ELSE 0 END),

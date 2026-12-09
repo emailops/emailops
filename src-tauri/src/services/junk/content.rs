@@ -250,16 +250,16 @@ fn extract_bare_urls(text: &str) -> Vec<String> {
             break;
         };
         let start = cursor + found;
+        let rest_lower = &lower[start..];
         let rest = &text[start..];
-        if !(rest.starts_with("http://") || rest.starts_with("https://")) {
+        if !(rest_lower.starts_with("http://") || rest_lower.starts_with("https://")) {
             cursor = start + 4;
             continue;
         }
         // Skip URLs that are the value of an href — already captured, and
-        // counting them twice would inflate link density.
+        // counting them twice would inflate link density (including `href = "..."`).
         let preceded_by_href = lower[..start]
-            .trim_end()
-            .trim_end_matches(['"', '\'', '='])
+            .trim_end_matches(|c: char| matches!(c, '"' | '\'' | '=') || c.is_ascii_whitespace())
             .ends_with("href");
         let url: String = rest
             .chars()
@@ -288,9 +288,22 @@ fn extract_hrefs(html: &str) -> Vec<String> {
     // and length-preserving.
     let lower = html.to_ascii_lowercase();
     let mut cursor = 0usize;
-    while let Some(found) = lower[cursor..].find("href=") {
-        let start = cursor + found + "href=".len();
-        let rest = &html[start..];
+    while let Some(found) = lower[cursor..].find("href") {
+        let attr_start = cursor + found;
+        // Reject partial identifier matches like `myhref=`.
+        let preceded_by_ident = attr_start > 0 && lower.as_bytes()[attr_start - 1].is_ascii_alphanumeric();
+        let after_name = attr_start + "href".len();
+        if preceded_by_ident {
+            cursor = after_name;
+            continue;
+        }
+        let trimmed_eq = lower[after_name..].trim_start_matches([' ', '\t', '\r', '\n']);
+        let Some(after_eq_lower) = trimmed_eq.strip_prefix('=') else {
+            cursor = after_name;
+            continue;
+        };
+        let eq_offset = lower.len() - after_eq_lower.len();
+        let rest = html[eq_offset..].trim_start_matches([' ', '\t', '\r', '\n']);
         let value = match rest.chars().next() {
             Some(q @ ('"' | '\'')) => rest[1..].split(q).next().unwrap_or_default(),
             _ => rest.split([' ', '>', '\n', '\r', '\t']).next().unwrap_or_default(),
@@ -298,7 +311,7 @@ fn extract_hrefs(html: &str) -> Vec<String> {
         if !value.trim().is_empty() {
             out.push(value.trim().to_string());
         }
-        cursor = start;
+        cursor = eq_offset;
     }
     out
 }
@@ -314,8 +327,13 @@ fn extract_anchor_pairs(html: &str) -> Vec<(String, String)> {
     // and length-preserving.
     let lower = html.to_ascii_lowercase();
     let mut cursor = 0usize;
-    while let Some(found) = lower[cursor..].find("<a ") {
+    while let Some(found) = lower[cursor..].find("<a") {
         let tag_start = cursor + found;
+        let next_byte = lower.as_bytes().get(tag_start + 2).copied();
+        if !matches!(next_byte, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
+            cursor = tag_start + 2;
+            continue;
+        }
         let Some(tag_end_rel) = lower[tag_start..].find('>') else {
             break;
         };
@@ -499,10 +517,15 @@ pub fn has_ai_control_markup(subject: &str, body: &str) -> bool {
 
 /// Does `text` hold `![alt](http…)`?
 fn has_markdown_remote_image(text: &str) -> bool {
-    text.match_indices("![").any(|(i, _)| {
-        let rest = &text[i + 2..];
-        rest.find("](")
-            .is_some_and(|close| !rest[..close].contains('\n') && rest[close + 2..].starts_with("http"))
+    let lower = text.to_ascii_lowercase();
+    lower.match_indices("![").any(|(i, _)| {
+        let rest = &lower[i + 2..];
+        rest.find("](").is_some_and(|close| {
+            !rest[..close].contains('\n') && {
+                let target = rest[close + 2..].trim_start();
+                target.starts_with("http://") || target.starts_with("https://")
+            }
+        })
     })
 }
 
@@ -776,5 +799,20 @@ mod tests {
     fn a_markdown_link_or_an_html_image_is_not_a_markdown_image() {
         let body = r#"See [the docs](https://docs.example) <img src="https://cdn.example/logo.png">"#;
         assert!(!analyse("", body, &[]).markdown_remote_image);
+    }
+
+    #[test]
+    fn uppercase_urls_are_detected_and_spaced_href_is_not_double_counted() {
+        assert_eq!(
+            extract_bare_urls("Visit HTTPS://EXAMPLE.COM/path now"),
+            vec!["HTTPS://EXAMPLE.COM/path"]
+        );
+        let html = r#"<a href = "https://example.com/one">Click</a>"#;
+        assert_eq!(extract_hrefs(html), vec!["https://example.com/one"]);
+        assert!(
+            extract_bare_urls(html).is_empty(),
+            "spaced href attribute must not be double-counted as a bare URL"
+        );
+        assert!(has_markdown_remote_image("![px](HTTPS://TRACKER.EXAMPLE/x.png)"));
     }
 }
