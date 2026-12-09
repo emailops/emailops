@@ -1883,14 +1883,32 @@ mod schema_parity_tests {
     }
 
     #[test]
-    fn escape_like_matches_wildcards_literally_and_ownership_guards_isolation() {
+    fn escape_like_prevents_wildcard_matching_in_sqlite_query() {
         assert_eq!(escape_like(r"100%_a\b"), r"100\%\_a\\b");
 
+        let db = Database::new_for_testing().expect("test db");
+        let conn = db.reader();
+        let pat = format!("%{}%", escape_like("100%_ok"));
+        let matches_literal: bool = conn
+            .query_row("SELECT 'prefix 100%_ok suffix' LIKE ?1 ESCAPE '\\'", [&pat], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let matches_wildcard: bool = conn
+            .query_row("SELECT 'prefix 1000Xok suffix' LIKE ?1 ESCAPE '\\'", [&pat], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(matches_literal);
+        assert!(!matches_wildcard);
+    }
+
+    #[test]
+    fn delete_attachment_rule_enforces_account_ownership() {
         let db = Database::new_for_testing().expect("test db");
         db.seed_test_account_with_provider("acc-a", "gmail");
         db.seed_test_account_with_provider("acc-b", "gmail");
 
-        // Attachment rule owned by acc-a cannot be deleted by acc-b.
         let rule = crate::models::AttachmentRule {
             id: "rule-1".into(),
             account_id: "acc-a".into(),
@@ -1908,8 +1926,14 @@ mod schema_parity_tests {
         let wrong_paths = db.delete_attachment_rule_with_attachments("rule-1", "acc-b").unwrap();
         assert!(wrong_paths.is_empty());
         assert!(db.get_attachment_rule("rule-1").unwrap().is_some());
+    }
 
-        // thread_sizes scopes counts by (account_id, thread_id).
+    #[test]
+    fn thread_sizes_scopes_counts_by_account() {
+        let db = Database::new_for_testing().expect("test db");
+        db.seed_test_account_with_provider("acc-a", "gmail");
+        db.seed_test_account_with_provider("acc-b", "gmail");
+
         let make_email = |id: &str, acc: &str| crate::models::Email {
             id: id.into(),
             account_id: acc.into(),

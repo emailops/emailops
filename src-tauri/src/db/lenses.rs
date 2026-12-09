@@ -321,15 +321,7 @@ impl Database {
         Ok(
             match schema_json.and_then(|s| serde_json::from_str::<crate::models::lens::LensSchema>(&s).ok()) {
                 Some(schema) => {
-                    let ukey = schema.columns.iter().find(|c| c.is_unique_key).map(|c| {
-                        // SQLite JSON paths accept `$.\"key\"` for keys with spaces/dots/hyphens
-                        // but do not support `""` quote escaping inside double quotes.
-                        if c.key.contains('"') {
-                            format!("$.{}", c.key)
-                        } else {
-                            format!("$.\"{}\"", c.key)
-                        }
-                    });
+                    let ukey = schema.columns.iter().find(|c| c.is_unique_key).map(|c| c.key.clone());
                     let cols = schema.columns.into_iter().map(|c| (c.key, c.column_type)).collect();
                     (ukey, cols)
                 }
@@ -515,7 +507,7 @@ impl Database {
                           r.prompt_version, r.email_timestamp, r.extracted_at, r.status, r.error_message, \
                           e.subject, e.sender, e.sender_email, \
                           ROW_NUMBER() OVER ( \
-                            PARTITION BY COALESCE(NULLIF(json_extract(r.extracted_json, ?4), ''), r.email_id) \
+                            PARTITION BY COALESCE(NULLIF((SELECT value FROM json_each(r.extracted_json) WHERE key = ?4), ''), r.email_id) \
                             ORDER BY r.email_timestamp DESC \
                           ) AS rn \
                    FROM lens_rows r \
@@ -1792,5 +1784,39 @@ mod run_failure_tests {
         let db = Database::new_for_testing().expect("test db");
         let lens = db.create_lens(&sample_input()).unwrap().id;
         assert!(db.list_lens_run_failures(&lens, "nope").unwrap().is_empty());
+    }
+
+    #[test]
+    fn unique_key_with_dot_space_or_quote_deduplicates_rows() {
+        let db = Database::new_for_testing().expect("test db");
+        let mut input = sample_input();
+        input.schema = crate::models::lens::LensSchema {
+            columns: vec![crate::models::lens::LensColumn {
+                key: r#"a."b c"#.into(),
+                label: "Invoice #".into(),
+                column_type: crate::models::lens::LensColumnType::String,
+                description: "Unique invoice key".into(),
+                enum_values: None,
+                required: false,
+                is_unique_key: true,
+            }],
+        };
+        let lens = db.create_lens(&input).unwrap().id;
+        db.seed_test_account_with_provider("acc1", "gmail");
+        row(&db, &lens, "e1", "ok", None, 100);
+        row(&db, &lens, "e2", "ok", None, 200);
+        let payload = serde_json::json!({ r#"a."b c"#: "INV-42" }).to_string();
+        db.upsert_lens_row(&lens, "e1", "acc1", &payload, 1, 100, "ok", None)
+            .unwrap();
+        db.upsert_lens_row(&lens, "e2", "acc1", &payload, 1, 200, "ok", None)
+            .unwrap();
+
+        let page = db.get_lens_rows(&lens, None, 50, 0).unwrap();
+        assert_eq!(
+            page.rows.len(),
+            1,
+            "rows sharing dotted/quoted/spaced unique key must deduplicate to 1"
+        );
+        assert_eq!(page.rows[0].email_id, "e2");
     }
 }

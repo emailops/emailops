@@ -1001,6 +1001,10 @@ mod tests {
 
     #[test]
     fn header_injection_in_subject_is_sanitized_and_content_id_is_rejected() {
+        assert_eq!(
+            sanitize_subject("Hello\r\nBcc: attacker@evil.example\0"),
+            "Hello  Bcc: attacker@evil.example"
+        );
         let to = vec!["bob@example.com".to_string()];
         let msg = build_lettre_message(&SendMimeParams {
             from_email: "alice@example.com",
@@ -1018,9 +1022,10 @@ mod tests {
         .expect("multiline subject should sanitize cleanly");
         let mime = String::from_utf8_lossy(&msg.formatted()).into_owned();
         assert!(
-            !mime.contains("\r\nBcc:"),
-            "sanitized subject must not inject a Bcc header:\n{mime}"
+            mime.contains("Subject: Hello  Bcc: attacker@evil.example"),
+            "sanitized subject must serialize as a plain single-line header without RFC-2047 CR/LF:\n{mime}"
         );
+        assert!(!mime.contains("=0D") && !mime.contains("=0A"), "{mime}");
 
         let mut body = EmailBody::with_html("hi", "<p><img src=\"cid:x\"></p>");
         body.inline_images.push(EmailAttachment {

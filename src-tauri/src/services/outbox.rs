@@ -406,10 +406,14 @@ async fn send_claimed(
 
 // ── Waking the dispatcher ────────────────────────────────────────────────────
 
+fn dispatcher_waker_arc() -> &'static Arc<tokio::sync::Notify> {
+    static WAKER: OnceLock<Arc<tokio::sync::Notify>> = OnceLock::new();
+    WAKER.get_or_init(|| Arc::new(tokio::sync::Notify::new()))
+}
+
 /// Wakes the dispatcher loop between its periodic ticks.
 pub fn dispatcher_waker() -> &'static tokio::sync::Notify {
-    static WAKER: OnceLock<tokio::sync::Notify> = OnceLock::new();
-    WAKER.get_or_init(tokio::sync::Notify::new)
+    dispatcher_waker_arc().as_ref()
 }
 
 /// Bounded queue of upcoming wake times driven by a single timer task, so
@@ -427,22 +431,31 @@ struct WakeQueue {
     cancel: Option<Arc<tokio::sync::Notify>>,
 }
 
-fn wake_queue() -> &'static std::sync::Mutex<WakeQueue> {
-    static QUEUE: OnceLock<std::sync::Mutex<WakeQueue>> = OnceLock::new();
-    QUEUE.get_or_init(|| {
-        std::sync::Mutex::new(WakeQueue {
+impl WakeQueue {
+    fn new() -> Self {
+        Self {
             pending: std::collections::BTreeSet::new(),
             armed_at: None,
             generation: 0,
             cancel: None,
-        })
-    })
+        }
+    }
+}
+
+fn wake_queue() -> &'static Arc<std::sync::Mutex<WakeQueue>> {
+    static QUEUE: OnceLock<Arc<std::sync::Mutex<WakeQueue>>> = OnceLock::new();
+    QUEUE.get_or_init(|| Arc::new(std::sync::Mutex::new(WakeQueue::new())))
 }
 
 const MAX_PENDING_WAKES: usize = 64;
 const MAX_WAKE_DELAY_SECS: u64 = 3600;
 
-fn arm_next_wake_locked(q: &mut WakeQueue, now: i64) {
+fn arm_next_wake_locked(
+    queue: &Arc<std::sync::Mutex<WakeQueue>>,
+    q: &mut WakeQueue,
+    waker: &Arc<tokio::sync::Notify>,
+    now: i64,
+) {
     // Drop already-due entries and anything beyond the 1-hour horizon.
     let horizon = now.saturating_add(MAX_WAKE_DELAY_SECS as i64);
     let Some(&next_wake) = q.pending.iter().next() else {
@@ -467,6 +480,8 @@ fn arm_next_wake_locked(q: &mut WakeQueue, now: i64) {
     q.armed_at = Some(next_wake);
     q.cancel = Some(Arc::clone(&cancel));
     let delay_secs = u64::try_from(next_wake.saturating_sub(now)).unwrap_or(0);
+    let queue_bg = Arc::clone(queue);
+    let waker_bg = Arc::clone(waker);
 
     crate::runtime::spawn::spawn(async move {
         tokio::select! {
@@ -474,31 +489,27 @@ fn arm_next_wake_locked(q: &mut WakeQueue, now: i64) {
             _ = cancel.notified() => return,
         }
         let should_notify = {
-            let mut q = wake_queue().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut q = queue_bg.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if q.generation != my_gen {
                 false
             } else {
                 q.pending.retain(|&t| t > next_wake);
                 q.armed_at = None;
                 q.cancel = None;
-                arm_next_wake_locked(&mut q, next_wake);
+                arm_next_wake_locked(&queue_bg, &mut q, &waker_bg, next_wake);
                 true
             }
         };
         if should_notify {
-            dispatcher_waker().notify_one();
+            waker_bg.notify_one();
         }
     });
 }
 
-/// Wake the dispatcher at `send_at`, so an undo window that closes sends the
-/// message right away instead of at the next periodic tick. Keeps at most one
-/// timer task alive while still waking on time for consecutive undo-sends;
-/// far-future sends (> 1 h) are handled by the periodic tick.
-pub fn wake_dispatcher_at(send_at: i64, now: i64) {
+fn schedule_wake(queue: &Arc<std::sync::Mutex<WakeQueue>>, waker: &Arc<tokio::sync::Notify>, send_at: i64, now: i64) {
     let delay = u64::try_from(send_at.saturating_sub(now)).unwrap_or(0);
     if delay == 0 {
-        dispatcher_waker().notify_one();
+        waker.notify_one();
         return;
     }
     if delay > MAX_WAKE_DELAY_SECS {
@@ -511,7 +522,7 @@ pub fn wake_dispatcher_at(send_at: i64, now: i64) {
     }
     // One extra second so the row is due by the dispatcher's own clock.
     let wake_at = send_at.saturating_add(1);
-    let mut q = wake_queue().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut q = queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if q.pending.len() >= MAX_PENDING_WAKES {
         if let Some(&last) = q.pending.iter().next_back() {
             if wake_at >= last {
@@ -521,7 +532,15 @@ pub fn wake_dispatcher_at(send_at: i64, now: i64) {
         }
     }
     q.pending.insert(wake_at);
-    arm_next_wake_locked(&mut q, now);
+    arm_next_wake_locked(queue, &mut q, waker, now);
+}
+
+/// Wake the dispatcher at `send_at`, so an undo window that closes sends the
+/// message right away instead of at the next periodic tick. Keeps at most one
+/// timer task alive while still waking on time for consecutive undo-sends;
+/// far-future sends (> 1 h) are handled by the periodic tick.
+pub fn wake_dispatcher_at(send_at: i64, now: i64) {
+    schedule_wake(wake_queue(), dispatcher_waker_arc(), send_at, now);
 }
 
 #[cfg(test)]
@@ -1289,31 +1308,37 @@ mod tests {
 
     #[tokio::test]
     async fn overlapping_undo_wakes_both_fire_via_single_timer_queue() {
-        // Clear any leftover pending wakes from other tests.
-        {
-            let mut q = wake_queue().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            q.pending.clear();
-            q.armed_at = None;
-            if let Some(c) = q.cancel.take() {
-                c.notify_one();
-            }
-        }
-        let notified = dispatcher_waker().notified();
-        tokio::pin!(notified);
-        // Register the first waiter before scheduling.
-        notified.as_mut().enable();
+        // Isolated queue + waker so parallel tests cannot contribute spurious permits,
+        // while still exercising the real `crate::runtime::spawn::spawn` path.
+        let queue = Arc::new(std::sync::Mutex::new(WakeQueue::new()));
+        let waker = Arc::new(tokio::sync::Notify::new());
+        let started = std::time::Instant::now();
 
-        wake_dispatcher_at(NOW + 1, NOW);
-        wake_dispatcher_at(NOW + 2, NOW);
+        let first = waker.notified();
+        tokio::pin!(first);
+        first.as_mut().enable();
 
-        // Both wake instants (NOW+2 and NOW+3) must notify in turn without
-        // waiting for the 15s periodic dispatcher tick.
-        tokio::time::timeout(std::time::Duration::from_secs(4), &mut notified)
+        // Two consecutive undo-sends: +1s (wakes at +2s) and +2s (wakes at +3s).
+        schedule_wake(&queue, &waker, NOW + 1, NOW);
+        schedule_wake(&queue, &waker, NOW + 2, NOW);
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), &mut first)
             .await
             .expect("first undo wake must fire");
-        let second = dispatcher_waker().notified();
-        tokio::time::timeout(std::time::Duration::from_secs(4), second)
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(1800),
+            "first wake fired too early ({:?})",
+            started.elapsed()
+        );
+
+        let second = waker.notified();
+        tokio::time::timeout(std::time::Duration::from_secs(3), second)
             .await
             .expect("second overlapping undo wake must also fire on time");
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(2800),
+            "second wake fired too early ({:?})",
+            started.elapsed()
+        );
     }
 }

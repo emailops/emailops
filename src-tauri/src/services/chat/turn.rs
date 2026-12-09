@@ -12410,7 +12410,7 @@ shown next to it."
         assert!(draft_call_allowed("ok", Some("Would you like me to draft a reply?"),));
         assert!(!remember_call_allowed(
             "sí",
-            Some("El correo menciona recordar la fecha del viernes."),
+            Some("El correo dice que recuerde la fecha del viernes."),
         ));
         assert!(remember_call_allowed("sí", Some("¿Quieres que recuerde este dato?"),));
     }

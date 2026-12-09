@@ -576,11 +576,13 @@ describe('composeEditorExtensions — security hardening', () => {
       extensions: composeEditorExtensions,
       content:
         '<p><img src="https://tracker.example/pixel.gif" alt="pixel">' +
-        '<img src="data:image/png;base64,AAAA" alt="inline">' +
+        '<img src="data:image/png;base64,AAAA" alt="inline" width="150" height="40">' +
         '<img src="cid:logo@example" alt="cid"></p>',
     });
-    const domImgs = Array.from(mount.querySelectorAll('img')).map((el) => el.getAttribute('src'));
-    expect(domImgs).toEqual(['data:image/png;base64,AAAA', 'cid:logo@example']);
+    const domImgs = Array.from(mount.querySelectorAll('img'));
+    expect(domImgs.map((el) => el.getAttribute('src'))).toEqual(['data:image/png;base64,AAAA', 'cid:logo@example']);
+    expect(domImgs[0].getAttribute('width')).toBe('150');
+    expect(domImgs[0].getAttribute('height')).toBe('40');
     const placeholder = mount.querySelector('[data-remote-image-placeholder="true"]');
     expect(placeholder).not.toBeNull();
     expect(placeholder?.textContent).toBe('pixel');

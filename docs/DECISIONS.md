@@ -5213,3 +5213,19 @@ UI thread whenever the read pool is busy.
 `commands/mod.rs` and stalls the UI under sync/search load. *Checking the lock manually in
 every command handler* — easy to forget on new commands; centralizing in
 `lock_guarded_handler` makes new commands fail closed by default.
+
+## 2026-12-09 — Chat `attachment://` links fail closed against per-turn tool allowlists
+
+**Decision:** `MarkdownContent` enforces an explicit allowlist on `attachment://<ns>/<id>`
+links (`meta/<id>` and `attach/<id>`), populated exclusively from `get_attachments` tool
+outputs in `ChatTrace.referenced_attachment_ids` and passed by `MessageBubble`. Links whose
+id is absent from the turn's allowlist — including messages persisted before this field
+existed — render as plain text instead of clickable attachment chips. Draft generation in
+NEW mode continues to save a draft and open the composer without auto-sending, relying on
+the user's explicit review of recipients before pressing Send.
+**Context:** Without an allowlist, a prompt-injected or hallucinated `attachment://` link
+could trick the user into opening an arbitrary attachment from the account in the OS
+default application. Mirroring the existing fail-closed behavior of `email://` and
+`draft://` keeps all three chat URI schemes consistent without requiring a DB migration.
+**Rejected:** *Allowing any `attachment://` link when `referencedAttachmentIds` is absent* —
+would let streaming/legacy/malformed traces bypass the allowlist check.

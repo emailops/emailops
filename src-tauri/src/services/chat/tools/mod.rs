@@ -3738,6 +3738,20 @@ mod tests {
         assert!(out.contains("invoice.pdf"), "output was: {}", out);
         assert!(out.contains("attachment://meta/att-1"), "output was: {}", out);
         assert!(out.contains("application/pdf"), "output was: {}", out);
+
+        // Also assert that the tool populates `attachment_refs` for the turn allowlist.
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let tool = get_attachments::GetAttachmentsTool;
+        let ctx = ToolCtx {
+            db: &db,
+            account_id: "acc",
+            categories: &[],
+            page: None,
+        };
+        let raw = rt
+            .block_on(tool.execute(&ctx, arg(serde_json::json!({ "email_id": "e1" }))))
+            .unwrap();
+        assert_eq!(raw.attachment_refs, vec!["meta/att-1".to_string()]);
     }
 
     #[test]

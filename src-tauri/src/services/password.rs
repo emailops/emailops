@@ -331,14 +331,16 @@ mod lock_state_tests {
         assert!(super::check_ipc_command_lock("get_emails", super::is_app_locked_fast()).is_err());
         assert!(super::check_ipc_command_lock("verify_main_password", super::is_app_locked_fast()).is_ok());
 
-        // Unlock -> all commands allowed.
+        // Clearing the password cache while SESSION_UNLOCKED is still false must unlock immediately.
+        super::set_has_password_cache(false);
+        assert!(!super::is_app_locked_fast());
+
+        // Re-enabling password cache re-locks until mark_session_unlocked() flips SESSION_UNLOCKED.
+        super::set_has_password_cache(true);
+        assert!(super::is_app_locked_fast());
         super::mark_session_unlocked();
         assert!(!super::is_app_locked_fast());
         assert!(super::check_ipc_command_lock("get_emails", super::is_app_locked_fast()).is_ok());
-
-        // Clearing the password also updates the cache.
-        super::set_has_password_cache(false);
-        assert!(!super::is_app_locked_fast());
     }
 }
 
