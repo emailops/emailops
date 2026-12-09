@@ -3267,7 +3267,7 @@ async fn run_tool_loop(
                 }
                 let msg = format!("tool-call round {} failed: {}", round, e);
                 emit_log("warn", &msg);
-                abort_error = Some(e.to_string());
+                abort_error = Some(round_error_detail(&e));
                 break;
             }
         };
@@ -4989,6 +4989,15 @@ async fn report_turn_outcome(
         report_turn_failure(db, conversation_id, message_id, started.elapsed().as_millis() as i64, e);
     }
     result
+}
+
+/// The text kept for a failed tool-call round. The turn wraps it in an AI
+/// error again, so an AI error gives its detail, not its prefixed display.
+fn round_error_detail(e: &AppError) -> String {
+    match e {
+        AppError::AiError(detail) => detail.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// The one place a failed turn is reported, whatever failed and wherever: the
@@ -11286,6 +11295,20 @@ Preséntalos en una tabla markdown …";
             MAX_TOOL_CALLS_PER_ROUND,
             "the history lists only the calls that ran"
         );
+    }
+
+    /// The loop's error is wrapped in an AI error again when the turn fails
+    /// without an answer: its text must not carry the "AI error:" prefix twice.
+    #[test]
+    fn a_failed_round_keeps_the_ai_error_detail_without_its_prefix() {
+        let ai = AppError::AiError("the server stream error: out of memory".to_string());
+        assert_eq!(round_error_detail(&ai), "the server stream error: out of memory");
+        assert_eq!(
+            AppError::AiError(round_error_detail(&ai)).to_string(),
+            "AI error: the server stream error: out of memory"
+        );
+        let other = AppError::NotFound("conversation".to_string());
+        assert_eq!(round_error_detail(&other), other.to_string());
     }
 
     #[tokio::test]

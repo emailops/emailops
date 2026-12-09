@@ -149,12 +149,14 @@ pub async fn list_openai_compatible_models(
     state: State<'_, AppState>,
     base_url: String,
     api_key: Option<String>,
-) -> Result<Vec<serde_json::Value>, AppError> {
-    let models = AiService::list_server_models(&state.db, &base_url, api_key.as_deref()).await?;
-    Ok(models
+) -> Result<serde_json::Value, AppError> {
+    let listed = AiService::list_server_models(&state.db, &base_url, api_key.as_deref()).await?;
+    let models: Vec<serde_json::Value> = listed
+        .models
         .into_iter()
         .map(|m| serde_json::json!({ "id": m.id, "name": m.name }))
-        .collect())
+        .collect();
+    Ok(serde_json::json!({ "baseUrl": listed.base_url, "models": models }))
 }
 
 /// The context window chat would use with the server typed in Settings, and
@@ -222,8 +224,9 @@ pub async fn list_ai_embedding_models(
         let base_url = services::ai_server::load_server_settings(&state.db)?
             .base_url
             .ok_or_else(|| AppError::InvalidInput("Save the server URL first".to_string()))?;
-        let models = AiService::list_server_models(&state.db, &base_url, None).await?;
-        return Ok(models
+        let listed = AiService::list_server_models(&state.db, &base_url, None).await?;
+        return Ok(listed
+            .models
             .into_iter()
             .map(|m| serde_json::json!({ "id": m.id, "name": m.name, "pricing": { "prompt": 0.0, "completion": 0.0, "request": 0.0 } }))
             .collect());

@@ -250,6 +250,7 @@
     "keepKey": "Mantenerla",
     "chatModelPlaceholder": "Id del modelo, tal como lo lista el servidor",
     "loadModels": "Cargar modelos",
+    "loadedModels": "Modelos que lista el servidor",
     "chatModelHelp": "Carga los modelos que lista el servidor o escribe un id.",
     "chatModelRequired": "Elige un modelo de chat para el servidor.",
     "modelListFailed": "No se pudieron listar los modelos del servidor: {{error}}",

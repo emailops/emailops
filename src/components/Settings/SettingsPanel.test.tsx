@@ -91,4 +91,49 @@ describe('SettingsPanel', () => {
 
     expect(container.querySelector('.overflow-y-auto')).toBe(before);
   });
+
+  it('pins the error and the success notice above the scroll container', () => {
+    act(() => {
+      root.render(
+        <SettingsPanel error="could not save" success="saved">
+          <p>body</p>
+        </SettingsPanel>,
+      );
+    });
+
+    const scroll = container.querySelector('.overflow-y-auto');
+    const error = container.querySelector('[role="alert"]');
+    const success = container.querySelector('[role="status"]');
+    expect(error?.textContent).toBe('could not save');
+    expect(success?.textContent).toBe('saved');
+    expect(scroll?.contains(error)).toBe(false);
+    expect(scroll?.contains(success)).toBe(false);
+  });
+
+  it('pins the warning above the scroll container', () => {
+    act(() => {
+      root.render(
+        <SettingsPanel warning="works cut down">
+          <p>body</p>
+        </SettingsPanel>,
+      );
+    });
+
+    const warning = container.querySelector('[data-testid="settings-panel-warning"]');
+    expect(warning?.textContent).toBe('works cut down');
+    expect(container.querySelector('.overflow-y-auto')?.contains(warning ?? null)).toBe(false);
+  });
+
+  it('renders no notice when there is none', () => {
+    act(() => {
+      root.render(
+        <SettingsPanel error={null} success={null}>
+          <p>body</p>
+        </SettingsPanel>,
+      );
+    });
+
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
 });

@@ -29,7 +29,7 @@ import { OpenRouterPanel } from './AiSettings/OpenRouterPanel';
 import { ProviderTab } from './AiSettings/ProviderTab';
 import { ServerDisclosureDialog } from './AiSettings/ServerDisclosureDialog';
 import { ServerPanel } from './AiSettings/ServerPanel';
-import { contextKey, disclosureHost, sendsIndexToOpenRouter } from './AiSettings/serverSettings';
+import { contextKey, contextReportLines, disclosureHost, sendsIndexToOpenRouter } from './AiSettings/serverSettings';
 import { type AiConfigState, DEFAULT_ROUTING_MODE, isRoutingMode, type RoutingMode } from './AiSettings/types';
 import { SettingsPanel } from './SettingsPanel';
 
@@ -688,8 +688,13 @@ export function AiSettings() {
     setLoadingServerModels(true);
     setError(null);
     try {
-      const models = await api.listOpenAiCompatibleModels(config.server.baseUrl.trim(), serverApiKey.trim() || null);
-      setServerModels(models.map((m) => m.id));
+      const typed = config.server.baseUrl.trim();
+      const listed = await api.listOpenAiCompatibleModels(typed, serverApiKey.trim() || null);
+      setServerModels(listed.models.map((m) => m.id));
+      if (listed.baseUrl !== typed) {
+        const baseUrl = listed.baseUrl;
+        setConfig((prev) => (prev?.server ? { ...prev, server: { ...prev.server, baseUrl } } : prev));
+      }
     } catch (err) {
       setError(t('settings:server.modelListFailed', { error: errorText(err) }));
     } finally {
@@ -723,9 +728,22 @@ export function AiSettings() {
     );
   }
 
+  // The warning of a context report still valid for what the form shows; the
+  // report's own lines sit beside the context field, further down the form.
+  const contextWarning =
+    config.provider === 'openai_compatible' && serverContext?.key === contextKey(config)
+      ? contextReportLines(serverContext.report)
+          .filter((line) => line.warning)
+          .map((line) => t(line.key as 'settings:server.contextBelowRecommended', line.params))
+          .join(' ') || null
+      : null;
+
   return (
     <>
       <SettingsPanel
+        error={error}
+        success={success}
+        warning={contextWarning}
         // Save/Test write provider config that has no effect while the
         // master switch is off, so the footer is only meaningful when AI is on.
         footer={
@@ -749,11 +767,6 @@ export function AiSettings() {
           )
         }
       >
-        {error && <div className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>}
-        {success && (
-          <div className="p-3 bg-green-50 border border-green-200 rounded text-green-700 text-sm">{success}</div>
-        )}
-
         {/* ── Master AI toggle ────────────────────────────────────────────── */}
         <section className="p-4 rounded-lg border border-gray-200 bg-gray-50">
           <div className="flex items-center justify-between gap-4">
