@@ -1,0 +1,11 @@
+{
+  "vitest": {
+    "src/components/Sidebar/FeedbackMenu.test.tsx::renders an icon-only donate button right after the star": "Comprueba que justo a la derecha de la estrella hay un botón cuadrado solo con el icono de donar, en la misma fila que «Feedback».",
+    "src/components/Sidebar/FeedbackMenu.test.tsx::opens a dialog offering GitHub Sponsors and Mollie without opening the browser": "Comprueba que el botón de donar abre un diálogo con las dos opciones, GitHub Sponsors y Mollie, cada una con su nota, sin abrir todavía el navegador.",
+    "src/components/Sidebar/FeedbackMenu.test.tsx::opens GitHub Sponsors in the system browser and closes the dialog": "Comprueba que elegir GitHub Sponsors abre la página de patrocinio en el navegador del sistema y cierra el diálogo.",
+    "src/components/Sidebar/FeedbackMenu.test.tsx::opens the Mollie payment link in the system browser and closes the dialog": "Comprueba que elegir Mollie abre el enlace de pago en el navegador del sistema y cierra el diálogo.",
+    "src/components/Sidebar/FeedbackMenu.test.tsx::points at the project Sponsors page and the Mollie payment link": "Comprueba que las dos URL de donación son la página de GitHub Sponsors del proyecto y su enlace de pago de Mollie.",
+    "src/components/Sidebar/FeedbackMenu.test.tsx::opens no donation page on Cancel": "Comprueba que «Cancel» cierra el diálogo de donar sin abrir ninguna URL.",
+    "src/components/Sidebar/FeedbackMenu.test.tsx::logs a system error when the donation page cannot be opened": "Comprueba que si el navegador no puede abrir la página de donación queda una entrada de error con fuente «system» en el panel de Logs."
+  }
+}

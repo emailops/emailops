@@ -511,13 +511,23 @@ await step('Cuentas', 'All accounts', 'la vista unificada muestra más filas que
   return ok(all >= single, `${all} filas (cuenta sola: ${single})`, `${all} < ${single}`);
 });
 await step('Cuentas', 'volver a la cuenta de trabajo', 'la cuenta demo-acct-work vuelve a estar seleccionada', async () => { await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1200); return `${await rows()} filas`; });
-await step('Cuentas', 'estrella en GitHub', 'el botón de estrella junto a Give feedback abre un diálogo de confirmación; Cancel lo cierra sin abrir el navegador', async () => {
+await step('Cuentas', 'estrella en GitHub', 'el botón de estrella junto a Feedback abre un diálogo de confirmación; Cancel lo cierra sin abrir el navegador', async () => {
   await click('aria/Star on GitHub'); await sleep(600);
   const dialog = await js(() => document.querySelector('[role="dialog"]')?.innerText || '');
   if (!/Support EmailOps with a star on GitHub/.test(dialog)) return `FAIL: diálogo: ${dialog.slice(0, 80)}`;
   if (!/github\.com\/emailops\/emailops/.test(dialog)) return `FAIL: el diálogo no nombra el repositorio`;
   await click('button=Cancel'); await sleep(400);
   return ok(!(await exists('[role="dialog"]')), 'diálogo con el repositorio, cerrado con Cancel', 'el diálogo sigue abierto tras Cancel');
+});
+await step('Cuentas', 'donar', 'el botón de donar junto a la estrella abre un diálogo con GitHub Sponsors y Mollie; Cancel lo cierra sin abrir el navegador; la etiqueta Feedback de la misma fila no se corta', async () => {
+  const label = await js(() => { const t = document.querySelector('[aria-label="Donate"]')?.parentElement.querySelector('.truncate'); return t ? { text: t.textContent, fits: t.scrollWidth <= t.clientWidth } : null; });
+  if (!label?.fits) return `FAIL: la etiqueta de la fila del botón de donar se corta: ${JSON.stringify(label)}`;
+  await click('aria/Donate'); await sleep(600);
+  const dialog = await js(() => document.querySelector('[role="dialog"]')?.innerText || '');
+  if (!/Support EmailOps development/.test(dialog)) return `FAIL: diálogo: ${dialog.slice(0, 80)}`;
+  if (!/GitHub Sponsors/.test(dialog) || !/Mollie/.test(dialog)) return `FAIL: el diálogo no ofrece GitHub Sponsors y Mollie`;
+  await click('button=Cancel'); await sleep(400);
+  return ok(!(await exists('[role="dialog"]')), 'diálogo con GitHub Sponsors y Mollie, cerrado con Cancel', 'el diálogo sigue abierto tras Cancel');
 });
 
 await step('Atajos', 'Modal retiene el foco y Escape lo cierra', 'al abrir un diálogo el foco entra en él, Tab desde el último control vuelve al primero, Escape lo cierra y el foco vuelve al botón que lo abrió', async () => {
