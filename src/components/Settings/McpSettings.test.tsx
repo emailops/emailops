@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { McpOverview, McpServerInfo, McpToolInfo, NewMcpServerInput } from '@/lib/api';
+import type { EditMcpServerInput, McpOverview, McpServerInfo, McpToolInfo, NewMcpServerInput } from '@/lib/api';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -21,7 +21,11 @@ const mcpAddServer = vi.fn<(input: NewMcpServerInput) => Promise<McpServerInfo>>
 const mcpRemoveServer = vi.fn<(id: string) => Promise<void>>();
 const mcpRefreshTools = vi.fn<(id: string) => Promise<McpServerInfo>>();
 const mcpSetToolEnabled = vi.fn<(serverId: string, name: string, enabled: boolean) => Promise<void>>();
+const mcpEditServer = vi.fn<(input: EditMcpServerInput) => Promise<McpServerInfo>>();
+const mcpSetToolAlwaysAllow = vi.fn<(serverId: string, name: string, always: boolean) => Promise<void>>();
 vi.mock('@/lib/api', () => ({
+  mcpEditServer: (input: EditMcpServerInput) => mcpEditServer(input),
+  mcpSetToolAlwaysAllow: (s: string, n: string, a: boolean) => mcpSetToolAlwaysAllow(s, n, a),
   mcpOverview: () => mcpOverview(),
   mcpAddServer: (input: NewMcpServerInput) => mcpAddServer(input),
   mcpRemoveServer: (id: string) => mcpRemoveServer(id),
@@ -43,6 +47,7 @@ const tool = (over: Partial<McpToolInfo> = {}): McpToolInfo => ({
   inputSchema: '{"type":"object","properties":{"query":{"type":"string"}}}',
   enabled: false,
   changed: false,
+  alwaysAllow: false,
   notOfferable: null,
   cost: 120,
   ...over,
@@ -231,7 +236,7 @@ describe('McpSettings', () => {
     expect(mcpRefreshTools).toHaveBeenCalledWith('srv-1');
   });
 
-  it('tells the user to add again a server whose URL is gone', async () => {
+  it('tells the user to edit a server whose URL is gone', async () => {
     mcpOverview.mockResolvedValue(overview([server({ hasUrl: false })]));
     await render();
 
@@ -246,5 +251,112 @@ describe('McpSettings', () => {
     await click(q('mcp-remove-notes'));
 
     expect(mcpRemoveServer).toHaveBeenCalledWith('srv-1');
+  });
+
+  it('renames a server and leaves the blank URL and token as they are stored', async () => {
+    mcpOverview.mockResolvedValue(overview([server({ hasToken: true })]));
+    mcpEditServer.mockResolvedValue(server({ name: 'journal' }));
+    await render();
+
+    await click(q('mcp-edit-notes'));
+    expect((q('mcp-edit-name') as HTMLInputElement).value).toBe('notes');
+    expect((q('mcp-edit-url') as HTMLInputElement).value).toBe('');
+    await type('mcp-edit-name', 'journal');
+    await click(q('mcp-edit-save'));
+
+    expect(mcpEditServer).toHaveBeenCalledWith({
+      id: 'srv-1',
+      name: 'journal',
+      url: null,
+      token: null,
+      clearToken: false,
+      disclosureAcceptedHost: null,
+    });
+    expect(q('mcp-edit-form')).toBeNull();
+  });
+
+  it('sends a new URL and token, and can ask to forget the stored token', async () => {
+    mcpOverview.mockResolvedValue(overview([server({ hasToken: true })]));
+    mcpEditServer.mockResolvedValue(server());
+    await render();
+
+    await click(q('mcp-edit-notes'));
+    await type('mcp-edit-url', 'http://127.0.0.1:9000/mcp');
+    await click(q('mcp-edit-clear-token'));
+    await click(q('mcp-edit-save'));
+
+    expect(mcpEditServer).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'http://127.0.0.1:9000/mcp', token: null, clearToken: true }),
+    );
+  });
+
+  it('offers to forget a token only when one is stored', async () => {
+    mcpOverview.mockResolvedValue(overview([server({ hasToken: false })]));
+    await render();
+
+    await click(q('mcp-edit-notes'));
+
+    expect(q('mcp-edit-clear-token')).toBeNull();
+  });
+
+  it('asks to confirm a new remote host before saving an edit', async () => {
+    mcpOverview.mockResolvedValue(overview([server()]));
+    mcpEditServer
+      .mockRejectedValueOnce({ code: 'mcp_disclosure_required', params: { host: 'other.example.com' }, message: '' })
+      .mockResolvedValueOnce(server());
+    await render();
+
+    await click(q('mcp-edit-notes'));
+    await type('mcp-edit-url', 'https://other.example.com/mcp');
+    await click(q('mcp-edit-save'));
+    expect(q('mcp-disclosure')?.textContent).toContain('other.example.com');
+    expect(q('mcp-edit-form')).not.toBeNull();
+    await click(q('mcp-disclosure-confirm'));
+
+    expect(mcpEditServer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ url: 'https://other.example.com/mcp', disclosureAcceptedHost: 'other.example.com' }),
+    );
+    expect(q('mcp-edit-form')).toBeNull();
+  });
+
+  it('keeps the edit form open and shows why when the edit is refused', async () => {
+    mcpOverview.mockResolvedValue(overview([server()]));
+    mcpEditServer.mockRejectedValue({ code: 'mcp_name_taken', message: '' });
+    await render();
+
+    await click(q('mcp-edit-notes'));
+    await click(q('mcp-edit-save'));
+
+    expect(q('mcp-error')?.textContent).toBe('translated:mcp_name_taken');
+    expect(q('mcp-edit-form')).not.toBeNull();
+  });
+
+  it('closes the edit form without saving on cancel', async () => {
+    mcpOverview.mockResolvedValue(overview([server()]));
+    await render();
+
+    await click(q('mcp-edit-notes'));
+    await click(q('mcp-edit-cancel'));
+
+    expect(q('mcp-edit-form')).toBeNull();
+    expect(mcpEditServer).not.toHaveBeenCalled();
+  });
+
+  it('marks a tool that is always allowed and goes back to asking on request', async () => {
+    mcpOverview.mockResolvedValue(overview([server({ tools: [tool({ enabled: true, alwaysAllow: true })] })]));
+    mcpSetToolAlwaysAllow.mockResolvedValue();
+    await render();
+
+    expect(q('mcp-tool-always-notes-search_notes')).not.toBeNull();
+    await click(q('mcp-tool-ask-notes-search_notes'));
+
+    expect(mcpSetToolAlwaysAllow).toHaveBeenCalledWith('srv-1', 'search_notes', false);
+  });
+
+  it('shows no always-allowed mark on a tool that asks every time', async () => {
+    mcpOverview.mockResolvedValue(overview([server()]));
+    await render();
+
+    expect(q('mcp-tool-always-notes-search_notes')).toBeNull();
   });
 });

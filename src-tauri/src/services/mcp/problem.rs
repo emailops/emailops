@@ -21,7 +21,7 @@ pub enum McpProblem {
     NotFound,
     /// The row exists but its URL is not in the vault (a backup restored on
     /// another machine).
-    #[error("this server has no stored URL; remove it and add it again")]
+    #[error("this server has no stored URL; edit it and type its URL again")]
     NeedsReadding,
     /// The server no longer speaks the protocol generation stored for it.
     #[error("the server changed; update its tools in Settings")]

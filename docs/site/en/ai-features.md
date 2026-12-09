@@ -441,7 +441,9 @@ The chat can call tools that other apps publish through an MCP (Model Context Pr
 notes app, a ticket tracker, a CRM. In **Settings → External tools**, add a server with a name, its
 URL and, if it asks for one, an access token. Only servers reached over HTTP are supported:
 `https://`, or plain `http://` for a server on this computer. The URL and the token are kept in the
-system keychain and are never shown again; to change them, remove the server and add it again.
+system keychain and are never shown again. **Edit** changes a server's name, address or token; a
+field left blank keeps what is stored. A new address removes the tools stored for that server, so
+refresh them and choose again.
 
 <!-- claim:ai-external-tools-2 -->
 **Refresh tools** fetches what the server offers and stores it. Every tool starts switched off: read
@@ -451,11 +453,13 @@ has a new description or new arguments, the tool is switched off and marked **ch
 switch it on again. The descriptions of the tools you switch on may add up to 4,000 characters.
 
 <!-- claim:ai-external-tools-3 -->
-Every call waits for you. The answer pauses and shows the server, the tool and exactly what would
-be sent, with **Allow** and **Deny**. Nothing is sent until you allow it. If you deny, or do not
-answer within two minutes, the call is not made and the assistant answers with what it already has;
-any other external call in that answer is refused without asking. What a tool returns is treated
-like the text of an email: as content to read, never as instructions.
+Every call waits for you, unless you chose to always allow that tool. The answer pauses and shows
+the server, the tool and exactly what would be sent, with **Allow**, **Always allow** and **Deny**.
+Nothing is sent until you allow it. **Always allow** stops asking for that one tool; it ends when
+you choose **Ask every time** in Settings, switch the tool off, or a refresh finds that the tool
+changed. If you deny, or do not answer within two minutes, the call is not made and the assistant
+answers with what it already has; any other external call in that answer is refused without asking.
+What a tool returns is treated like the text of an email: as content to read, never as instructions.
 
 <!-- claim:ai-external-tools-4 -->
 Before a server on another machine is added, EmailOps asks you to confirm its host, because the

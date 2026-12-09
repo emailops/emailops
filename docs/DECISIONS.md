@@ -5289,3 +5289,23 @@ control against injected text. *Trusting a server after the first approval* — 
 are what leak, and they differ in every call. *The URL in a SQLite column* — URLs carry
 keys in practice. *Detecting the protocol generation on every call* — a retried call may run
 twice on the server.
+
+## 2026-12-09 — External tools: "Always allow" per tool, and servers can be edited
+
+**Decision:** The approval card of an external tool call has a third answer, **Always
+allow**, stored per tool (`mcp_tools.always_allow`): the chat then calls that tool without
+asking. The grant is made only from the card of a real call, for the tool the turn asked
+about; it ends when the user chooses **Ask every time** in Settings, switches the tool off,
+or a refresh finds the tool's description or schema changed. A server's name, address and
+token can be edited; a new address drops the stored tools, and a new host never inherits
+the stored token.
+**Context:** Approving the same read-only tool on every call made external tools tedious
+for servers the user trusts, such as one on their own machine. This narrows the earlier
+"approved call by call" rule: for an always-allowed tool, text an email injects into the
+conversation can reach that server without the user seeing the arguments first. The user
+takes that risk tool by tool, and the default stays "ask every call".
+**Rejected:** *Always allow per server* — a server can publish a new tool later, which
+would be trusted unseen. *Granting it from Settings* — the user would allow a tool without
+ever having seen a real call's arguments. *Keeping the grant across a changed description
+or schema* — the user allowed the text they read, not the new one. *Keeping the tools when
+the address changes* — the stored descriptions were written by another server.

@@ -371,6 +371,8 @@
     "tool": "Tool",
     "arguments": "Was gesendet würde",
     "allow": "Erlauben",
-    "deny": "Ablehnen"
+    "deny": "Ablehnen",
+    "alwaysAllow": "Immer erlauben",
+    "alwaysHint": "Immer erlauben fragt für dieses Tool nicht mehr nach. Du kannst es in Einstellungen › Externe Tools rückgängig machen."
   }
 }

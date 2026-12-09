@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through an MCP server. Add a server in **Settings → External tools**, fetch
   its tools and switch on the ones the assistant may use; nothing is on by
   default. Every call waits for your approval and shows the server, the tool
-  and exactly what would be sent. Servers are reached over HTTP (`https://`,
+  and exactly what would be sent, unless you chose **Always allow** for that
+  tool. **Edit** changes a server's name, address or token. Servers are reached over HTTP (`https://`,
   or `http://` on this computer); the URL and token are kept in the system
   keychain. External tools are offered to the model only when its context
   window is 16,384 tokens or larger.

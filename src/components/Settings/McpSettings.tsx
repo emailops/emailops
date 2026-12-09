@@ -5,9 +5,11 @@ import {
   type McpServerInfo,
   type McpToolInfo,
   mcpAddServer,
+  mcpEditServer,
   mcpOverview,
   mcpRefreshTools,
   mcpRemoveServer,
+  mcpSetToolAlwaysAllow,
   mcpSetToolEnabled,
 } from '@/lib/api';
 import { errorText, isAppErrorPayload } from '@/lib/errors';
@@ -45,13 +47,14 @@ function prettySchema(schema: string): string {
 
 interface HostDisclosureDialogProps {
   host: string;
+  confirmLabel: string;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
 /** Shown before a server on another machine is saved: the assistant will be
  *  able to send text from the user's mail there. */
-function HostDisclosureDialog({ host, onCancel, onConfirm }: HostDisclosureDialogProps) {
+function HostDisclosureDialog({ host, confirmLabel, onCancel, onConfirm }: HostDisclosureDialogProps) {
   useOverlay();
   const { t } = useTranslation(['common', 'settings']);
   return (
@@ -75,7 +78,7 @@ function HostDisclosureDialog({ host, onCancel, onConfirm }: HostDisclosureDialo
             onClick={onConfirm}
             className="px-3 py-1.5 text-sm bg-primary-600 text-white rounded hover:bg-primary-500 transition-colors"
           >
-            {t('settings:externalTools.disclosureConfirm')}
+            {confirmLabel}
           </button>
         </div>
       </div>
@@ -83,13 +86,22 @@ function HostDisclosureDialog({ host, onCancel, onConfirm }: HostDisclosureDialo
   );
 }
 
+interface EditDraft {
+  id: string;
+  name: string;
+  url: string;
+  token: string;
+  clearToken: boolean;
+}
+
 interface ToolRowProps {
   server: McpServerInfo;
   tool: McpToolInfo;
   onToggle: (tool: McpToolInfo) => void;
+  onAskAgain: (tool: McpToolInfo) => void;
 }
 
-function ToolRow({ server, tool, onToggle }: ToolRowProps) {
+function ToolRow({ server, tool, onToggle, onAskAgain }: ToolRowProps) {
   const { t } = useTranslation(['settings']);
   const key = `${server.name}-${tool.name}`;
   const blocked = tool.notOfferable !== null;
@@ -102,6 +114,24 @@ function ToolRow({ server, tool, onToggle }: ToolRowProps) {
           <span className="ml-2 px-1.5 py-0.5 text-[11px] rounded bg-amber-100 text-amber-800">
             {t('settings:externalTools.changed')}
           </span>
+        )}
+        {tool.alwaysAllow && (
+          <>
+            <span
+              data-testid={`mcp-tool-always-${key}`}
+              className="ml-2 px-1.5 py-0.5 text-[11px] rounded bg-primary-50 text-primary-700"
+            >
+              {t('settings:externalTools.alwaysAllowed')}
+            </span>
+            <button
+              type="button"
+              data-testid={`mcp-tool-ask-${key}`}
+              onClick={() => onAskAgain(tool)}
+              className="ml-2 text-[11px] text-gray-600 underline hover:text-gray-900"
+            >
+              {t('settings:externalTools.askAgain')}
+            </button>
+          </>
         )}
         <p className="text-xs text-gray-500 mt-0.5 break-words">{tool.description}</p>
         {blocked && <p className="text-xs text-amber-700 mt-0.5">{blockedKey ? t(blockedKey) : tool.notOfferable}</p>}
@@ -131,7 +161,8 @@ function ToolRow({ server, tool, onToggle }: ToolRowProps) {
  * Settings panel for external tools: the MCP servers the user registered,
  * the tools each one published at its last refresh, and which of those the
  * chat may call. The URL and token are write-only: the backend never returns
- * them, so a server is changed by removing it and adding it again.
+ * them, so editing a server shows them blank and a blank field keeps what is
+ * stored.
  */
 export function McpSettings() {
   const { t } = useTranslation(['common', 'settings']);
@@ -142,8 +173,12 @@ export function McpSettings() {
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
-  // The remote host waiting for the user to accept the privacy notice.
+  // The remote host waiting for the user to accept the privacy notice, and
+  // whether the server being added or the one being edited asked for it.
   const [disclosureHost, setDisclosureHost] = useState<string | null>(null);
+  const [disclosureFor, setDisclosureFor] = useState<'add' | 'edit'>('add');
+  // The server being edited and what the user typed for it.
+  const [editing, setEditing] = useState<EditDraft | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -192,6 +227,7 @@ export function McpSettings() {
       setToken('');
     } catch (err) {
       if (isAppErrorPayload(err) && err.code === 'mcp_disclosure_required' && acceptedHost === null) {
+        setDisclosureFor('add');
         setDisclosureHost(err.params?.host ?? '');
         return;
       }
@@ -204,11 +240,44 @@ export function McpSettings() {
     await reload();
   };
 
+  const saveEdit = async (acceptedHost: string | null) => {
+    if (!editing) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await mcpEditServer({
+        id: editing.id,
+        name: editing.name.trim(),
+        url: editing.url.trim() || null,
+        token: editing.token.trim() || null,
+        clearToken: editing.clearToken,
+        disclosureAcceptedHost: acceptedHost,
+      });
+      addLog('success', 'ai', `External tools: edited server ${editing.name.trim()}`);
+      setEditing(null);
+    } catch (err) {
+      if (isAppErrorPayload(err) && err.code === 'mcp_disclosure_required' && acceptedHost === null) {
+        setDisclosureFor('edit');
+        setDisclosureHost(err.params?.host ?? '');
+        return;
+      }
+      const msg = errorText(err);
+      setError(msg);
+      addLog('error', 'ai', `External tools: editing the server failed: ${msg}`);
+    } finally {
+      setBusy(false);
+    }
+    await reload();
+  };
+
   const handleConfirmDisclosure = () => {
     const host = disclosureHost;
     setDisclosureHost(null);
-    void addServer(host);
+    void (disclosureFor === 'edit' ? saveEdit(host) : addServer(host));
   };
+
+  const handleAskAgain = (server: McpServerInfo, tool: McpToolInfo) =>
+    void run(`asking again for ${server.name}/${tool.name}`, () => mcpSetToolAlwaysAllow(server.id, tool.name, false));
 
   const handleToggle = (server: McpServerInfo, tool: McpToolInfo) =>
     void run(`${tool.enabled ? 'disabled' : 'enabled'} ${server.name}/${tool.name}`, () =>
@@ -263,6 +332,15 @@ export function McpSettings() {
               </button>
               <button
                 type="button"
+                data-testid={`mcp-edit-${server.name}`}
+                disabled={busy}
+                onClick={() => setEditing({ id: server.id, name: server.name, url: '', token: '', clearToken: false })}
+                className={BUTTON_CLASS}
+              >
+                {t('settings:externalTools.edit')}
+              </button>
+              <button
+                type="button"
                 data-testid={`mcp-remove-${server.name}`}
                 disabled={busy}
                 onClick={() => void run(`removed ${server.name}`, () => mcpRemoveServer(server.id))}
@@ -271,6 +349,76 @@ export function McpSettings() {
                 {t('settings:externalTools.remove')}
               </button>
             </div>
+            {editing?.id === server.id && (
+              <div data-testid="mcp-edit-form" className="space-y-2 border-t border-gray-200 pt-2">
+                <h4 className="text-xs font-medium text-gray-700">
+                  {t('settings:externalTools.editTitle', { name: server.name })}
+                </h4>
+                <label className="block text-xs text-gray-600">
+                  {t('settings:externalTools.name')}
+                  <input
+                    data-testid="mcp-edit-name"
+                    value={editing.name}
+                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                    className={INPUT_CLASS}
+                  />
+                </label>
+                <label className="block text-xs text-gray-600">
+                  {t('settings:externalTools.editUrl')}
+                  <input
+                    data-testid="mcp-edit-url"
+                    value={editing.url}
+                    onChange={(e) => setEditing({ ...editing, url: e.target.value })}
+                    placeholder={t('settings:externalTools.editUrlPlaceholder')}
+                    className={INPUT_CLASS}
+                  />
+                </label>
+                <label className="block text-xs text-gray-600">
+                  {t('settings:externalTools.editToken')}
+                  <input
+                    data-testid="mcp-edit-token"
+                    type="password"
+                    autoComplete="off"
+                    value={editing.token}
+                    onChange={(e) => setEditing({ ...editing, token: e.target.value })}
+                    placeholder={t('settings:externalTools.editTokenPlaceholder')}
+                    className={INPUT_CLASS}
+                  />
+                </label>
+                {server.hasToken && (
+                  <label className="flex items-center gap-2 text-xs text-gray-600">
+                    <input
+                      data-testid="mcp-edit-clear-token"
+                      type="checkbox"
+                      checked={editing.clearToken}
+                      onChange={(e) => setEditing({ ...editing, clearToken: e.target.checked })}
+                    />
+                    {t('settings:externalTools.clearToken')}
+                  </label>
+                )}
+                <p className="text-xs text-gray-500">{t('settings:externalTools.editHelp')}</p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    data-testid="mcp-edit-save"
+                    disabled={busy || !editing.name.trim()}
+                    onClick={() => void saveEdit(null)}
+                    className="px-3 py-1.5 text-xs rounded bg-primary-600 hover:bg-primary-500 text-white disabled:opacity-50"
+                  >
+                    {t('settings:externalTools.save')}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="mcp-edit-cancel"
+                    disabled={busy}
+                    onClick={() => setEditing(null)}
+                    className={BUTTON_CLASS}
+                  >
+                    {t('common:actions.cancel')}
+                  </button>
+                </div>
+              </div>
+            )}
             {!server.hasUrl && <p className="text-xs text-amber-700">{t('settings:externalTools.needsReadding')}</p>}
             {server.hasUrl && !server.refreshed && (
               <p className="text-xs text-amber-700">{t('settings:externalTools.needsRefresh')}</p>
@@ -280,7 +428,13 @@ export function McpSettings() {
             )}
             <ul className="space-y-3">
               {server.tools.map((tool) => (
-                <ToolRow key={tool.name} server={server} tool={tool} onToggle={(tl) => handleToggle(server, tl)} />
+                <ToolRow
+                  key={tool.name}
+                  server={server}
+                  tool={tool}
+                  onToggle={(tl) => handleToggle(server, tl)}
+                  onAskAgain={(tl) => handleAskAgain(server, tl)}
+                />
               ))}
             </ul>
           </div>
@@ -335,6 +489,9 @@ export function McpSettings() {
       {disclosureHost !== null && (
         <HostDisclosureDialog
           host={disclosureHost}
+          confirmLabel={t(
+            disclosureFor === 'edit' ? 'settings:externalTools.save' : 'settings:externalTools.disclosureConfirm',
+          )}
           onCancel={() => setDisclosureHost(null)}
           onConfirm={handleConfirmDisclosure}
         />

@@ -91,7 +91,7 @@
     "mcp_invalid_url": "No se puede usar esa URL de servidor: {{detail}}",
     "mcp_disclosure_required": "Confirma que se pueden enviar datos a {{host}} antes de añadir este servidor.",
     "mcp_not_found": "Ese servidor o esa herramienta ya no existe.",
-    "mcp_needs_readding": "La dirección de este servidor ya no está guardada. Quítalo y vuelve a añadirlo.",
+    "mcp_needs_readding": "La dirección de este servidor ya no está guardada. Edítalo y vuelve a escribir su URL.",
     "mcp_needs_refresh": "Actualiza antes las herramientas de este servidor.",
     "mcp_tool_not_offerable": "Esta herramienta no se puede usar ({{reason}}).",
     "mcp_catalog_full": "No hay sitio para esta herramienta: su descripción necesita {{needed}} caracteres y hay {{used}} de {{limit}} en uso. Desactiva antes otra herramienta.",

@@ -753,14 +753,14 @@
     }
   },
   "externalTools": {
-    "intro": "Der Chat kann Tools aufrufen, die andere Apps über einen MCP-Server bereitstellen. Du wählst die Server und welche ihrer Tools der Assistent verwenden darf, und jeder Aufruf wartet auf deine Zustimmung und zeigt genau, was gesendet würde.",
+    "intro": "Der Chat kann Tools aufrufen, die andere Apps über einen MCP-Server bereitstellen. Du wählst die Server und welche ihrer Tools der Assistent verwenden darf. Jeder Aufruf wartet auf deine Zustimmung und zeigt genau, was gesendet würde, außer du hast gewählt, dieses Tool immer zu erlauben.",
     "smallWindows": "Externe Tools werden dem Modell nur angeboten, wenn sein Kontextfenster 16.384 Tokens oder größer ist.",
     "catalog": "Verwendete Tool-Beschreibungen: {{used}} von {{limit}} Zeichen",
     "serversTitle": "Server",
     "empty": "Noch keine Server. Füge unten einen hinzu.",
     "refresh": "Tools aktualisieren",
     "remove": "Entfernen",
-    "needsReadding": "Die Adresse dieses Servers ist nicht mehr gespeichert. Entferne ihn und füge ihn erneut hinzu.",
+    "needsReadding": "Die Adresse dieses Servers ist nicht mehr gespeichert. Bearbeite ihn und gib seine URL erneut ein.",
     "needsRefresh": "Klicke auf „Tools aktualisieren“, um abzurufen, was dieser Server anbietet.",
     "noTools": "Dieser Server bietet keine Tools an.",
     "changed": "geändert",
@@ -783,8 +783,19 @@
     "add": "Server hinzufügen",
     "disclosureTitle": "Daten an einen anderen Server senden?",
     "disclosureBody": "Wenn der Assistent ein Tool dieses Servers aufruft, werden die von ihm verfassten Argumente an {{host}} gesendet. Sie können Text aus deinen E-Mails enthalten. EmailOps kann nicht kontrollieren, was dieser Server speichert.",
-    "disclosureApproval": "Jeder Aufruf fragt dich vorher und zeigt, was gesendet würde.",
-    "disclosureConfirm": "Server hinzufügen"
+    "disclosureApproval": "Jeder Aufruf fragt dich vorher und zeigt, was gesendet würde, außer du erlaubst ein Tool immer.",
+    "disclosureConfirm": "Server hinzufügen",
+    "edit": "Bearbeiten",
+    "editTitle": "{{name}} bearbeiten",
+    "editUrl": "Neue Server-URL",
+    "editUrlPlaceholder": "Leer lassen, um die aktuelle Adresse zu behalten",
+    "editToken": "Neues Zugriffstoken",
+    "editTokenPlaceholder": "Leer lassen, um das aktuelle Token zu behalten",
+    "clearToken": "Gespeichertes Token entfernen",
+    "editHelp": "Eine neue Adresse entfernt die für diesen Server gespeicherten Tools: aktualisiere sie und wähle erneut. Bei einem anderen Host muss auch das Token erneut eingegeben werden.",
+    "save": "Speichern",
+    "alwaysAllowed": "immer erlaubt",
+    "askAgain": "Jedes Mal fragen"
   },
   "signatures": {
     "title": "Signaturen",

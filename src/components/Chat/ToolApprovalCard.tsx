@@ -13,7 +13,8 @@ interface ToolApprovalCardProps {
 /**
  * The question the chat asks before it calls another app's tool: which
  * server, which tool, and exactly the arguments that would be sent. Nothing
- * leaves the machine until the user allows it. No button takes the focus on
+ * leaves the machine until the user allows it. "Always allow" also stops
+ * asking for that tool (undone in Settings). No button takes the focus on
  * mount, so a key already on its way down cannot answer for the user.
  */
 export function ToolApprovalCard({ messageId }: ToolApprovalCardProps) {
@@ -26,11 +27,13 @@ export function ToolApprovalCard({ messageId }: ToolApprovalCardProps) {
   const { server, tool } = splitToolName(request.tool);
   const waiting = answered === request.requestId;
 
-  const answer = async (approved: boolean) => {
+  const answer = async (approved: boolean, always = false) => {
     setAnswered(request.requestId);
     try {
-      await answerToolApproval(request.requestId, approved);
-      addLog('info', 'ai', `External tool ${request.tool} ${approved ? 'allowed' : 'denied'}`);
+      if (always) await answerToolApproval(request.requestId, true, true);
+      else await answerToolApproval(request.requestId, approved);
+      const outcome = always ? 'always allowed' : approved ? 'allowed' : 'denied';
+      addLog('info', 'ai', `External tool ${request.tool} ${outcome}`);
     } catch (err) {
       setAnswered(null);
       addLog('error', 'ai', `Could not answer the external tool request: ${errorText(err)}`);
@@ -72,6 +75,15 @@ export function ToolApprovalCard({ messageId }: ToolApprovalCardProps) {
         </button>
         <button
           type="button"
+          data-testid="chat-tool-approval-always"
+          disabled={waiting}
+          onClick={() => void answer(true, true)}
+          className="px-2.5 py-1 rounded bg-gray-100 text-gray-800 hover:bg-gray-200 disabled:opacity-50"
+        >
+          {t('chat:toolApproval.alwaysAllow')}
+        </button>
+        <button
+          type="button"
           data-testid="chat-tool-approval-deny"
           disabled={waiting}
           onClick={() => void answer(false)}
@@ -80,6 +92,7 @@ export function ToolApprovalCard({ messageId }: ToolApprovalCardProps) {
           {t('chat:toolApproval.deny')}
         </button>
       </div>
+      <p className="mt-1.5 opacity-70">{t('chat:toolApproval.alwaysHint')}</p>
     </div>
   );
 }

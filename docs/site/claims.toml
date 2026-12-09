@@ -1469,7 +1469,9 @@ checks = [
 [ai-external-tools-1]
 checks = [
   { tests = ['services::mcp::tests::server_urls_must_be_https_or_loopback_http'], covers = ['Only servers reached over HTTP are supported: https://, or plain http:// for a server on this computer.'] },
-  { tests = ['services::mcp::stored_tests::adding_a_server_keeps_its_url_and_token_out_of_the_server_row', 'services::mcp::stored_tests::outside_debug_builds_secrets_live_in_the_vault', 'services::mcp::stored_tests::a_server_whose_url_is_gone_must_be_added_again'], covers = ['The URL and the token are kept in the system keychain and are never shown again; to change them, remove the server and add it again.'] },
+  { tests = ['services::mcp::stored_tests::adding_a_server_keeps_its_url_and_token_out_of_the_server_row', 'services::mcp::stored_tests::outside_debug_builds_secrets_live_in_the_vault', 'services::mcp::stored_tests::a_server_whose_url_is_gone_must_be_added_again'], covers = ['The URL and the token are kept in the system keychain and are never shown again.'] },
+  { tests = ['services::mcp::tests::an_edit_with_blank_fields_only_renames', 'services::mcp::stored_tests::renaming_a_server_keeps_its_address_token_and_tools', 'services::mcp::stored_tests::an_edit_can_replace_or_forget_the_token'], covers = ["Edit changes a server's name, address or token; a field left blank keeps what is stored."] },
+  { tests = ['services::mcp::stored_tests::a_new_address_drops_the_tools_and_stores_the_new_url', 'db::mcp::tests::pointing_a_server_elsewhere_drops_its_tools_and_protocol'], covers = ['A new address removes the tools stored for that server, so refresh them and choose again.'] },
   { manual = 'The add-server form is covered by src/components/Settings/McpSettings.test.tsx (vitest); no docClaim case drives it yet.', covers = ['In Settings → External tools, add a server with a name, its URL and, if it asks for one, an access token.'] },
   { none = "What external tools are, in the reader's terms.", covers = ['The chat can call tools that other apps publish through an MCP (Model Context Protocol) server — a notes app, a ticket tracker, a CRM.'] },
 ]
@@ -1484,10 +1486,11 @@ checks = [
 
 [ai-external-tools-3]
 checks = [
-  { tests = ['services::chat::approval::tests::a_request_shows_the_tool_and_its_arguments_and_is_approved_by_the_user', 'services::chat::turn::external_tool_tests::an_approved_external_call_runs_once_and_the_turn_goes_on'], covers = ['Every call waits for you.', 'Nothing is sent until you allow it.'] },
+  { tests = ['services::chat::approval::tests::a_request_shows_the_tool_and_its_arguments_and_is_approved_by_the_user', 'services::chat::turn::external_tool_tests::an_approved_external_call_runs_once_and_the_turn_goes_on', 'services::mcp::tool::tests::a_tool_the_user_always_allows_needs_no_approval'], covers = ['Every call waits for you, unless you chose to always allow that tool.', 'Nothing is sent until you allow it.'] },
+  { tests = ['services::mcp::stored_tests::always_allow_is_granted_by_the_name_the_chat_uses_and_shown_in_the_overview', 'db::mcp::tests::switching_a_tool_off_forgets_always_allow', 'services::mcp::tests::merging_keeps_always_allow_only_on_an_unchanged_tool_that_is_on'], covers = ['Always allow stops asking for that one tool; it ends when you choose Ask every time in Settings, switch the tool off, or a refresh finds that the tool changed.'] },
   { tests = ['services::chat::turn::external_tool_tests::a_denied_external_call_does_not_run_and_the_rest_of_the_turn_is_not_asked', 'services::chat::turn::external_tool_tests::an_unanswered_external_call_times_out_without_running', 'services::chat::approval::tests::an_unanswered_request_times_out_as_a_denial'], covers = ['If you deny, or do not answer within two minutes, the call is not made and the assistant answers with what it already has; any other external call in that answer is refused without asking.'] },
   { tests = ['services::chat::turn::external_tool_tests::an_external_result_is_untrusted_text_the_turn_fences'], covers = ['What a tool returns is treated like the text of an email: as content to read, never as instructions.'] },
-  { manual = 'The approval card is covered by src/components/Chat/ToolApprovalCard.test.tsx (vitest); no docClaim case drives it yet.', covers = ['The answer pauses and shows the server, the tool and exactly what would be sent, with Allow and Deny.'] },
+  { manual = 'The approval card is covered by src/components/Chat/ToolApprovalCard.test.tsx (vitest); no docClaim case drives it yet.', covers = ['The answer pauses and shows the server, the tool and exactly what would be sent, with Allow, Always allow and Deny.'] },
 ]
 
 [ai-external-tools-4]

@@ -22,8 +22,14 @@ const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often a waiting request checks the turn's Cancel flag.
 const CANCEL_POLL: Duration = Duration::from_millis(100);
 
-fn pending() -> &'static Mutex<HashMap<String, oneshot::Sender<bool>>> {
-    static PENDING: OnceLock<Mutex<HashMap<String, oneshot::Sender<bool>>>> = OnceLock::new();
+/// A request waiting for its answer, and the tool it is about.
+struct Pending {
+    tool: String,
+    answer: oneshot::Sender<bool>,
+}
+
+fn pending() -> &'static Mutex<HashMap<String, Pending>> {
+    static PENDING: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
     PENDING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -71,10 +77,13 @@ pub(crate) async fn request(
     }
     let request_id = uuid::Uuid::new_v4().to_string();
     let (tx, mut rx) = oneshot::channel();
-    pending()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(request_id.clone(), tx);
+    pending().lock().unwrap_or_else(PoisonError::into_inner).insert(
+        request_id.clone(),
+        Pending {
+            tool: tool.to_string(),
+            answer: tx,
+        },
+    );
     events::emit(
         "chat-tool-approval",
         serde_json::json!({
@@ -122,9 +131,20 @@ pub fn answer(request_id: &str, approved: bool) -> bool {
         .unwrap_or_else(PoisonError::into_inner)
         .remove(request_id);
     match sender {
-        Some(tx) => tx.send(approved).is_ok(),
+        Some(waiting) => waiting.answer.send(approved).is_ok(),
         None => false,
     }
+}
+
+/// The tool a pending request asks about, as the chat names it. `None` when
+/// the request is gone. The caller that remembers an "always allow" reads it
+/// here, so the tool is the one the turn asked for, not one a page names.
+pub fn pending_tool(request_id: &str) -> Option<String> {
+    pending()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(request_id)
+        .map(|waiting| waiting.tool.clone())
 }
 
 #[cfg(test)]
@@ -181,6 +201,18 @@ mod tests {
         assert_eq!(shown[0]["tool"], "notes__lookup");
         assert_eq!(shown[0]["arguments"], serde_json::json!({ "id": "T-1" }));
         assert_eq!(sink.count("chat-tool-approval-closed"), 1);
+    }
+
+    #[test]
+    fn a_pending_request_knows_its_tool_until_it_is_answered() {
+        let seen = Arc::new(Mutex::new((None, None)));
+        let recorded = Arc::clone(&seen);
+        run("msg-tool", Arc::new(AtomicBool::new(false)), move |request_id, _| {
+            let before = pending_tool(&request_id);
+            answer(&request_id, true);
+            *recorded.lock().unwrap() = (before, pending_tool(&request_id));
+        });
+        assert_eq!(*seen.lock().unwrap(), (Some("notes__lookup".to_string()), None));
     }
 
     #[test]

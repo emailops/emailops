@@ -371,6 +371,8 @@
     "tool": "Herramienta",
     "arguments": "Lo que se enviaría",
     "allow": "Permitir",
-    "deny": "Denegar"
+    "deny": "Denegar",
+    "alwaysAllow": "Permitir siempre",
+    "alwaysHint": "Permitir siempre deja de preguntar por esta herramienta. Puedes deshacerlo en Ajustes › Herramientas externas."
   }
 }

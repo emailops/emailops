@@ -2005,9 +2005,9 @@ export interface ChatToolApprovalClosedEvent {
 }
 
 /** Answer the approval card of an external tool call. Resolves false when
- *  the request is already gone. */
-export async function answerToolApproval(requestId: string, approved: boolean): Promise<boolean> {
-  return invoke('answer_tool_approval', { requestId, approved });
+ *  the request is already gone. `always` also stops asking for that tool. */
+export async function answerToolApproval(requestId: string, approved: boolean, always = false): Promise<boolean> {
+  return invoke('answer_tool_approval', { requestId, approved, always });
 }
 
 /** Quit even though a research run is reading (it is lost). Called from the
@@ -2746,6 +2746,8 @@ export interface McpToolInfo {
   enabled: boolean;
   /** A refresh found new text or a new schema while the tool was on. */
   changed: boolean;
+  /** The chat calls it without asking. */
+  alwaysAllow: boolean;
   /** Why the tool cannot be switched on, if it cannot. */
   notOfferable: string | null;
   /** Characters it adds to the chat's system prompt. */
@@ -2780,6 +2782,17 @@ export interface NewMcpServerInput {
   disclosureAcceptedHost?: string | null;
 }
 
+/** Mirrors `services::mcp::EditServerInput`. A blank URL or token keeps the stored one. */
+export interface EditMcpServerInput {
+  id: string;
+  name: string;
+  url?: string | null;
+  token?: string | null;
+  /** Forget the stored token. */
+  clearToken?: boolean;
+  disclosureAcceptedHost?: string | null;
+}
+
 export async function mcpOverview(): Promise<McpOverview> {
   return invoke('mcp_overview');
 }
@@ -2787,6 +2800,11 @@ export async function mcpOverview(): Promise<McpOverview> {
 /** Rejects with `mcp_disclosure_required` until a remote host is confirmed. */
 export async function mcpAddServer(input: NewMcpServerInput): Promise<McpServerInfo> {
   return invoke('mcp_add_server', { input });
+}
+
+/** Rejects with `mcp_disclosure_required` until a new remote host is confirmed. */
+export async function mcpEditServer(input: EditMcpServerInput): Promise<McpServerInfo> {
+  return invoke('mcp_edit_server', { input });
 }
 
 export async function mcpRemoveServer(id: string): Promise<void> {
@@ -2800,4 +2818,9 @@ export async function mcpRefreshTools(id: string): Promise<McpServerInfo> {
 
 export async function mcpSetToolEnabled(serverId: string, name: string, enabled: boolean): Promise<void> {
   return invoke('mcp_set_tool_enabled', { serverId, name, enabled });
+}
+
+/** Let the chat call one tool without asking, or go back to asking. */
+export async function mcpSetToolAlwaysAllow(serverId: string, name: string, always: boolean): Promise<void> {
+  return invoke('mcp_set_tool_always_allow', { serverId, name, always });
 }

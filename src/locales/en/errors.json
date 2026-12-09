@@ -91,7 +91,7 @@
     "mcp_invalid_url": "That server URL cannot be used: {{detail}}",
     "mcp_disclosure_required": "Confirm that data may be sent to {{host}} before adding this server.",
     "mcp_not_found": "That server or tool no longer exists.",
-    "mcp_needs_readding": "The address of this server is no longer stored. Remove it and add it again.",
+    "mcp_needs_readding": "The address of this server is no longer stored. Edit it and type its URL again.",
     "mcp_needs_refresh": "Refresh the tools of this server first.",
     "mcp_tool_not_offerable": "This tool cannot be used ({{reason}}).",
     "mcp_catalog_full": "Not enough room for this tool: its description needs {{needed}} characters and {{used}} of {{limit}} are in use. Switch another tool off first.",

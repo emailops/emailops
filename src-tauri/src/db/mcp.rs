@@ -1,5 +1,5 @@
 //! External tool servers (MCP) and the stored snapshot of their tools — see
-//! `migrations/V048__mcp_servers.sql`. The server URL and token are not here:
+//! `migrations/V048__mcp_servers.sql` and `V049__mcp_tool_always_allow.sql`. The server URL and token are not here:
 //! `services::mcp` keeps them in the secrets vault.
 
 use rusqlite::{params, OptionalExtension};
@@ -52,10 +52,13 @@ pub struct McpToolRow {
     pub blocked: Option<String>,
     pub enabled: bool,
     pub changed: bool,
+    /// The chat may call it without asking. Only ever set on an enabled tool.
+    pub always_allow: bool,
 }
 
 const SERVER_COLUMNS: &str = "s.id, s.name, s.host, s.protocol, s.created_at";
-const TOOL_COLUMNS: &str = "t.server_id, t.name, t.description, t.input_schema, t.blocked, t.enabled, t.changed";
+const TOOL_COLUMNS: &str =
+    "t.server_id, t.name, t.description, t.input_schema, t.blocked, t.enabled, t.changed, t.always_allow";
 
 fn row_to_server(row: &rusqlite::Row, at: usize) -> rusqlite::Result<McpServerRow> {
     let protocol: Option<String> = row.get(at + 3)?;
@@ -77,6 +80,7 @@ fn row_to_tool(row: &rusqlite::Row, at: usize) -> rusqlite::Result<McpToolRow> {
         blocked: row.get(at + 4)?,
         enabled: row.get(at + 5)?,
         changed: row.get(at + 6)?,
+        always_allow: row.get(at + 7)?,
     })
 }
 
@@ -176,8 +180,9 @@ impl Database {
         tx.execute("DELETE FROM mcp_tools WHERE server_id = ?1", params![server_id])?;
         for tool in tools {
             tx.execute(
-                "INSERT INTO mcp_tools (server_id, name, description, input_schema, blocked, enabled, changed) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO mcp_tools \
+                 (server_id, name, description, input_schema, blocked, enabled, changed, always_allow) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     server_id,
                     tool.name,
@@ -185,7 +190,8 @@ impl Database {
                     tool.input_schema,
                     tool.blocked,
                     tool.enabled,
-                    tool.changed
+                    tool.changed,
+                    tool.always_allow
                 ],
             )?;
         }
@@ -194,15 +200,51 @@ impl Database {
     }
 
     /// Turns a tool on or off; turning it on also clears `changed`, since the
-    /// user has now seen the new text. `false` when there is no such tool.
+    /// user has now seen the new text, and turning it off forgets
+    /// `always_allow`. `false` when there is no such tool.
     pub fn set_mcp_tool_enabled(&self, server_id: &str, name: &str, enabled: bool) -> Result<bool> {
         let conn = self.connection();
         let updated = conn.execute(
-            "UPDATE mcp_tools SET enabled = ?3, changed = CASE WHEN ?3 THEN 0 ELSE changed END \
+            "UPDATE mcp_tools SET enabled = ?3, changed = CASE WHEN ?3 THEN 0 ELSE changed END, \
+             always_allow = CASE WHEN ?3 THEN always_allow ELSE 0 END \
              WHERE server_id = ?1 AND name = ?2",
             params![server_id, name, enabled],
         )?;
         Ok(updated > 0)
+    }
+
+    /// Lets the chat call a tool without asking, or goes back to asking.
+    /// Granting needs the tool to be on. `false` when nothing changed hands:
+    /// no such tool, or a grant for a tool that is off.
+    pub fn set_mcp_tool_always_allow(&self, server_id: &str, name: &str, always: bool) -> Result<bool> {
+        let conn = self.connection();
+        let updated = conn.execute(
+            "UPDATE mcp_tools SET always_allow = ?3 \
+             WHERE server_id = ?1 AND name = ?2 AND (enabled = 1 OR NOT ?3)",
+            params![server_id, name, always],
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// Renames a server and, when `new_host` is given, points it somewhere
+    /// else: the stored tools described the old address, so they and the
+    /// protocol go, in the same transaction. `false` when there is no such
+    /// server.
+    pub fn update_mcp_server(&self, id: &str, name: &str, new_host: Option<&str>) -> Result<bool> {
+        let mut conn = self.connection();
+        let tx = conn.transaction()?;
+        if tx.execute("UPDATE mcp_servers SET name = ?2 WHERE id = ?1", params![id, name])? == 0 {
+            return Ok(false);
+        }
+        if let Some(host) = new_host {
+            tx.execute(
+                "UPDATE mcp_servers SET host = ?2, protocol = NULL WHERE id = ?1",
+                params![id, host],
+            )?;
+            tx.execute("DELETE FROM mcp_tools WHERE server_id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn get_mcp_dev_secret(&self, server_id: &str, kind: &str) -> Result<Option<String>> {
@@ -259,6 +301,7 @@ mod tests {
             blocked: None,
             enabled,
             changed: false,
+            always_allow: false,
         }
     }
 
@@ -399,5 +442,93 @@ mod tests {
         db.delete_mcp_dev_secret("s1", "token").expect("delete");
 
         assert_eq!(db.get_mcp_dev_secret("s1", "token").expect("get"), None);
+    }
+
+    #[test]
+    fn always_allow_is_granted_only_to_a_tool_that_is_on() {
+        let db = Database::new_for_testing().unwrap();
+        db.insert_mcp_server(&server("s1", "notes")).unwrap();
+        db.replace_mcp_tools(
+            "s1",
+            McpProtocol::Modern,
+            &[tool("s1", "on", true), tool("s1", "off", false)],
+        )
+        .unwrap();
+
+        assert!(db.set_mcp_tool_always_allow("s1", "on", true).unwrap());
+        assert!(!db.set_mcp_tool_always_allow("s1", "off", true).unwrap());
+        assert!(!db.set_mcp_tool_always_allow("s1", "missing", true).unwrap());
+
+        let allowed: Vec<(String, bool)> = db
+            .list_mcp_tools("s1")
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.name, t.always_allow))
+            .collect();
+        assert_eq!(allowed, [("off".to_string(), false), ("on".to_string(), true)]);
+    }
+
+    #[test]
+    fn always_allow_can_be_taken_back() {
+        let db = Database::new_for_testing().unwrap();
+        db.insert_mcp_server(&server("s1", "notes")).unwrap();
+        db.replace_mcp_tools("s1", McpProtocol::Modern, &[tool("s1", "lookup", true)])
+            .unwrap();
+        db.set_mcp_tool_always_allow("s1", "lookup", true).unwrap();
+
+        assert!(db.set_mcp_tool_always_allow("s1", "lookup", false).unwrap());
+
+        assert!(!db.list_mcp_tools("s1").unwrap()[0].always_allow);
+    }
+
+    #[test]
+    fn switching_a_tool_off_forgets_always_allow() {
+        let db = Database::new_for_testing().unwrap();
+        db.insert_mcp_server(&server("s1", "notes")).unwrap();
+        db.replace_mcp_tools("s1", McpProtocol::Modern, &[tool("s1", "lookup", true)])
+            .unwrap();
+        db.set_mcp_tool_always_allow("s1", "lookup", true).unwrap();
+
+        db.set_mcp_tool_enabled("s1", "lookup", false).unwrap();
+        db.set_mcp_tool_enabled("s1", "lookup", true).unwrap();
+
+        assert!(!db.list_mcp_tools("s1").unwrap()[0].always_allow);
+    }
+
+    #[test]
+    fn renaming_a_server_keeps_its_tools() {
+        let db = Database::new_for_testing().unwrap();
+        db.insert_mcp_server(&server("s1", "notes")).unwrap();
+        db.replace_mcp_tools("s1", McpProtocol::Modern, &[tool("s1", "lookup", true)])
+            .unwrap();
+
+        assert!(db.update_mcp_server("s1", "journal", None).unwrap());
+
+        let stored = db.get_mcp_server("s1").unwrap().unwrap();
+        assert_eq!(
+            (stored.name.as_str(), stored.protocol),
+            ("journal", Some(McpProtocol::Modern))
+        );
+        assert_eq!(db.list_mcp_tools("s1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pointing_a_server_elsewhere_drops_its_tools_and_protocol() {
+        let db = Database::new_for_testing().unwrap();
+        db.insert_mcp_server(&server("s1", "notes")).unwrap();
+        db.replace_mcp_tools("s1", McpProtocol::Modern, &[tool("s1", "lookup", true)])
+            .unwrap();
+
+        assert!(db.update_mcp_server("s1", "notes", Some("other.example")).unwrap());
+
+        let stored = db.get_mcp_server("s1").unwrap().unwrap();
+        assert_eq!((stored.host.as_str(), stored.protocol), ("other.example", None));
+        assert!(db.list_mcp_tools("s1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn updating_a_server_that_does_not_exist_reports_it() {
+        let db = Database::new_for_testing().unwrap();
+        assert!(!db.update_mcp_server("missing", "notes", None).unwrap());
     }
 }

@@ -753,14 +753,14 @@
     }
   },
   "externalTools": {
-    "intro": "The chat can call tools that other apps publish through an MCP server. You choose the servers and which of their tools the assistant may use, and every call waits for your approval, showing exactly what would be sent.",
+    "intro": "The chat can call tools that other apps publish through an MCP server. You choose the servers and which of their tools the assistant may use. Every call waits for your approval, showing exactly what would be sent, unless you chose to always allow that tool.",
     "smallWindows": "External tools are offered to the model only when its context window is 16,384 tokens or larger.",
     "catalog": "Tool descriptions in use: {{used}} of {{limit}} characters",
     "serversTitle": "Servers",
     "empty": "No servers yet. Add one below.",
     "refresh": "Refresh tools",
     "remove": "Remove",
-    "needsReadding": "The address of this server is no longer stored. Remove it and add it again.",
+    "needsReadding": "The address of this server is no longer stored. Edit it and type its URL again.",
     "needsRefresh": "Press Refresh tools to fetch what this server offers.",
     "noTools": "This server offers no tools.",
     "changed": "changed",
@@ -783,8 +783,19 @@
     "add": "Add server",
     "disclosureTitle": "Send data to another server?",
     "disclosureBody": "When the assistant calls a tool of this server, the arguments it writes are sent to {{host}}. They can contain text from your mail. EmailOps cannot control what that server keeps.",
-    "disclosureApproval": "Every call asks you first and shows what would be sent.",
-    "disclosureConfirm": "Add server"
+    "disclosureApproval": "Every call asks you first and shows what would be sent, unless you choose to always allow a tool.",
+    "disclosureConfirm": "Add server",
+    "edit": "Edit",
+    "editTitle": "Edit {{name}}",
+    "editUrl": "New server URL",
+    "editUrlPlaceholder": "Leave blank to keep the current address",
+    "editToken": "New access token",
+    "editTokenPlaceholder": "Leave blank to keep the current token",
+    "clearToken": "Remove the stored token",
+    "editHelp": "A new address removes the tools stored for this server: refresh them and choose again. A different host also needs its token typed again.",
+    "save": "Save",
+    "alwaysAllowed": "always allowed",
+    "askAgain": "Ask every time"
   },
   "signatures": {
     "title": "Signatures",

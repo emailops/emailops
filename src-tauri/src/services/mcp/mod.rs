@@ -158,6 +158,83 @@ pub fn plan_new_server(
     })
 }
 
+/// What the user typed to edit a server. The stored URL and token are never
+/// shown, so a blank field keeps what is stored.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditServerInput {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub token: Option<String>,
+    /// Forget the stored token. A typed token wins over it.
+    #[serde(default)]
+    pub clear_token: bool,
+    #[serde(default)]
+    pub disclosure_accepted_host: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenChange {
+    Keep,
+    Set(String),
+    Clear,
+}
+
+/// A validated edit, ready to store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditServerPlan {
+    pub name: String,
+    /// The new URL and its host; `None` when the address stays.
+    pub new_url: Option<(String, String)>,
+    pub token: TokenChange,
+}
+
+/// `current_url` is the stored URL, if the vault still has it. A new address
+/// on another host never inherits the stored token: it was issued for the
+/// old one.
+pub fn plan_edit_server(
+    input: &EditServerInput,
+    current: &McpServerRow,
+    current_url: Option<&str>,
+    other_names: &[String],
+) -> std::result::Result<EditServerPlan, McpProblem> {
+    if !is_valid_server_name(&input.name) {
+        return Err(McpProblem::InvalidName);
+    }
+    if other_names.contains(&input.name) {
+        return Err(McpProblem::NameTaken {
+            name: input.name.clone(),
+        });
+    }
+    let typed_url = input.url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+    let mut host_changed = false;
+    let new_url = match typed_url {
+        Some(url) if Some(url) != current_url => {
+            let (host, loopback) = validate_server_url(url)?;
+            host_changed = host != current.host;
+            if !loopback && host_changed && input.disclosure_accepted_host.as_deref() != Some(host.as_str()) {
+                return Err(McpProblem::DisclosureRequired { host });
+            }
+            Some((url.to_string(), host))
+        }
+        _ => None,
+    };
+    let typed_token = input.token.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let token = match typed_token {
+        Some(token) => TokenChange::Set(token.to_string()),
+        None if input.clear_token || host_changed => TokenChange::Clear,
+        None => TokenChange::Keep,
+    };
+    Ok(EditServerPlan {
+        name: input.name.clone(),
+        new_url,
+        token,
+    })
+}
+
 /// Characters removed from third-party text before the model or the user
 /// reads it: markup delimiters (so it cannot close the prompt's `<tools>`
 /// block or open a fence), control characters, and the zero-width and
@@ -338,6 +415,7 @@ pub fn snapshot_tools(server_id: &str, listed: Vec<ListedTool>) -> Vec<McpToolRo
                 blocked: blocked.map(String::from),
                 enabled: false,
                 changed: false,
+                always_allow: false,
             }
         })
         .collect()
@@ -363,7 +441,9 @@ pub fn offerable(server_name: &str, tool: &McpToolRow) -> std::result::Result<St
 
 /// A fresh snapshot with the user's switches carried over. A tool whose text
 /// or schema changed is switched off, and marked `changed` if it was on, so
-/// the user reads the new text before the model does.
+/// the user reads the new text before the model does. "Always allow" was
+/// given to the text the user read: it survives only on an unchanged tool
+/// that is still on.
 pub fn merge_snapshot(previous: &[McpToolRow], fresh: Vec<McpToolRow>) -> Vec<McpToolRow> {
     fresh
         .into_iter()
@@ -373,6 +453,7 @@ pub fn merge_snapshot(previous: &[McpToolRow], fresh: Vec<McpToolRow>) -> Vec<Mc
                     && old.input_schema == tool.input_schema
                     && old.blocked == tool.blocked;
                 tool.enabled = same && old.enabled;
+                tool.always_allow = tool.enabled && old.always_allow;
                 tool.changed = if same { old.changed } else { old.enabled || old.changed };
             }
             tool
@@ -553,6 +634,8 @@ pub struct McpToolInfo {
     pub input_schema: String,
     pub enabled: bool,
     pub changed: bool,
+    /// The chat calls it without asking.
+    pub always_allow: bool,
     /// Why the tool cannot be switched on, if it cannot.
     pub not_offerable: Option<String>,
     /// Characters it adds to the system prompt; 0 when it cannot be offered.
@@ -593,6 +676,7 @@ fn server_info(db: &Database, server: &McpServerRow) -> Result<McpServerInfo> {
             input_schema: tool.input_schema,
             enabled: tool.enabled,
             changed: tool.changed,
+            always_allow: tool.always_allow,
         })
         .collect();
     Ok(McpServerInfo {
@@ -657,6 +741,38 @@ pub fn add_server(db: &Database, now: i64, input: &NewServerInput) -> Result<Mcp
     server_info(db, &row)
 }
 
+/// Renames a server, points it at another address, or changes its token.
+/// A new address drops the stored tools (and with them every switch and
+/// "always allow"): they described the old one, so the user refreshes and
+/// chooses again. The row goes first: if a secret then fails to store, the
+/// server is left without tools rather than with the old tools on a new
+/// address.
+pub fn edit_server(db: &Database, input: &EditServerInput) -> Result<McpServerInfo> {
+    let current = db.get_mcp_server(&input.id)?.ok_or(McpProblem::NotFound)?;
+    let others: Vec<String> = db
+        .list_mcp_servers()?
+        .into_iter()
+        .filter(|s| s.id != current.id)
+        .map(|s| s.name)
+        .collect();
+    let current_url = secret_get(db, &current.id, SECRET_URL)?;
+    let plan = plan_edit_server(input, &current, current_url.as_deref(), &others)?;
+    let new_host = plan.new_url.as_ref().map(|(_, host)| host.as_str());
+    if !db.update_mcp_server(&current.id, &plan.name, new_host)? {
+        return Err(McpProblem::NotFound.into());
+    }
+    if let Some((url, _)) = &plan.new_url {
+        secret_set(db, &current.id, SECRET_URL, url)?;
+    }
+    match &plan.token {
+        TokenChange::Keep => {}
+        TokenChange::Set(token) => secret_set(db, &current.id, SECRET_TOKEN, token)?,
+        TokenChange::Clear => secret_delete(db, &current.id, SECRET_TOKEN)?,
+    }
+    let stored = db.get_mcp_server(&current.id)?.ok_or(McpProblem::NotFound)?;
+    server_info(db, &stored)
+}
+
 /// Removes a server, its stored tools and its secrets. The row goes first, so
 /// a secret that cannot be deleted never leaves a server that still works.
 pub fn remove_server(db: &Database, server_id: &str) -> Result<()> {
@@ -706,6 +822,24 @@ pub fn set_tool_enabled(db: &Database, server_id: &str, name: &str, enabled: boo
     Ok(())
 }
 
+/// Lets the chat call one tool without asking, or goes back to asking every
+/// time. Only a tool that is switched on can be allowed.
+pub fn set_tool_always_allow(db: &Database, server_id: &str, name: &str, always: bool) -> Result<()> {
+    if !db.set_mcp_tool_always_allow(server_id, name, always)? {
+        return Err(McpProblem::NotFound.into());
+    }
+    Ok(())
+}
+
+/// The same grant, for a tool named the way the chat calls it
+/// (`server__tool`). Server names have no underscore, so the first `__`
+/// separates the two.
+pub fn always_allow_exposed(db: &Database, exposed_name: &str) -> Result<()> {
+    let (server_name, tool_name) = exposed_name.split_once("__").ok_or(McpProblem::NotFound)?;
+    let server = db.get_mcp_server_by_name(server_name)?.ok_or(McpProblem::NotFound)?;
+    set_tool_always_allow(db, &server.id, tool_name, true)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -741,7 +875,149 @@ mod tests {
             blocked: None,
             enabled: false,
             changed: false,
+            always_allow: false,
         }
+    }
+
+    fn edit(name: &str, url: Option<&str>) -> EditServerInput {
+        EditServerInput {
+            id: "s1".to_string(),
+            name: name.to_string(),
+            url: url.map(String::from),
+            token: None,
+            clear_token: false,
+            disclosure_accepted_host: None,
+        }
+    }
+
+    const STORED_URL: &str = "http://127.0.0.1:8123/mcp";
+
+    #[test]
+    fn an_edit_with_blank_fields_only_renames() {
+        let mut input = edit("journal", Some("  "));
+        input.token = Some(" ".to_string());
+
+        let plan = plan_edit_server(&input, &server("s1", "notes"), Some(STORED_URL), &[]).unwrap();
+
+        assert_eq!(
+            plan,
+            EditServerPlan {
+                name: "journal".to_string(),
+                new_url: None,
+                token: TokenChange::Keep
+            }
+        );
+    }
+
+    #[test]
+    fn an_edit_checks_the_name_like_a_new_server() {
+        let current = server("s1", "notes");
+        let taken = ["billing".to_string()];
+        assert_eq!(
+            plan_edit_server(&edit("Notes", None), &current, Some(STORED_URL), &taken),
+            Err(McpProblem::InvalidName)
+        );
+        assert_eq!(
+            plan_edit_server(&edit("billing", None), &current, Some(STORED_URL), &taken),
+            Err(McpProblem::NameTaken {
+                name: "billing".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn retyping_the_stored_url_is_not_a_new_address() {
+        let plan = plan_edit_server(
+            &edit("notes", Some(STORED_URL)),
+            &server("s1", "notes"),
+            Some(STORED_URL),
+            &[],
+        );
+        assert_eq!(plan.unwrap().new_url, None);
+    }
+
+    #[test]
+    fn a_new_path_on_the_same_host_keeps_the_token() {
+        let input = edit("notes", Some("http://127.0.0.1:9000/mcp"));
+
+        let plan = plan_edit_server(&input, &server("s1", "notes"), Some(STORED_URL), &[]).unwrap();
+
+        assert_eq!(
+            plan.new_url,
+            Some(("http://127.0.0.1:9000/mcp".to_string(), "127.0.0.1".to_string()))
+        );
+        assert_eq!(plan.token, TokenChange::Keep);
+    }
+
+    #[test]
+    fn a_new_remote_host_needs_confirmation_and_never_inherits_the_token() {
+        let current = server("s1", "notes");
+        let mut input = edit("notes", Some("https://tools.example.com/mcp"));
+        assert_eq!(
+            plan_edit_server(&input, &current, Some(STORED_URL), &[]),
+            Err(McpProblem::DisclosureRequired {
+                host: "tools.example.com".to_string()
+            })
+        );
+
+        input.disclosure_accepted_host = Some("tools.example.com".to_string());
+        let plan = plan_edit_server(&input, &current, Some(STORED_URL), &[]).unwrap();
+        assert_eq!(plan.token, TokenChange::Clear);
+
+        input.token = Some("token-2".to_string());
+        let plan = plan_edit_server(&input, &current, Some(STORED_URL), &[]).unwrap();
+        assert_eq!(plan.token, TokenChange::Set("token-2".to_string()));
+    }
+
+    #[test]
+    fn a_new_path_on_a_confirmed_remote_host_does_not_ask_again() {
+        let mut current = server("s1", "notes");
+        current.host = "tools.example.com".to_string();
+        let input = edit("notes", Some("https://tools.example.com/v2/mcp"));
+
+        let plan = plan_edit_server(&input, &current, Some("https://tools.example.com/mcp"), &[]).unwrap();
+
+        assert!(plan.new_url.is_some());
+    }
+
+    #[test]
+    fn an_edit_refuses_a_bad_url() {
+        let input = edit("notes", Some("http://tools.example.com/mcp"));
+        assert!(matches!(
+            plan_edit_server(&input, &server("s1", "notes"), Some(STORED_URL), &[]),
+            Err(McpProblem::InvalidUrl { .. })
+        ));
+    }
+
+    #[test]
+    fn the_token_is_cleared_on_request_unless_a_new_one_is_typed() {
+        let current = server("s1", "notes");
+        let mut input = edit("notes", None);
+        input.clear_token = true;
+        assert_eq!(
+            plan_edit_server(&input, &current, Some(STORED_URL), &[]).unwrap().token,
+            TokenChange::Clear
+        );
+        input.token = Some("token-2".to_string());
+        assert_eq!(
+            plan_edit_server(&input, &current, Some(STORED_URL), &[]).unwrap().token,
+            TokenChange::Set("token-2".to_string())
+        );
+    }
+
+    #[test]
+    fn merging_keeps_always_allow_only_on_an_unchanged_tool_that_is_on() {
+        let mut kept = tool("kept", "Same.");
+        kept.enabled = true;
+        kept.always_allow = true;
+        let mut reworded = tool("reworded", "Old.");
+        reworded.enabled = true;
+        reworded.always_allow = true;
+
+        let merged = merge_snapshot(&[kept, reworded], vec![tool("kept", "Same."), tool("reworded", "New.")]);
+
+        let state: Vec<(&str, bool)> = merged.iter().map(|t| (t.name.as_str(), t.always_allow)).collect();
+        assert_eq!(state, [("kept", true), ("reworded", false)]);
     }
 
     fn listed(name: &str, schema: Value) -> ListedTool {
@@ -1460,6 +1736,133 @@ mod stored_tests {
             problem(set_tool_enabled(&db, "no-server", "missing", true)),
             McpProblem::NotFound
         );
+    }
+
+    fn edit_of(id: &str, name: &str) -> EditServerInput {
+        EditServerInput {
+            id: id.to_string(),
+            name: name.to_string(),
+            url: None,
+            token: None,
+            clear_token: false,
+            disclosure_accepted_host: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn renaming_a_server_keeps_its_address_token_and_tools() {
+        let db = Database::new_for_testing().expect("db");
+        let info = add_server(&db, 1_000, &local("notes")).expect("add");
+        let client = FakeMcpClient::listing(vec![listed("lookup", "Looks up.")], McpProtocol::Modern);
+        refresh_tools(&db, &client, &info.id).await.expect("refresh");
+        set_tool_enabled(&db, &info.id, "lookup", true).expect("enable");
+
+        let edited = edit_server(&db, &edit_of(&info.id, "journal")).expect("edit");
+
+        assert_eq!(edited.name, "journal");
+        assert!(edited.has_token && edited.refreshed && edited.tools[0].enabled);
+        assert_eq!(
+            server_target(&db, &info.id).expect("target").url,
+            "http://127.0.0.1:8123/mcp"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_address_drops_the_tools_and_stores_the_new_url() {
+        let db = Database::new_for_testing().expect("db");
+        let info = add_server(&db, 1_000, &local("notes")).expect("add");
+        let client = FakeMcpClient::listing(vec![listed("lookup", "Looks up.")], McpProtocol::Modern);
+        refresh_tools(&db, &client, &info.id).await.expect("refresh");
+        set_tool_enabled(&db, &info.id, "lookup", true).expect("enable");
+        set_tool_always_allow(&db, &info.id, "lookup", true).expect("always");
+        let mut input = edit_of(&info.id, "notes");
+        input.url = Some("http://127.0.0.1:9000/mcp".to_string());
+
+        let edited = edit_server(&db, &input).expect("edit");
+
+        assert!(edited.tools.is_empty() && !edited.refreshed && edited.has_token);
+        assert_eq!(
+            server_target(&db, &info.id).expect("target"),
+            ServerTarget {
+                url: "http://127.0.0.1:9000/mcp".to_string(),
+                token: Some("token-1".to_string())
+            }
+        );
+        assert!(db.list_enabled_mcp_tools().expect("enabled").is_empty());
+    }
+
+    #[test]
+    fn an_edit_can_replace_or_forget_the_token() {
+        let db = Database::new_for_testing().expect("db");
+        let info = add_server(&db, 1_000, &local("notes")).expect("add");
+        let mut input = edit_of(&info.id, "notes");
+        input.token = Some("token-2".to_string());
+        edit_server(&db, &input).expect("edit");
+        assert_eq!(
+            server_target(&db, &info.id).expect("target").token.as_deref(),
+            Some("token-2")
+        );
+
+        input.token = None;
+        input.clear_token = true;
+        let edited = edit_server(&db, &input).expect("edit");
+
+        assert!(!edited.has_token);
+        assert_eq!(server_target(&db, &info.id).expect("target").token, None);
+    }
+
+    #[test]
+    fn a_refused_edit_changes_nothing() {
+        let db = Database::new_for_testing().expect("db");
+        add_server(&db, 1_000, &local("billing")).expect("add");
+        let info = add_server(&db, 1_000, &local("notes")).expect("add");
+
+        let refused = problem(edit_server(&db, &edit_of(&info.id, "billing")));
+
+        assert_eq!(
+            refused,
+            McpProblem::NameTaken {
+                name: "billing".to_string()
+            }
+        );
+        assert_eq!(db.get_mcp_server(&info.id).expect("get").expect("row").name, "notes");
+        assert_eq!(
+            problem(edit_server(&db, &edit_of("missing", "x"))),
+            McpProblem::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn always_allow_is_granted_by_the_name_the_chat_uses_and_shown_in_the_overview() {
+        let db = Database::new_for_testing().expect("db");
+        let info = add_server(&db, 1_000, &local("notes")).expect("add");
+        let client = FakeMcpClient::listing(vec![listed("lookup_note", "Looks up.")], McpProtocol::Modern);
+        refresh_tools(&db, &client, &info.id).await.expect("refresh");
+        set_tool_enabled(&db, &info.id, "lookup_note", true).expect("enable");
+
+        always_allow_exposed(&db, "notes__lookup_note").expect("grant");
+        assert!(overview(&db).expect("overview").servers[0].tools[0].always_allow);
+
+        set_tool_always_allow(&db, &info.id, "lookup_note", false).expect("revoke");
+        assert!(!overview(&db).expect("overview").servers[0].tools[0].always_allow);
+    }
+
+    #[tokio::test]
+    async fn always_allow_is_refused_for_a_tool_that_is_off_or_unknown() {
+        let db = Database::new_for_testing().expect("db");
+        let info = add_server(&db, 1_000, &local("notes")).expect("add");
+        let client = FakeMcpClient::listing(vec![listed("lookup", "Looks up.")], McpProtocol::Modern);
+        refresh_tools(&db, &client, &info.id).await.expect("refresh");
+
+        assert_eq!(
+            problem(always_allow_exposed(&db, "notes__lookup")),
+            McpProblem::NotFound
+        );
+        assert_eq!(
+            problem(always_allow_exposed(&db, "other__lookup")),
+            McpProblem::NotFound
+        );
+        assert_eq!(problem(always_allow_exposed(&db, "lookup")), McpProblem::NotFound);
     }
 
     #[test]

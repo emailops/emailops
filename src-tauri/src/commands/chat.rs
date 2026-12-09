@@ -177,8 +177,20 @@ pub async fn cancel_chat_turn(message_id: String) -> Result<bool, AppError> {
 
 /// The user's answer to the approval card of an external tool call. `false`
 /// when the request is gone (answered, timed out, or its turn was cancelled).
+/// `always` also remembers the approval for that tool; if it cannot be
+/// stored the request stays open, so the user is not told "always" falsely.
 #[tauri::command]
-pub async fn answer_tool_approval(request_id: String, approved: bool) -> Result<bool, AppError> {
+pub async fn answer_tool_approval(
+    state: State<'_, AppState>,
+    request_id: String,
+    approved: bool,
+    always: Option<bool>,
+) -> Result<bool, AppError> {
+    if approved && always == Some(true) {
+        if let Some(tool) = chat::approval::pending_tool(&request_id) {
+            crate::services::mcp::always_allow_exposed(&state.db, &tool)?;
+        }
+    }
     Ok(chat::approval::answer(&request_id, approved))
 }
 

@@ -91,7 +91,7 @@
     "mcp_invalid_url": "Cette URL de serveur est inutilisable : {{detail}}",
     "mcp_disclosure_required": "Confirmez que des données peuvent être envoyées à {{host}} avant d’ajouter ce serveur.",
     "mcp_not_found": "Ce serveur ou cet outil n’existe plus.",
-    "mcp_needs_readding": "L’adresse de ce serveur n’est plus enregistrée. Retirez-le et ajoutez-le de nouveau.",
+    "mcp_needs_readding": "L’adresse de ce serveur n’est plus enregistrée. Modifiez-le et saisissez de nouveau son URL.",
     "mcp_needs_refresh": "Actualisez d’abord les outils de ce serveur.",
     "mcp_tool_not_offerable": "Cet outil est inutilisable ({{reason}}).",
     "mcp_catalog_full": "Pas assez de place pour cet outil : sa description demande {{needed}} caractères et {{used}} sur {{limit}} sont utilisés. Désactivez d’abord un autre outil.",

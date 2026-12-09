@@ -14,10 +14,12 @@ vi.mock('@/stores/logStore', () => ({
   useLogStore: (selector: (s: { addLog: () => void }) => unknown) => selector({ addLog: () => {} }),
 }));
 
-const answerToolApproval = vi.hoisted(() => vi.fn<(requestId: string, approved: boolean) => Promise<boolean>>());
+const answerToolApproval = vi.hoisted(() =>
+  vi.fn<(requestId: string, approved: boolean, always?: boolean) => Promise<boolean>>(),
+);
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<typeof import('@/lib/api')>()),
-  answerToolApproval: (id: string, approved: boolean) => answerToolApproval(id, approved),
+  answerToolApproval: (...args: [string, boolean, boolean?]) => answerToolApproval(...args),
 }));
 
 import { ToolApprovalCard } from './ToolApprovalCard';
@@ -87,6 +89,15 @@ describe('ToolApprovalCard', () => {
     await act(async () => q('chat-tool-approval-allow')?.click());
 
     expect(answerToolApproval).toHaveBeenCalledWith('r1', true);
+  });
+
+  it('answers yes and asks to remember it when the user always allows the tool', async () => {
+    render();
+
+    await act(async () => q('chat-tool-approval-always')?.click());
+
+    expect(answerToolApproval).toHaveBeenCalledTimes(1);
+    expect(answerToolApproval).toHaveBeenCalledWith('r1', true, true);
   });
 
   it('answers no when the user denies the call', async () => {

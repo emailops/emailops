@@ -17,7 +17,8 @@ use crate::services::logger;
 /// How external tools join a chat turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExternalToolsMode {
-    /// The app: every enabled tool, each call approved by the user.
+    /// The app: every enabled tool, each call approved by the user unless
+    /// they chose to always allow that tool.
     Ask,
     /// The development CLI, which has nowhere to ask: only servers on this
     /// machine, without approval, and only in a debug build.
@@ -126,7 +127,7 @@ pub fn compose(
                 server_id: server.id,
                 tool_name: tool.name,
                 protocol: server.protocol?,
-                needs_approval: !loopback_only,
+                needs_approval: !loopback_only && !tool.always_allow,
                 loopback_only,
                 client: Arc::clone(&client),
             }) as Arc<dyn Tool>)
@@ -190,6 +191,22 @@ mod tests {
         refresh_tools(&db, &listing, &info.id).await.expect("refresh");
         set_tool_enabled(&db, &info.id, "lookup", true).expect("enable");
         (db, info.id)
+    }
+
+    #[tokio::test]
+    async fn a_tool_the_user_always_allows_needs_no_approval() {
+        let (db, server_id) = db_with_enabled_tool(LOCAL_URL).await;
+        crate::services::mcp::set_tool_always_allow(&db, &server_id, "lookup", true).expect("always");
+
+        let composed = compose(
+            base(),
+            &db,
+            Arc::new(FakeMcpClient::answering("")),
+            ExternalToolsMode::Ask,
+        );
+
+        let tool = composed.get("notes__lookup", &db).expect("composed tool");
+        assert!(tool.external() && !tool.needs_approval());
     }
 
     fn base() -> Arc<ToolRegistry> {

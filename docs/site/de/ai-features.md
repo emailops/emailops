@@ -472,8 +472,9 @@ bereitstellen: eine Notiz-App, ein Ticketsystem, ein CRM. Füge unter **Einstell
 Tools** einen Server mit einem Namen, seiner URL und, falls er eines verlangt, einem Zugriffstoken
 hinzu. Unterstützt werden nur Server, die über HTTP erreichbar sind: `https://` oder
 unverschlüsseltes `http://` für einen Server auf diesem Computer. URL und Token liegen im
-Schlüsselbund des Systems und werden nie wieder angezeigt; um sie zu ändern, entferne den Server
-und füge ihn erneut hinzu.
+Schlüsselbund des Systems und werden nie wieder angezeigt. **Bearbeiten** ändert Name, Adresse oder
+Token eines Servers; ein leeres Feld behält, was gespeichert ist. Eine neue Adresse entfernt die für
+diesen Server gespeicherten Tools: aktualisiere sie und wähle erneut.
 
 <!-- claim:ai-external-tools-2 -->
 **Tools aktualisieren** ruft ab, was der Server anbietet, und speichert es. Jedes Tool ist zunächst
@@ -484,8 +485,11 @@ Argumente hat, wird es ausgeschaltet und als **geändert** markiert, bis du es w
 Die Beschreibungen der eingeschalteten Tools dürfen zusammen bis zu 4.000 Zeichen umfassen.
 
 <!-- claim:ai-external-tools-3 -->
-Jeder Aufruf wartet auf dich. Die Antwort hält an und zeigt den Server, das Tool und genau das,
-was gesendet würde, mit **Erlauben** und **Ablehnen**. Nichts wird gesendet, bevor du es erlaubst.
+Jeder Aufruf wartet auf dich, außer du hast gewählt, dieses Tool immer zu erlauben. Die Antwort hält
+an und zeigt den Server, das Tool und genau das, was gesendet würde, mit **Erlauben**, **Immer
+erlauben** und **Ablehnen**. Nichts wird gesendet, bevor du es erlaubst. **Immer erlauben** fragt
+für dieses eine Tool nicht mehr nach; es endet, wenn du in den Einstellungen **Jedes Mal fragen**
+wählst, das Tool ausschaltest oder eine Aktualisierung feststellt, dass sich das Tool geändert hat.
 Wenn du ablehnst oder zwei Minuten lang nicht antwortest, findet der Aufruf nicht statt und der
 Assistent antwortet mit dem, was er schon hat; jeder weitere externe Aufruf in dieser Antwort wird
 ohne Nachfrage abgelehnt. Was ein Tool zurückgibt, wird wie der Text einer E-Mail behandelt: als

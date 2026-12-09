@@ -633,7 +633,7 @@ pub fn render_mcp(overview: &crate::services::mcp::McpOverview, style: RenderSty
     }
     for server in &overview.servers {
         let note = if !server.has_url {
-            " (no stored URL: remove it and add it again)"
+            " (no stored URL: edit it and type its URL again)"
         } else if !server.refreshed {
             " (run `mcp refresh` to fetch its tools)"
         } else {
