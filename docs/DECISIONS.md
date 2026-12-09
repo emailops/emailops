@@ -5199,7 +5199,7 @@ left out for now, the relay works with `unencrypted` and no login. *Allowing a l
 
 ## 2026-12-05 — Sharing a thread with another app is a Markdown copy
 
-**Decision:** The email menu's "Copy thread as Markdown" puts the whole conversation on
+**Decision:** The email menu's "Copy to Markdown" puts the whole conversation on
 the clipboard: a title, then one numbered block per message with its sender, date, new
 content (read by `services/thread_reader.rs`, never cut to a budget) and attachment names.
 There is no other way to hand mail to another app.
@@ -5325,3 +5325,20 @@ would be trusted unseen. *Granting it from Settings* — the user would allow a 
 ever having seen a real call's arguments. *Keeping the grant across a changed description
 or schema* — the user allowed the text they read, not the new one. *Keeping the tools when
 the address changes* — the stored descriptions were written by another server.
+
+## 2026-12-09 — The thread copy has a variant with initials instead of names
+
+**Decision:** "Copy to Markdown without names" copies the same text with every
+sender and recipient of the thread replaced by their initials (numbered when two people
+share them) in the headings, the subject, the text and the attachment names. Headings
+carry no address, and any other email address in the text becomes `[email]`. It is a
+deterministic replacement over the people the headers name (`without_names` in
+`services/thread_reader.rs`), not an anonymiser. The open email's toolbar carries the
+same ⋮ menu as its row.
+**Context:** The developer shares feedback threads with external AI agents and wanted a
+copy that does not carry who wrote them. This supersedes the "separate roadmap item" note
+in the 2026-12-05 entry for names and addresses only.
+**Rejected:** *Detecting names with the local model* — slow, not reproducible, and a miss
+is invisible. *Numbered placeholders ("Person 1")* — the developer asked for initials,
+which keep a thread readable. *Promising anonymity in the label* — a person mentioned only
+in the text, a phone number or a company name stays, so the label says "without names".

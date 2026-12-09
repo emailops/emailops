@@ -258,11 +258,14 @@ pub fn render_thread_markdown(read: &ThreadRead, attachments: &HashMap<String, V
     let mut out = format!("# {}\n\n{total} {noun}\n", first.subject);
     for m in &read.messages {
         let body = if m.text.is_empty() { "(no new content)" } else { &m.text };
+        let from = if m.sender_email.is_empty() {
+            m.sender.clone()
+        } else {
+            format!("{} <{}>", m.sender, m.sender_email)
+        };
         out.push_str(&format!(
-            "\n## {n}. {sender} <{addr}> — {date}\n\n{body}\n",
+            "\n## {n}. {from} — {date}\n\n{body}\n",
             n = m.position,
-            sender = m.sender,
-            addr = m.sender_email,
             date = format_date(m.timestamp),
         ));
         if let Some(names) = attachments.get(&m.id).filter(|names| !names.is_empty()) {
@@ -270,6 +273,141 @@ pub fn render_thread_markdown(read: &ThreadRead, attachments: &HashMap<String, V
         }
     }
     out
+}
+
+// ── Without names ───────────────────────────────────────────────────────────
+
+/// Someone named in a thread's headers: a sender or a recipient.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Party {
+    pub name: String,
+    pub email: String,
+}
+
+/// Up to three initials of a name; of the address's local part when there is
+/// no name (or the name is itself an address).
+fn initials(party: &Party) -> String {
+    let source = if party.name.trim().is_empty() || party.name.contains('@') {
+        party.email.split('@').next().unwrap_or_default()
+    } else {
+        &party.name
+    };
+    let letters: String = name_parts(source)
+        .filter_map(|word| word.chars().next())
+        .flat_map(char::to_uppercase)
+        .take(3)
+        .collect();
+    if letters.is_empty() {
+        "?".to_string()
+    } else {
+        letters
+    }
+}
+
+fn name_parts(name: &str) -> impl Iterator<Item = &str> {
+    name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+}
+
+/// The replacements that take the `parties` out of a text, in the order they
+/// apply: their addresses, any other address, their full names, then each
+/// word of a name of three letters or more (as capitalised in the name, so a
+/// sender called "Support" does not rewrite the word "support").
+fn name_rules(parties: &[Party]) -> Vec<(regex::Regex, String)> {
+    let mut people: Vec<(&Party, String)> = Vec::new();
+    for party in parties {
+        let known = people.iter().any(|(p, _)| {
+            if party.email.is_empty() {
+                p.name == party.name
+            } else {
+                p.email.eq_ignore_ascii_case(&party.email)
+            }
+        });
+        if known {
+            continue;
+        }
+        let base = initials(party);
+        let taken = |label: &str| people.iter().any(|(_, l)| l == label);
+        let mut label = base.clone();
+        let mut n = 2;
+        while taken(&label) {
+            label = format!("{base}{n}");
+            n += 1;
+        }
+        people.push((party, label));
+    }
+
+    let rule = |pattern: String, label: &str| regex::Regex::new(&pattern).ok().map(|re| (re, label.to_string()));
+    let mut rules = Vec::new();
+    for (party, label) in &people {
+        if !party.email.is_empty() {
+            rules.extend(rule(format!("(?i){}", regex::escape(&party.email)), label));
+        }
+    }
+    rules.extend(rule(
+        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}".to_string(),
+        "[email]",
+    ));
+    let named = || people.iter().filter(|(p, _)| !p.name.contains('@'));
+    for (party, label) in named() {
+        let words: Vec<String> = name_parts(&party.name).map(regex::escape).collect();
+        if words.len() > 1 {
+            rules.extend(rule(format!(r"(?i)\b{}\b", words.join(r"\W+")), label));
+        }
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for (party, label) in named() {
+        for word in name_parts(&party.name).filter(|w| w.chars().count() >= 3) {
+            if !seen.contains(&word) {
+                seen.push(word);
+                rules.extend(rule(format!(r"\b{}\b", regex::escape(word)), label));
+            }
+        }
+    }
+    rules
+}
+
+/// The thread with its people taken out: each of the `parties` becomes their
+/// initials (numbered when two share them) in the headings, the subject, the
+/// text and the attachment names, and headings carry no address. Only people
+/// in `parties` are recognised — a name that appears just in the text stays.
+/// Pure.
+pub fn without_names(
+    read: &ThreadRead,
+    attachments: &HashMap<String, Vec<String>>,
+    parties: &[Party],
+) -> (ThreadRead, HashMap<String, Vec<String>>) {
+    let rules = name_rules(parties);
+    let scrub = |text: &str| {
+        rules.iter().fold(text.to_string(), |acc, (re, label)| {
+            re.replace_all(&acc, label.as_str()).into_owned()
+        })
+    };
+    let messages = read
+        .messages
+        .iter()
+        .map(|m| ReadMessage {
+            sender: scrub(if m.sender_email.is_empty() {
+                &m.sender
+            } else {
+                &m.sender_email
+            }),
+            sender_email: String::new(),
+            subject: scrub(&m.subject),
+            text: scrub(&m.text),
+            ..m.clone()
+        })
+        .collect();
+    let attachments = attachments
+        .iter()
+        .map(|(id, names)| (id.clone(), names.iter().map(|n| scrub(n)).collect()))
+        .collect();
+    (
+        ThreadRead {
+            messages,
+            omitted: read.omitted,
+        },
+        attachments,
+    )
 }
 
 // ── Loaders ─────────────────────────────────────────────────────────────────
@@ -317,8 +455,14 @@ pub fn thread_new_content(
 /// A whole thread as Markdown ([`render_thread_markdown`]), never cut: what
 /// the email menu copies for another app. A message whose body is not stored
 /// is read from its list preview and says so, so the copy never passes a
-/// preview off as the message.
-pub fn thread_markdown(db: &Database, account_id: &str, thread_id: &str) -> crate::models::error::Result<String> {
+/// preview off as the message. `nameless` takes the senders and recipients
+/// out ([`without_names`]).
+pub fn thread_markdown(
+    db: &Database,
+    account_id: &str,
+    thread_id: &str,
+    nameless: bool,
+) -> crate::models::error::Result<String> {
     let emails = db.get_thread(account_id, thread_id)?;
     if emails.is_empty() {
         return Err(crate::models::error::AppError::NotFound(format!(
@@ -342,6 +486,24 @@ pub fn thread_markdown(db: &Database, account_id: &str, thread_id: &str) -> crat
             m.text
                 .push_str("\n\n(preview only: the body of this message is not downloaded)");
         }
+    }
+    if nameless {
+        let parties: Vec<Party> = emails
+            .iter()
+            .flat_map(|e| {
+                let sender = Party {
+                    name: e.sender.clone(),
+                    email: e.sender_email.clone(),
+                };
+                let others = e.recipients.iter().chain(&e.cc).map(|raw| {
+                    let (name, email) = crate::util::email_addr::split_name_addr(raw);
+                    Party { name, email }
+                });
+                std::iter::once(sender).chain(others)
+            })
+            .collect();
+        let (read, attachments) = without_names(&read, &attachments, &parties);
+        return Ok(render_thread_markdown(&read, &attachments));
     }
     Ok(render_thread_markdown(&read, &attachments))
 }
@@ -623,7 +785,7 @@ mod tests {
             fixtures::REQUEST,
             fixtures::REPLY_NEW
         );
-        assert_eq!(thread_markdown(&db, "acct", "t1").unwrap(), expected);
+        assert_eq!(thread_markdown(&db, "acct", "t1", false).unwrap(), expected);
     }
 
     #[test]
@@ -697,6 +859,128 @@ mod tests {
         .unwrap();
     }
 
+    // ── markdown without names or addresses ──
+
+    fn party(name: &str, email: &str) -> Party {
+        Party {
+            name: name.into(),
+            email: email.into(),
+        }
+    }
+
+    fn read_from(position: usize, id: &str, sender: &str, email: &str, text: &str) -> ReadMessage {
+        ReadMessage {
+            sender: sender.into(),
+            sender_email: email.into(),
+            ..read_msg(position, id, text)
+        }
+    }
+
+    fn nameless(messages: Vec<ReadMessage>, parties: &[Party]) -> String {
+        let read = ThreadRead { messages, omitted: 0 };
+        let (read, attachments) = without_names(&read, &no_attachments(), parties);
+        render_thread_markdown(&read, &attachments)
+    }
+
+    #[test]
+    fn a_nameless_heading_carries_initials_and_no_address() {
+        let text = nameless(
+            vec![read_from(1, "e1", "Ada Example", "ada@example.com", "hello")],
+            &[party("Ada Example", "ada@example.com")],
+        );
+        assert!(text.contains("\n## 1. AE — 1970-01-01 00:01 UTC\n"), "{text}");
+    }
+
+    #[test]
+    fn names_and_addresses_in_the_body_become_initials() {
+        let text = nameless(
+            vec![read_from(
+                1,
+                "e1",
+                "Ada Example",
+                "ada@example.com",
+                "Hi Bob, I am Ada Example. Write to Ada@Example.com or to bob@example.org.",
+            )],
+            &[
+                party("Ada Example", "ada@example.com"),
+                party("Bob Stone", "bob@example.org"),
+            ],
+        );
+        assert!(text.contains("Hi BS, I am AE. Write to AE or to BS."), "{text}");
+    }
+
+    #[test]
+    fn an_address_of_someone_outside_the_thread_is_dropped() {
+        let text = nameless(
+            vec![read_from(
+                1,
+                "e1",
+                "Ada Example",
+                "ada@example.com",
+                "ask carol@example.net",
+            )],
+            &[party("Ada Example", "ada@example.com")],
+        );
+        assert!(text.contains("ask [email]"), "{text}");
+    }
+
+    #[test]
+    fn two_people_with_the_same_initials_stay_apart() {
+        let text = nameless(
+            vec![
+                read_from(1, "e1", "Ada Example", "ada@example.com", "one"),
+                read_from(2, "e2", "Alan Evans", "alan@example.com", "two"),
+            ],
+            &[
+                party("Ada Example", "ada@example.com"),
+                party("Alan Evans", "alan@example.com"),
+            ],
+        );
+        assert!(text.contains("## 1. AE — "), "{text}");
+        assert!(text.contains("## 2. AE2 — "), "{text}");
+    }
+
+    #[test]
+    fn a_sender_without_a_name_gets_initials_from_the_address() {
+        let text = nameless(
+            vec![read_from(1, "e1", "", "dana.lopez@example.com", "hello")],
+            &[party("", "dana.lopez@example.com")],
+        );
+        assert!(text.contains("## 1. DL — "), "{text}");
+    }
+
+    #[test]
+    fn the_subject_and_attachment_names_lose_names_too() {
+        let read = ThreadRead {
+            messages: vec![ReadMessage {
+                subject: "Feedback from Ada Example".into(),
+                ..read_from(1, "e1", "Ada Example", "ada@example.com", "hello")
+            }],
+            omitted: 0,
+        };
+        let attachments = HashMap::from([("e1".to_string(), vec!["Ada-notes.pdf".to_string()])]);
+        let (read, attachments) = without_names(&read, &attachments, &[party("Ada Example", "ada@example.com")]);
+        let text = render_thread_markdown(&read, &attachments);
+        assert!(text.starts_with("# Feedback from AE\n"), "{text}");
+        assert!(text.contains("Attachments: AE-notes.pdf"), "{text}");
+    }
+
+    #[test]
+    fn a_nameless_thread_markdown_names_nobody_from_its_headers() {
+        let db = Database::new_for_testing().unwrap();
+        seed_message(&db, "acct", "e1", 60, "Hi Bob, Ana here. Reply to ana@example.com.");
+        db.connection()
+            .execute(
+                "UPDATE emails SET recipients_json = ?1 WHERE id = 'e1'",
+                rusqlite::params![r#"["Bob Stone <bob@example.com>"]"#],
+            )
+            .unwrap();
+        let text = thread_markdown(&db, "acct", "long", true).unwrap();
+        assert!(text.contains("## 1. A — "), "{text}");
+        assert!(text.contains("Hi BS, A here. Reply to A."), "{text}");
+        assert!(!text.contains("example.com"), "{text}");
+    }
+
     #[test]
     fn a_long_thread_is_never_cut() {
         let db = Database::new_for_testing().unwrap();
@@ -704,7 +988,7 @@ mod tests {
             let body = format!("Entry {i} of the changelog reads as follows. ").repeat(45);
             seed_message(&db, "acct", &format!("m{i:02}"), 100 + i, &body);
         }
-        let text = thread_markdown(&db, "acct", "long").unwrap();
+        let text = thread_markdown(&db, "acct", "long", false).unwrap();
         assert!(text.contains("\n40 messages\n"), "missing count");
         assert!(text.contains("\n## 1. "), "first message dropped");
         assert!(text.contains("\n## 40. "), "last message dropped");
@@ -718,7 +1002,7 @@ mod tests {
         let db = Database::new_for_testing().unwrap();
         seed_message(&db, "acct", "m1", 100, "The release notes are attached for review.");
         seed_message(&db, "acct", "m2", 200, "");
-        let text = thread_markdown(&db, "acct", "long").unwrap();
+        let text = thread_markdown(&db, "acct", "long", false).unwrap();
         assert!(
             text.ends_with("UTC\n\nsnip\n\n(preview only: the body of this message is not downloaded)\n"),
             "{text}"
@@ -732,7 +1016,7 @@ mod tests {
         fixtures::seed_quoting_thread(&db);
         db.insert_email_attachment_meta("e2", "acct", "att-1", "budget.pdf", "application/pdf", 10)
             .unwrap();
-        let text = thread_markdown(&db, "acct", "t1").unwrap();
+        let text = thread_markdown(&db, "acct", "t1", false).unwrap();
         assert!(
             text.ends_with(&format!("{}\n\nAttachments: budget.pdf\n", fixtures::REPLY_NEW)),
             "{text}"
@@ -743,7 +1027,7 @@ mod tests {
     fn thread_markdown_errors_for_an_unknown_thread() {
         let db = Database::new_for_testing().unwrap();
         fixtures::seed_quoting_thread(&db);
-        let err = thread_markdown(&db, "acct", "t-missing").expect_err("no such thread");
+        let err = thread_markdown(&db, "acct", "t-missing", false).expect_err("no such thread");
         assert!(matches!(err, crate::models::error::AppError::NotFound(_)), "{err:?}");
     }
 
@@ -752,7 +1036,7 @@ mod tests {
         let db = Database::new_for_testing().unwrap();
         fixtures::seed_quoting_thread(&db);
         seed_message(&db, "other", "o1", 100, "Nothing to see.");
-        let err = thread_markdown(&db, "other", "t1").expect_err("another account's thread");
+        let err = thread_markdown(&db, "other", "t1", false).expect_err("another account's thread");
         assert!(matches!(err, crate::models::error::AppError::NotFound(_)), "{err:?}");
     }
 }

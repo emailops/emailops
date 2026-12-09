@@ -1,4 +1,4 @@
-// "Copy thread as Markdown" hands the row's whole thread to the clipboard so
+// "Copy to Markdown" hands the row's whole thread to the clipboard so
 // it can be pasted into another app, and says so only when the copy happened.
 
 import { act } from 'react';
@@ -66,14 +66,12 @@ afterEach(() => {
   container.remove();
 });
 
-async function copyThread() {
+async function copyThread(label = 'inbox:emailRow.copyThreadMarkdown') {
   act(() => root.render(<EmailActionsMenu email={feedback} onStatus={onStatus} />));
   act(() => container.querySelector<HTMLButtonElement>('[aria-label="inbox:emailRow.moreActions"]')?.click());
   // The open menu is portalled to the document body.
-  const item = Array.from(document.querySelectorAll('button')).find((b) =>
-    b.textContent?.includes('inbox:emailRow.copyThreadMarkdown'),
-  );
-  if (!item) throw new Error('menu item "copyThreadMarkdown" not found');
+  const item = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === label);
+  if (!item) throw new Error(`menu item "${label}" not found`);
   await act(async () => item.click());
 }
 
@@ -81,7 +79,15 @@ describe('EmailActionsMenu copy thread as Markdown', () => {
   it('copies the whole thread of the row account', async () => {
     vi.mocked(api.getThreadMarkdown).mockResolvedValue(MARKDOWN);
     await copyThread();
-    expect(api.getThreadMarkdown).toHaveBeenCalledWith('acc-2', 't1');
+    expect(api.getThreadMarkdown).toHaveBeenCalledWith('acc-2', 't1', false);
+    expect(written).toEqual([MARKDOWN]);
+    expect(onStatus).toHaveBeenLastCalledWith('inbox:emailRow.threadCopied');
+  });
+
+  it('copies the thread without names from its own item', async () => {
+    vi.mocked(api.getThreadMarkdown).mockResolvedValue(MARKDOWN);
+    await copyThread('inbox:emailRow.copyThreadMarkdownNameless');
+    expect(api.getThreadMarkdown).toHaveBeenCalledWith('acc-2', 't1', true);
     expect(written).toEqual([MARKDOWN]);
     expect(onStatus).toHaveBeenLastCalledWith('inbox:emailRow.threadCopied');
   });
