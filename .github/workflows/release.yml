@@ -174,7 +174,7 @@ jobs:
           # them is an accident of the image, not a guarantee — and now that
           # this job is pinned to a specific image, an image that happens to
           # omit one would fail the build with a confusing downstream error.
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev cmake libclang-dev xdg-utils ${{ matrix.libfuse }}
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev cmake libclang-dev xdg-utils ${{ matrix.libfuse }}
 
       # Vulkan SDK provides the headers/loader and the glslc shader compiler
       # that ggml's Vulkan backend needs at *build* time. Only the runtime
@@ -461,11 +461,18 @@ jobs:
       # Windows runner — it presented identically to a genuine parallel-write
       # race (same MSVC error text) but persisted even after forcing the
       # build fully serial (CMAKE_BUILD_PARALLEL_LEVEL=1), which a real race
-      # could not survive. Exclude the whole checkout before any compiling
-      # starts.
-      - name: Exclude workspace from Windows Defender
+      # could not survive. Also pin CARGO_TARGET_DIR to `<workspace-drive>/ct`
+      # before rust-cache so both Swatinem/rust-cache and scripts/build_platform.sh
+      # share the exact same short build directory (and exclude it from Defender).
+      - name: Configure Windows build directory and Defender exclusions
         shell: pwsh
-        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE"
+        run: |
+          $drive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
+          $targetDir = "$drive/ct"
+          $targetWin = "$drive\ct"
+          New-Item -ItemType Directory -Force -Path $targetWin | Out-Null
+          "CARGO_TARGET_DIR=$targetDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $targetWin, "$env:USERPROFILE\.cargo"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -478,10 +485,12 @@ jobs:
           toolchain: 1.99.1
           targets: x86_64-pc-windows-msvc
 
-      # Same keys as before the job split, so the warm caches carry over.
+      # Same keys as before the job split; workspaces clamps to `<drive>:\ct`
+      # via path.join so Swatinem/rust-cache caches the short CARGO_TARGET_DIR
+      # that scripts/build_platform.sh compiles into.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: src-tauri
+          workspaces: src-tauri -> ../../../../../../../../ct
           key: ${{ matrix.variant == 'cuda' && 'release-windows-cuda' || 'release-windows-2022' }}
           save-if: ${{ !inputs.dry_run }}
 

@@ -49,3 +49,12 @@ def test_unknown_phase_is_rejected():
     result = _run("windows", PHASE="sign")
     assert result.returncode == 2
     assert "unknown PHASE" in result.stderr
+
+
+@pytest.mark.parametrize("script_name", ["build_platform.sh", "verify_platform.sh", "dist_platform.sh"])
+def test_windows_scripts_respect_caller_cargo_target_dir(script_name):
+    text = (SCRIPT.parent / script_name).read_text()
+    assert 'export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-C:/ct}"' in text, (
+        f"{script_name} must preserve an externally-set CARGO_TARGET_DIR (needed for CI rust-cache)"
+    )
+

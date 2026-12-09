@@ -29,9 +29,20 @@ on:
   # against any branch, without paying for it on every pull request.
   workflow_dispatch:
 
+# Cancel superseded in-flight runs when a new commit is pushed to a PR branch,
+# without ever cancelling pushes to main or manual dispatches.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # Swatinem/rust-cache discards target/<profile>/incremental/ on save, so
+  # src-tauri/.cargo/config.toml's `incremental = true` (meant for local dev)
+  # can never hit in CI and only burns CPU + Windows NTFS I/O writing throwaway
+  # dep-graph files.
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   lint-frontend:
@@ -60,6 +71,11 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      # Fail fast on formatting issues before spending time on cache restore,
+      # apt packages or Clippy.
+      - name: Rustfmt
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
@@ -67,7 +83,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev
 
       # tauri-build validates bundle.resources at cargo-check time. The bundled
       # Nomic GGUF is gitignored (fetched on demand by `make fetch-bundled-models`).
@@ -80,7 +96,8 @@ jobs:
 
       - name: Clippy
         # `--tests` covers test code too, so unwrap/expect rules and
-        # other lints don't silently regress in test files.
+        # other lints don't silently regress in test files. Also covers every
+        # target a plain `cargo check --no-default-features` would check.
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --tests -- -D warnings
 
       # The step above builds without `desktop`, which compiles out `commands/`
@@ -89,12 +106,6 @@ jobs:
       # big enough to overflow Windows' 1 MB main thread, as v0.6.10 did.
       - name: Clippy (desktop)
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --no-default-features --features desktop --tests -- -D warnings
-
-      - name: Rustfmt
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-
-      - name: Check
-        run: cargo check --manifest-path src-tauri/Cargo.toml --no-default-features
 
       # `make cli-fast` builds the CLI without `eval`, which compiles the
       # `cli/eval.rs` stub instead of the harness; no other step builds it, so
@@ -105,7 +116,9 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
-    needs: [lint-frontend, lint-backend]
+    env:
+      # Faster linking of debug test binaries on Linux; never used for release bundles.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -118,7 +131,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev mold
 
       # See lint-backend job for rationale.
       - name: Placeholder bundled model (skip download on Linux CI)
@@ -126,14 +139,13 @@ jobs:
           mkdir -p src-tauri/resources/models
           touch src-tauri/resources/models/nomic-embed-text-v1.5-q4_k_m.gguf
 
-      - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features
-
-      # Tauri spawns command futures on the main thread, 1 MB on Windows. The
-      # budget test measures every registered command's future and needs
-      # `desktop`, which the run above leaves out.
-      - name: Command future budget (desktop)
-        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features desktop --lib command_future_budget
+      # Run the full Rust test suite WITH `desktop` in a single compile+link so
+      # `commands/` and the `command_future_budget` guard (1 MB Windows main
+      # thread budget) are exercised without compiling the crate twice. The
+      # headless `--no-default-features` tests run on every PR in `test-windows`
+      # and are linted in `lint-backend`.
+      - name: Rust tests (desktop)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features desktop
 
   # The highest-value job in this file. Everything else runs on a Unix host,
   # where `std::os::unix` imports and unix-only crate APIs compile fine — this
@@ -145,6 +157,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Exclude workspace and Cargo from Windows Defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo"
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -192,6 +208,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Exclude workspace and Cargo from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo"
+
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
@@ -205,7 +226,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev cmake
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev cmake
 
       # MSVC and CMake are preinstalled on windows-latest; this only asserts it.
       - name: Verify toolchain (Windows)
@@ -234,8 +255,13 @@ jobs:
   bundle:
     name: Bundle (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
-    needs: [lint-frontend, test]
     timeout-minutes: 45
+    env:
+      # PR bundle jobs validate packaging config, resource staging and linkage;
+      # shipped optimized binaries are built by release.yml. Skipping -O3 LLVM
+      # optimization cuts the single-crate `emailops` compile from ~3-5 min down
+      # to ~30-60s while keeping `debug_assertions = false`.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -252,6 +278,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # scripts/build_platform.sh redirects Windows builds to a short target dir
+      # so nested CMake paths stay under 250 chars. Setting CARGO_TARGET_DIR here
+      # before rust-cache (and pointing rust-cache's `workspaces` at the same
+      # `<drive>:\ct` directory) ensures Windows bundle builds actually hit and
+      # save their compiled Rust cache instead of cold-compiling on every run.
+      - name: Configure Windows build directory and Defender exclusions
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $drive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
+          $targetDir = "$drive/ct"
+          $targetWin = "$drive\ct"
+          New-Item -ItemType Directory -Force -Path $targetWin | Out-Null
+          "CARGO_TARGET_DIR=$targetDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $targetWin, "$env:USERPROFILE\.cargo"
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
@@ -263,16 +305,31 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: src-tauri
+          # Swatinem/rust-cache resolves target via `path.join(root, target)`.
+          # On Windows, walking up past the drive root clamps at `<drive>:\ct`,
+          # matching CARGO_TARGET_DIR exported above regardless of checkout depth.
+          workspaces: ${{ runner.os == 'Windows' && 'src-tauri -> ../../../../../../../../ct' || 'src-tauri' }}
           key: bundle-${{ matrix.platform }}
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
 
       - run: npm ci
+
+      # PR bundles build with NO_DEFAULT_FEATURES=1 (no embedded llama.cpp), so
+      # the binary cannot load the 80 MB Nomic GGUF. Staging a tiny placeholder
+      # skips the HuggingFace download in fetch_bundled_models.sh and avoids
+      # compressing 80 MB of incompressible weights into .deb/.AppImage/.msi/NSIS
+      # on every PR (~60-80s saved per platform). release.yml still downloads
+      # and SHA-256 verifies the real model.
+      - name: Placeholder bundled model (skip download on PR bundle)
+        shell: bash
+        run: |
+          mkdir -p src-tauri/resources/models
+          printf 'ci-placeholder\n' > src-tauri/resources/models/nomic-embed-text-v1.5-q4_k_m.gguf
 
       # Invoke the same Makefile targets developers run locally, so CI and
       # local builds cannot drift apart. They require a POSIX shell, which is
@@ -312,13 +369,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-
+      # Download the official static musl release binary and verify its SHA-256
+      # instead of compiling cargo-audit from source (~140s) on every run.
       - name: Install cargo-audit
-        run: cargo install cargo-audit
+        run: |
+          CARGO_AUDIT_VERSION=0.23.0
+          CARGO_AUDIT_SHA256=4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+          TARBALL="cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}.tgz"
+          curl -fsSL -o "/tmp/${TARBALL}" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v${CARGO_AUDIT_VERSION}/${TARBALL}"
+          echo "${CARGO_AUDIT_SHA256}  /tmp/${TARBALL}" | sha256sum --check --strict
+          sudo tar -xzf "/tmp/${TARBALL}" -C /usr/local/bin --strip-components=1 \
+            "cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}/cargo-audit"
+          rm -f "/tmp/${TARBALL}"
+          cargo-audit audit --version
 
       - name: Audit Rust dependencies
-        run: cargo audit --file src-tauri/Cargo.lock
+        run: cargo-audit audit --file src-tauri/Cargo.lock
 
   secrets:
     name: Secret Scan

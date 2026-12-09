@@ -107,3 +107,38 @@ def test_every_job_builds_with_one_pinned_rust_release():
 def test_dry_runs_never_save_the_rust_cache():
     unscoped = [name for name, step in _steps("Swatinem/rust-cache@") if step.get("with", {}).get("save-if") != "${{ !inputs.dry_run }}"]
     assert unscoped == []
+
+
+def test_windows_compile_caches_its_short_cargo_target_dir():
+    steps = _jobs()["windows-compile"]["steps"]
+    env_idx = next(
+        (i for i, s in enumerate(steps) if "CARGO_TARGET_DIR=" in s.get("run", "")),
+        None,
+    )
+    cache_idx = next(
+        (i for i, s in enumerate(steps) if s.get("uses", "").startswith("Swatinem/rust-cache@")),
+        None,
+    )
+    assert env_idx is not None, "windows-compile must export CARGO_TARGET_DIR before rust-cache"
+    assert cache_idx is not None
+    assert env_idx < cache_idx, "CARGO_TARGET_DIR must be exported BEFORE Swatinem/rust-cache runs"
+
+    workspaces = steps[cache_idx].get("with", {}).get("workspaces", "")
+    assert "ct" in workspaces, "windows-compile rust-cache workspaces must point at the short /ct target dir"
+    assert "$targetWin" in steps[env_idx].get("run", "") or "CARGO_TARGET_DIR" in steps[env_idx].get("run", "")
+
+
+def test_release_workflow_keeps_full_optimization_and_real_bundled_model():
+    workflow = _workflow()
+    top_env = workflow.get("env", {})
+    assert "CARGO_PROFILE_RELEASE_OPT_LEVEL" not in top_env
+    for name, job in _jobs().items():
+        assert "CARGO_PROFILE_RELEASE_OPT_LEVEL" not in job.get("env", {}), (
+            f"release job {name} must ship full release optimization"
+        )
+        for step in job.get("steps", []):
+            assert "CARGO_PROFILE_RELEASE_OPT_LEVEL" not in step.get("env", {})
+            assert "nomic-embed-text-v1.5-q4_k_m.gguf" not in step.get("run", ""), (
+                f"release job {name} must never substitute a placeholder bundled model"
+            )
+

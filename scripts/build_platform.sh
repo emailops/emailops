@@ -90,8 +90,11 @@ esac
 # controls where cargo (and everything nested under it) puts its build output,
 # and that's the overwhelming majority of the path length — point it at a
 # short, fixed location instead of the default `target/` under the checkout.
+# Respect a caller-supplied CARGO_TARGET_DIR (CI sets `<workspace-drive>/ct`
+# before `Swatinem/rust-cache` so the cache action and Cargo point at the exact
+# same short directory; local Windows runs default to `C:/ct`).
 if [ "$PLATFORM" = "windows" ]; then
-  export CARGO_TARGET_DIR="C:/ct"
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-C:/ct}"
 fi
 TARGET_DIR="${CARGO_TARGET_DIR:-src-tauri/target}"
 

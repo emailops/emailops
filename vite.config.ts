@@ -13,6 +13,10 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // Keep per-file isolation while reusing the jsdom environment once per
+    // worker instead of constructing it from scratch for every test file
+    // (~69% of CI frontend test time was pure jsdom boot overhead).
+    pool: 'vmThreads',
     globals: true,
     // Never pick up test files from agent worktrees under .claude/ — they
     // duplicate src/ against a different node_modules (two React copies →
