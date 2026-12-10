@@ -48,6 +48,22 @@
   text: "<p>Estimado cliente,</p><p>Su suscripción se renovará <b>automáticamente</b> el próximo mes. Puede cancelar en cualquier momento desde su cuenta.</p>"
   expected_language: es
 
+- id: detect_zh_invoice
+  kind: detect
+  text: "您好，附件是上个月的发票，请查收。如有任何问题，请随时与我们联系。谢谢！"
+  expected_language: zh
+
+- id: translate_es_to_chinese
+  kind: translate
+  text: "Hola Lin, la reunión del proyecto 4821 se mueve al jueves a las 15:00. El orden del día está en https://example.com/agenda-4821."
+  target: zh
+  expect_contains:
+    - "4821"
+    - "15:00"
+    - "https://example.com/agenda-4821"
+  expect_not_contains:
+    - "reunión del proyecto"
+
 - id: translate_es_to_english
   kind: translate
   text: "Hola Marta, te adjunto el informe mensual de rendimiento. El enlace directo es https://example.com/reporte-42. Un saludo, Ulises."
