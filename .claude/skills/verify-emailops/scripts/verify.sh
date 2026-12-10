@@ -32,6 +32,11 @@ die() { echo "verify: $*" >&2; exit 1; }
 need_run() {
   RUN_DIR="${VERIFY_RUN_DIR:-$(readlink "$CURRENT" 2>/dev/null || true)}"
   [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ] || die "no active run (run 'verify.sh launch' first, or set VERIFY_RUN_DIR)"
+  # The run's own instance, whatever the caller's env says: following a restarted app by the default
+  # data dir would adopt (and `cleanup` would kill) another instance, such as a `make verify` sweep.
+  [ -s "$RUN_DIR/data_dir" ] && DATA_DIR="$(cat "$RUN_DIR/data_dir")"
+  [ -s "$RUN_DIR/port" ] && PORT="$(cat "$RUN_DIR/port")"
+  [ -s "$RUN_DIR/wd_port" ] && WD_PORT="$(cat "$RUN_DIR/wd_port")"
   APP_PID="$(cat "$RUN_DIR/app.pid" 2>/dev/null || true)"
   WIN_ID="$(cat "$RUN_DIR/window.id" 2>/dev/null || true)"
   # `tauri dev` restarts the app whenever a Rust file changes; follow the new pid.
@@ -143,7 +148,7 @@ cmd_doctor() {
   check "app has $DATA_DIR/emailops.db open"               "app_has_file $APP_PID '$DATA_DIR/emailops.db'"
   check "app does NOT have the production DB open"         "! app_has_file $APP_PID '$PROD_DB'"
   check "port $PORT has a listener"                        "[ -n \"\$(port_listener)\" ]"
-  check "WebDriver server answers on $WD_PORT"          "node '$WD' status >/dev/null 2>&1"
+  check "WebDriver server answers on $WD_PORT"          "TAURI_WEBDRIVER_PORT='$WD_PORT' node '$WD' status >/dev/null 2>&1"
   check "cua-driver daemon running"                        "(cua-driver status 2>&1 || true) | grep -q running"
   check "cua-driver has Accessibility + Screen Recording"  "cua-driver check_permissions '{\"prompt\":false}' 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get(\"accessibility\") and d.get(\"screen_recording\") else 1)'"
   check "window ${WIN_ID:-?} still listed for pid"         "cua-driver list_windows '{\"pid\":$APP_PID}' 2>/dev/null | grep -q '\"window_id\": *$WIN_ID'"
