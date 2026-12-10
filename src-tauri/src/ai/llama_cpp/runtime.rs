@@ -807,14 +807,14 @@ impl LlamaCppRuntime {
             return Ok(m.clone());
         }
 
-        let path = self.chat_model_path.clone().ok_or_else(|| {
-            AppError::AiError("No chat model configured. Use the AI settings to download a model.".to_string())
-        })?;
+        let path = self
+            .chat_model_path
+            .clone()
+            .ok_or_else(|| AppError::AiModelNotReady { model: String::new() })?;
         if !path.exists() {
-            return Err(AppError::AiError(format!(
-                "Chat model file not found: {}. Download the model first.",
-                path.display()
-            )));
+            return Err(AppError::AiModelNotReady {
+                model: chat_model_name(&path),
+            });
         }
 
         crate::services::logger::log(
@@ -1658,6 +1658,15 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// Name of the chat model a `<id>.gguf` path stands for: the catalog's display
+/// name, or the file's id for a model outside the catalog.
+fn chat_model_name(path: &std::path::Path) -> String {
+    let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    crate::ai::model_catalog::find(id)
+        .map(|m| m.display_name.to_string())
+        .unwrap_or_else(|| id.to_string())
+}
+
 // ── Message conversion / tool-call extraction ────────────────────────────────
 
 /// Convert our provider-neutral `AiMessage` representation into the typed
@@ -1872,6 +1881,47 @@ mod tests {
         assert!(rt.is_embed_ready());
         let rt = LlamaCppRuntime::new(Some(embed), Some(missing));
         assert!(!rt.is_embed_ready());
+    }
+
+    /// A chat model that is still downloading (or was never downloaded) is a
+    /// typed "not ready" error naming the model, so callers can wait for it
+    /// instead of reporting a generic AI failure.
+    #[tokio::test]
+    async fn a_missing_chat_model_file_is_not_ready_with_its_catalog_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = LlamaCppRuntime::new(Some(dir.path().join("qwen3.5-9b-q4_k_m.gguf")), None);
+
+        let err = rt.get_chat_model().await.err().expect("missing file must fail");
+
+        assert!(
+            matches!(&err, AppError::AiModelNotReady { model } if model == "Qwen 3.5 9B"),
+            "got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_chat_model_outside_the_catalog_is_named_by_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = LlamaCppRuntime::new(Some(dir.path().join("my-own-model.gguf")), None);
+
+        let err = rt.get_chat_model().await.err().expect("missing file must fail");
+
+        assert!(
+            matches!(&err, AppError::AiModelNotReady { model } if model == "my-own-model"),
+            "got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_configured_chat_model_is_not_ready_without_a_name() {
+        let rt = LlamaCppRuntime::new(None, None);
+
+        let err = rt.get_chat_model().await.err().expect("no model must fail");
+
+        assert!(
+            matches!(&err, AppError::AiModelNotReady { model } if model.is_empty()),
+            "got {err:?}"
+        );
     }
 
     /// A generation longer than the keep-alive used to be evicted mid-reply:

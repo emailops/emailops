@@ -19,7 +19,6 @@
   "ai": {
     "disabled": "L'IA est désactivée. Activez-la dans les Paramètres.",
     "providerUnreachable": "Impossible de contacter le fournisseur d'IA.",
-    "modelMissing": "Le modèle sélectionné n'est pas disponible.",
     "rateLimited": "Le fournisseur d'IA a limité la requête.",
     "contextTooLong": "Le message dépasse la fenêtre de contexte du modèle."
   },
@@ -53,6 +52,7 @@
     "invalid_input": "Entrée invalide : {{detail}}",
     "ai": "Erreur d'IA : {{detail}}",
     "ai_disabled": "L'IA est désactivée. Activez-la dans les Paramètres.",
+    "ai_model_not_ready": "L'IA n'est pas encore prête : le modèle de chat est en cours de téléchargement ou n'a pas été téléchargé. Suivez la progression dans la barre d'état.",
     "ai_data_policy": "Le modèle {{model}} n'est pas disponible avec la politique de données d'EmailOps. Choisissez un autre modèle dans Paramètres → IA.",
     "ai_context_exceeded": "La requête est plus longue que la fenêtre de contexte avec laquelle le modèle est chargé. Chargez le modèle avec plus de contexte sur le serveur, ou réduisez la fenêtre de contexte dans Paramètres → IA.",
     "io": "Erreur de fichier. Consultez le panneau de sortie.",
