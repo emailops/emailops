@@ -1760,6 +1760,82 @@ mod schema_parity_tests {
         assert!(after.iter().any(|t| t == "vec_help_docs"));
     }
 
+    /// V047: a v0.7.0 database (V046) indexed mail and memory facts without
+    /// an explicit FTS rowid, so after deletes and re-inserts its FTS rowids
+    /// no longer match the parent rows. The migration re-aligns them before
+    /// the rowid-keyed delete triggers take over; otherwise deleting one email
+    /// would leave its text searchable or remove another email's index row.
+    #[test]
+    fn v047_realigns_fts_rowids_of_a_database_upgraded_from_v046() {
+        // Registers sqlite-vec for the raw connection below (vec0 tables).
+        Database::new_for_testing().expect("create test db");
+        let mut conn = Connection::open_in_memory().expect("open");
+        embedded::migrations::runner()
+            .set_target(refinery::Target::Version(46))
+            .run(&mut conn)
+            .expect("migrate to V046");
+        conn.execute_batch(
+            "INSERT INTO accounts (id, provider, email, name, created_at) VALUES ('acc', 'imap', 'a@x.example', '', 0);
+             INSERT INTO emails (id, account_id, thread_id, subject, sender, sender_email, recipients_json, snippet, timestamp, created_at) VALUES
+               ('e1', 'acc', 't1', 's1', 'S', 's@x.example', '[]', '', 1, 1),
+               ('e2', 'acc', 't2', 's2', 'S', 's@x.example', '[]', '', 2, 2),
+               ('e3', 'acc', 't3', 's3', 'S', 's@x.example', '[]', '', 3, 3);
+             -- The v0.7.0 writers: no rowid, in an order that differs from the parents',
+             -- plus the row of an email that is gone.
+             INSERT INTO emails_fts (email_id, subject, sender, body) VALUES
+               ('e3', 's3', 'S', 'gamma_token'),
+               ('gone', 'old', 'S', 'orphan_token'),
+               ('e1', 's1', 'S', 'alpha_token'),
+               ('e2', 's2', 'S', 'beta_token');
+             INSERT INTO memory_facts (id, account_id, subject_kind, subject_key, fact, created_at, updated_at) VALUES
+               ('f1', 'acc', 'contact', 'k1', 'fact one', 1, 1),
+               ('f2', 'acc', 'contact', 'k2', 'fact two', 2, 2);
+             INSERT INTO memory_facts_fts (fact_id, fact, subject_key) VALUES
+               ('f2', 'delta_token', 'k2'),
+               ('f1', 'epsilon_token', 'k1');",
+        )
+        .expect("seed a v0.7.0-shaped database");
+        let misaligned = |conn: &Connection| -> i64 {
+            conn.query_row(
+                "SELECT (SELECT COUNT(*) FROM emails_fts f LEFT JOIN emails e ON e.rowid = f.rowid AND e.id = f.email_id WHERE e.rowid IS NULL)
+                      + (SELECT COUNT(*) FROM memory_facts_fts f LEFT JOIN memory_facts m ON m.rowid = f.rowid AND m.id = f.fact_id WHERE m.rowid IS NULL)",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count misaligned rows")
+        };
+        assert!(misaligned(&conn) > 0, "the fixture must start misaligned");
+
+        embedded::migrations::runner()
+            .run(&mut conn)
+            .expect("migrate to latest");
+
+        assert_eq!(misaligned(&conn), 0, "every FTS row must sit on its parent's rowid");
+        let fts_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM emails_fts", [], |r| r.get(0))
+            .expect("count fts");
+        assert_eq!(fts_rows, 3, "the orphan row of a deleted email is dropped");
+
+        conn.execute("DELETE FROM emails WHERE id = 'e1'", [])
+            .expect("delete e1");
+        conn.execute("DELETE FROM memory_facts WHERE id = 'f2'", [])
+            .expect("delete f2");
+        let hits = |conn: &Connection, sql: &str, term: &str| -> i64 {
+            conn.query_row(sql, [term], |r| r.get(0)).expect("match")
+        };
+        let mail = "SELECT COUNT(*) FROM emails_fts WHERE emails_fts MATCH ?1";
+        let facts = "SELECT COUNT(*) FROM memory_facts_fts WHERE memory_facts_fts MATCH ?1";
+        assert_eq!(hits(&conn, mail, "alpha_token"), 0, "a deleted email leaves the index");
+        assert_eq!(hits(&conn, mail, "beta_token"), 1, "the other emails stay searchable");
+        assert_eq!(hits(&conn, mail, "gamma_token"), 1, "the other emails stay searchable");
+        assert_eq!(hits(&conn, facts, "delta_token"), 0, "a deleted fact leaves the index");
+        assert_eq!(
+            hits(&conn, facts, "epsilon_token"),
+            1,
+            "the other fact stays searchable"
+        );
+    }
+
     #[test]
     fn fts_delete_triggers_use_synced_rowid_and_clean_up_rows() {
         let db = Database::new_for_testing().expect("create test db");
