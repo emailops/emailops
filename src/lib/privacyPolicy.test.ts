@@ -11,4 +11,8 @@ describe('privacyPolicyUrl', () => {
   ] as const)('maps %s to its localized policy page', (language, url) => {
     expect(privacyPolicyUrl(language)).toBe(url);
   });
+
+  it('maps zh to the English page until a Chinese policy is published', () => {
+    expect(privacyPolicyUrl('zh')).toBe('https://getemailops.com/en/privacy/');
+  });
 });

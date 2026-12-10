@@ -17,7 +17,6 @@
   "generatingDraft": "正在生成草稿…",
   "openInTab": "在标签页中打开",
   "attachFiles": "添加附件",
-  "attachFromDraftHint": "此草稿的附件是通过命令行添加的——请先移除它们，才能在此添加新文件",
   "sameDomain": "同域名",
   "yourReply": "你的回复",
   "body": "正文",
@@ -37,7 +36,7 @@
   "discardHint": "此操作无法撤销。",
   "closeWithFiles": {
     "title": "关闭并丢弃附件？",
-    "body": "正文会保留在草稿中，但附件不会随之保存。",
+    "body": "正文会保留在草稿中，但仍在添加中的文件或来自 EO Docs 的文档不会随之保存。",
     "keep": "继续编辑"
   },
   "attachFile": "添加附件",
@@ -45,9 +44,20 @@
   "insertLink": "插入链接",
   "linkPrompt": "输入网址",
   "font": "字体",
-  "defaultFont": "默认字体",
+  "defaultFont": "字体",
   "fontSize": "字号",
-  "defaultFontSize": "默认字号",
+  "defaultFontSize": "字号",
+  "textColor": "文字颜色",
+  "defaultColor": "颜色",
+  "colors": {
+    "grey": "灰色",
+    "red": "红色",
+    "orange": "橙色",
+    "green": "绿色",
+    "blue": "蓝色",
+    "purple": "紫色"
+  },
+  "clearFormatting": "清除格式",
   "showCc": "添加抄送",
   "showBcc": "添加密送",
   "minimize": "最小化",
@@ -66,7 +76,7 @@
     "generate": "用 AI 生成",
     "generating": "正在生成…",
     "generatingLong": "正在生成草稿…正在检索相似的会话",
-    "newTitle": "根据收件人、主题和你已输入的备注，用 AI 起草这封邮件",
+    "newTitle": "根据收件人、主题、你的指示和你已写的内容，用 AI 起草这封邮件。需要先填写收件人和主题。",
     "rewrite": "改写",
     "shorten": "缩短",
     "expand": "加长",
@@ -74,8 +84,15 @@
     "toneFormal": "正式",
     "toneCasual": "随意",
     "toneFriendly": "亲切",
-    "instructionPlaceholder": "告诉 AI 想说什么（可选），例如：接受，但提议周四",
-    "regenerate": "重新生成"
+    "instructionPlaceholder": "给 AI 的指示，不会发送（可选），例如：接受，但提议周四",
+    "regenerate": "重新生成",
+    "polish": "润色",
+    "polishing": "正在润色…",
+    "polishTitle": "按指示修改你的草稿，保留其中的事实和意思",
+    "polishNeedsDraft": "先写点内容，再进行润色",
+    "polishDropsLinks": "润色只处理纯文本，会丢失这份草稿中的链接和图片",
+    "failed": "AI 未能完成：{{error}}。你的文本没有改动。",
+    "timedOut": "AI 响应时间过长。你的文本没有改动，请重试。"
   },
   "feedback": {
     "general": {
@@ -178,5 +195,14 @@
     "sending": "正在发送…"
   },
   "attachFromComputer": "从本机",
-  "attachFromEoDocs": "从 EO 文档"
+  "attachFromEoDocs": "从 EO 文档",
+  "intake": {
+    "empty": "「{{name}}」是空文件，未被添加为附件。",
+    "tooLarge": "「{{name}}」超过 25 MB，未被添加为附件。",
+    "tooMany": "「{{name}}」未被添加为附件：一封邮件最多包含 32 个文件。",
+    "pendingTooLarge": "「{{name}}」未被添加为附件：请等待正在添加的文件完成（每次最多 50 MB）。",
+    "failed": "无法添加「{{name}}」为附件：{{error}}"
+  },
+  "removeAttachment": "移除 {{name}}",
+  "draftFilesNotSaved": "无法保存包含附件的草稿，因此没有发送任何内容。请重试。"
 }

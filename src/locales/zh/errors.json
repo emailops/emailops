@@ -19,7 +19,6 @@
   "ai": {
     "disabled": "AI 已禁用。请在设置中启用。",
     "providerUnreachable": "无法连接 AI 提供商。",
-    "modelMissing": "所选模型不可用。",
     "rateLimited": "AI 提供商对请求做了频率限制。",
     "contextTooLong": "消息超出了模型的上下文窗口。"
   },
@@ -53,6 +52,7 @@
     "invalid_input": "输入无效：{{detail}}",
     "ai": "AI 错误：{{detail}}",
     "ai_disabled": "AI 已禁用。请在设置中启用。",
+    "ai_model_not_ready": "AI 尚未就绪：对话模型正在下载或尚未下载。可在状态栏查看进度。",
     "ai_data_policy": "模型 {{model}} 不符合 EmailOps 的数据政策，不可用。请在 设置 → AI 中换用其他模型。",
     "ai_context_exceeded": "请求长度超过了模型加载时的上下文窗口。请在服务器上以更大的上下文加载模型，或在 设置 → AI 中调低上下文窗口。",
     "io": "文件错误。详见输出面板。",
@@ -76,6 +76,7 @@
     "no_archive_folder": "此账户没有「归档」文件夹。请创建一个名为「Archive」的文件夹以归档邮件。",
     "outbox_not_pending": "此邮件正在发送中，已无法修改。",
     "no_spam_folder": "此账户没有可存放垃圾邮件的垃圾邮件文件夹。",
+    "expunge_not_safe": "这台邮件服务器只能一次性永久删除文件夹中所有标记为删除的邮件，而该文件夹中还有其他已标记的邮件。没有删除任何内容。",
     "file_not_downloaded": "「{{filename}}」仍在 iCloud（或其他云端文件夹）中，未能及时下载。请在访达中下载后重试。",
     "data_move_env_override": "数据文件夹由 EMAILOPS_DATA_DIR 指定。取消该变量后才能在应用内选择文件夹。",
     "data_move_same_folder": "EmailOps 的数据已经存放在那里了。",
@@ -84,6 +85,19 @@
     "data_move_not_writable": "EmailOps 无法写入 {{path}}。",
     "data_move_not_enough_space": "该位置可用空间不足：需要 {{needed}}，可用 {{available}}。",
     "data_move_copy_mismatch": "{{path}} 中的副本与原始数据不一致（{{detail}}）。未做任何更改。",
-    "data_move_background_work_running": "后台任务未能及时停止，因此没有移动任何邮件。请稍后重试。重启 EmailOps 可恢复同步。"
+    "data_move_background_work_running": "后台任务未能及时停止，因此没有移动任何邮件。请稍后重试。重启 EmailOps 可恢复同步。",
+    "mcp_invalid_name": "服务器名称必须是 1 到 24 个小写字母、数字或连字符。",
+    "mcp_name_taken": "已有名为 {{name}} 的服务器。",
+    "mcp_invalid_url": "无法使用该服务器 URL：{{detail}}",
+    "mcp_disclosure_required": "添加此服务器前，请确认可以向 {{host}} 发送数据。",
+    "mcp_not_found": "该服务器或工具已不存在。",
+    "mcp_needs_readding": "此服务器的地址已不再保存。请编辑并重新输入其 URL。",
+    "mcp_needs_refresh": "请先刷新此服务器的工具。",
+    "mcp_tool_not_offerable": "无法使用此工具（{{reason}}）。",
+    "mcp_catalog_full": "空间不足，无法添加此工具：它的描述需要 {{needed}} 个字符，而 {{limit}} 个字符中已用 {{used}} 个。请先关闭另一个工具。",
+    "mcp_unreachable": "无法连接到服务器：{{detail}}",
+    "mcp_unauthorized": "服务器拒绝了访问令牌。",
+    "mcp_timeout": "服务器响应时间过长。",
+    "mcp_bad_response": "服务器返回了 EmailOps 无法理解的内容：{{detail}}"
   }
 }

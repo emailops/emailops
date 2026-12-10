@@ -16,11 +16,11 @@
     "settingsSavedSyncing": "设置已保存。正在开始同步…"
   },
   "embeddings": {
-    "starting": "正在开始生成向量",
-    "clearing": "正在清除现有向量",
-    "generating": "正在生成向量 {{current}}/{{total}}",
-    "complete": "向量已就绪（{{count}}）",
-    "failed": "向量生成失败：{{message}}"
+    "starting": "正在开始生成 Embedding",
+    "clearing": "正在清除现有 Embeddings",
+    "generating": "正在生成 Embedding {{current}}/{{total}}",
+    "complete": "Embeddings 已就绪（{{count}}）",
+    "failed": "Embedding 生成失败：{{message}}"
   },
   "ai": {
     "operation": "{{provider}}/{{model}} → {{operation}}：{{tokens}} token{{cost}}",

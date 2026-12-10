@@ -2,7 +2,10 @@
   "list": {
     "empty": "还没有收集到附件",
     "createRulesHint": "创建规则，自动从匹配的邮件中收集附件",
-    "createRule": "创建规则"
+    "createRule": "创建规则",
+    "loadError": "无法加载附件。",
+    "retry": "重试",
+    "emptyForTag": "没有带「{{tag}}」标签的附件"
   },
   "viewer": {
     "selectAttachment": "选择一个附件以预览",
@@ -17,7 +20,8 @@
     "download": "下载",
     "zoomOut": "缩小",
     "zoomIn": "放大",
-    "fitWidth": "适应宽度"
+    "fitWidth": "适应宽度",
+    "account": "账户：{{email}}"
   },
   "toolbar": {
     "title": "附件",
@@ -27,9 +31,25 @@
     "download": "下载 {{count}} 个",
     "manageRules": "管理规则",
     "allTags": "全部",
-    "downloadedLog": "已下载 {{count}} 个文件到 {{dest}}",
     "downloadFailedLog": "下载失败：{{error}}",
-    "downloadedToast": "已下载 {{count}} 个文件到「下载」文件夹"
+    "downloadedSummaryToast_one": "已下载 {{copied}} / {{count}} 个文件",
+    "downloadedSummaryToast_other": "已下载 {{copied}} / {{count}} 个文件",
+    "downloadedSummaryToast_many": "已下载 {{copied}} / {{count}} 个文件",
+    "downloadedWithSkippedToast_one": "已下载 {{copied}} / {{total}} 个文件，跳过 {{count}} 个",
+    "downloadedWithSkippedToast_other": "已下载 {{copied}} / {{total}} 个文件，跳过 {{count}} 个",
+    "downloadedWithSkippedToast_many": "已下载 {{copied}} / {{total}} 个文件，跳过 {{count}} 个",
+    "downloadSummaryLog_one": "已将 {{copied}} / {{count}} 个附件下载到「下载」文件夹",
+    "downloadSummaryLog_other": "已将 {{copied}} / {{count}} 个附件下载到「下载」文件夹",
+    "downloadSummaryLog_many": "已将 {{copied}} / {{count}} 个附件下载到「下载」文件夹",
+    "downloadSkippedLog_one": "已下载 {{copied}} / {{total}} 个附件；跳过 {{count}} 个（{{reasons}}）：{{ids}}",
+    "downloadSkippedLog_other": "已下载 {{copied}} / {{total}} 个附件；跳过 {{count}} 个（{{reasons}}）：{{ids}}",
+    "downloadSkippedLog_many": "已下载 {{copied}} / {{total}} 个附件；跳过 {{count}} 个（{{reasons}}）：{{ids}}"
+  },
+  "skipReason": {
+    "not_found": "未找到",
+    "file_missing": "文件缺失",
+    "unreadable": "无法读取",
+    "copy_failed": "复制失败"
   },
   "rules": {
     "title": "附件规则",
@@ -83,7 +103,12 @@
     "applyDone_many": "完成：本规则共 {{count}} 个附件",
     "applyDoneNew_one": "其中 {{count}} 个新增",
     "applyDoneNew_other": "其中 {{count}} 个新增",
-    "applyDoneNew_many": "其中 {{count}} 个新增"
+    "applyDoneNew_many": "其中 {{count}} 个新增",
+    "accountHeader": "账户：{{email}}",
+    "allAccountsHeader": "所有账户",
+    "account": "账户",
+    "keepLatestLabel": "同一会话中的每个文件只保留最新版本",
+    "keepLatestHelp": "在同一会话中再次发送的同名文件会替换之前的副本。"
   },
   "suggestions": {
     "title": "建议的规则",

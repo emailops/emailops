@@ -57,6 +57,15 @@
       "title": "在 GitHub 上加星支持 EmailOps",
       "body": "要访问 {{url}} 吗？",
       "visit": "访问 GitHub"
+    },
+    "donate": "捐赠",
+    "donateDialog": {
+      "title": "支持 EmailOps 的开发",
+      "body": "你的捐赠将用于 EmailOps 的开发。请选择捐赠方式：",
+      "githubSponsors": "GitHub Sponsors",
+      "githubSponsorsHint": "使用你的 GitHub 账户",
+      "mollie": "Mollie",
+      "mollieHint": "一次性付款，无需账户"
     }
   },
   "accountActions": {

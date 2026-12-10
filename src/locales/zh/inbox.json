@@ -24,6 +24,19 @@
     "unread": "未读",
     "empty": "没有未读邮件"
   },
+  "listColumns": {
+    "sender": "发件人",
+    "recipients": "收件人",
+    "subject": "主题",
+    "size": "大小",
+    "attachment": "有附件",
+    "date": "日期",
+    "sortBy": "按{{column}}排序",
+    "sortedAscending": "{{column}}，升序",
+    "sortedDescending": "{{column}}，降序",
+    "columns": "列",
+    "sizeUnknown": "大小未知"
+  },
   "emptyState": {
     "syncing": "正在同步邮件…",
     "noSearchResults": "没有符合搜索条件的邮件",
@@ -71,6 +84,10 @@
     "blockSender": "屏蔽发件人",
     "createAttachmentRule": "创建附件规则",
     "createClassificationRule": "创建分类规则",
+    "copyThreadMarkdown": "复制为 Markdown",
+    "copyThreadMarkdownNameless": "复制为 Markdown（不含姓名）",
+    "threadCopied": "已复制会话",
+    "threadCopyFailed": "无法复制会话",
     "copyEmailId": "复制邮件 ID",
     "redownloadEmail": "重新下载邮件",
     "moveToFolder": "移动到文件夹",
@@ -84,7 +101,12 @@
     "unstar": "取消星标",
     "archive": "归档",
     "moveArchivedToInbox": "移到收件箱",
-    "hideFromFilters": "从智能筛选中隐藏"
+    "hideFromFilters": "从智能筛选中隐藏",
+    "toSelf": "我",
+    "noRecipients": "收件人：（无收件人）",
+    "moreRecipients": "+{{count}}",
+    "moreRecipientsLabel": "以及另外 {{count}} 人",
+    "addRecipientFilter": "把收件人加入智能筛选"
   },
   "header": {
     "totalCount": "{{count}} 封邮件",
@@ -137,6 +159,9 @@
     "noPreview": "（无预览）",
     "toLine": "收件人：{{recipients}}",
     "ccLine": "抄送：{{recipients}}",
+    "ownFirstLatest": "你最新的邮件",
+    "ownFirstRest": "会话的其余部分，从最早的开始",
+    "ownFirstNoOwn": "你没有在这个会话中写过邮件。所有邮件均已显示，从最早的开始。",
     "backLabel": "返回",
     "messageCount_one": "{{count}} 封",
     "messageCount_other": "{{count}} 封",
@@ -174,11 +199,14 @@
     "title": "搜索技巧",
     "senderHint": "发件人姓名/邮箱",
     "recipientHint": "收件人姓名/邮箱",
+    "ccHint": "抄送的姓名/邮箱",
     "subjectHint": "主题文字",
+    "attachmentHint": "带文件（-has:attachment：不带文件）",
     "unreadHint": "未读邮件",
     "afterHint": "YYYY-MM-DD",
     "beforeHint": "YYYY-MM-DD",
-    "tagHint": "分类标签"
+    "tagHint": "分类标签",
+    "booleanHint": "精确短语、任一词、排除某词、分组"
   },
   "translation": {
     "detectedLabel": "此邮件为{{language}}",
@@ -350,5 +378,51 @@
     "unblockFailed": "无法取消屏蔽该发件人",
     "blockedBanner": "你已屏蔽此发件人。其新邮件会进入垃圾邮件。",
     "unblockAction": "取消屏蔽"
+  },
+  "deleteForever": {
+    "action": "永久删除",
+    "empty": {
+      "trash": "清空废纸篓",
+      "spam": "清空垃圾邮件"
+    },
+    "barText": {
+      "trash": "永久删除废纸篓中的所有邮件，包括本地和你的账户中的。",
+      "spam": "永久删除垃圾邮件中的所有邮件，包括本地和你的账户中的。"
+    },
+    "gmailNote": {
+      "trash": "Gmail 会删除在废纸篓中存放满 30 天的邮件。如需提前删除，请使用 Gmail：这需要对你的 Gmail 账户拥有完全访问权限，而 EmailOps 不会申请该权限。",
+      "spam": "Gmail 会删除在垃圾邮件中存放满 30 天的邮件。如需提前删除，请使用 Gmail：这需要对你的 Gmail 账户拥有完全访问权限，而 EmailOps 不会申请该权限。"
+    },
+    "titleSelected": "永久删除",
+    "counting": "正在统计邮件…",
+    "alreadyEmpty": {
+      "trash": "废纸篓已经是空的。",
+      "spam": "垃圾邮件已经是空的。"
+    },
+    "confirmTrash_one": "废纸篓中的 {{count}} 封邮件将被永久删除，包括本地和你的账户中的。此操作无法撤销。",
+    "confirmTrash_other": "废纸篓中的 {{count}} 封邮件将被永久删除，包括本地和你的账户中的。此操作无法撤销。",
+    "confirmTrash_many": "废纸篓中的 {{count}} 封邮件将被永久删除，包括本地和你的账户中的。此操作无法撤销。",
+    "confirmSpam_one": "垃圾邮件中的 {{count}} 封邮件将被永久删除，包括本地和你的账户中的。此操作无法撤销。",
+    "confirmSpam_other": "垃圾邮件中的 {{count}} 封邮件将被永久删除，包括本地和你的账户中的。此操作无法撤销。",
+    "confirmSpam_many": "垃圾邮件中的 {{count}} 封邮件将被永久删除，包括本地和你的账户中的。此操作无法撤销。",
+    "confirmButton": "永久删除",
+    "progress": "正在永久删除：{{processed}} / {{total}}",
+    "cancelling": "当前批次完成后停止…",
+    "removed_one": "已永久删除 {{count}} 封邮件。",
+    "removed_other": "已永久删除 {{count}} 封邮件。",
+    "removed_many": "已永久删除 {{count}} 封邮件。",
+    "failed_one": "{{count}} 封邮件无法删除，仍然保留：",
+    "failed_other": "{{count}} 封邮件无法删除，仍然保留：",
+    "failed_many": "{{count}} 封邮件无法删除，仍然保留：",
+    "cancelled_one": "已取消：{{count}} 封邮件保持原样。",
+    "cancelled_other": "已取消：{{count}} 封邮件保持原样。",
+    "cancelled_many": "已取消：{{count}} 封邮件保持原样。",
+    "stopped_one": "已停止：{{count}} 封邮件保持原样。",
+    "stopped_other": "已停止：{{count}} 封邮件保持原样。",
+    "stopped_many": "已停止：{{count}} 封邮件保持原样。",
+    "reasonCount": "{{reason}}（{{count}}）",
+    "startFailed": "无法开始永久删除：{{detail}}",
+    "countFailed": "无法统计邮件：{{detail}}",
+    "cancelFailed": "无法取消：{{detail}}"
   }
 }

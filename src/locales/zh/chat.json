@@ -140,7 +140,7 @@
     "label": "推理",
     "trace": {
       "arguments": "参数",
-      "tool": "工具：",
+      "tool": "tool:",
       "resultPreview": "结果（预览）",
       "failed": "· 失败",
       "devOnly": "·（仅开发版捕获提示词）",
@@ -169,7 +169,7 @@
         "llmCall": "LLM 调用"
       },
       "step": {
-        "embedding": "向量化",
+        "embedding": "Embedding",
         "vectorSearch": "向量搜索",
         "ftsSearch": "全文搜索",
         "fetchMetadata": "获取元数据",
@@ -212,7 +212,7 @@
         "retrieval": "RAG 检索",
         "help": "EmailOps 帮助",
         "skill": "技能",
-        "tool": "工具调用：",
+        "tool": "tool_call:",
         "llmRound": "LLM 轮次 {{n}}",
         "answer": "回答（LLM）",
         "llmCall": "LLM 调用",
@@ -301,8 +301,16 @@
         "hint": "对话正在从另一个账户作答，因此读不到这封邮件。切换账户后才能提问。",
         "action": "切换"
       },
-      "hintDocument": "回答会使用这份 PDF 的文本。移除后可改为询问收件箱。",
-      "restoreDocument": "使用当前打开的 PDF 作为上下文"
+      "hintDocument": "回答会使用这份文档的文本。移除后可改为询问收件箱。",
+      "restoreDocument": "使用当前打开的文档作为上下文"
+    },
+    "draft": {
+      "threadAndReply": "会话 + 你的回复",
+      "reply": "你的回复",
+      "newEmail": "新邮件",
+      "hint": "回答会参考你正在写的草稿。对话不会修改它：需要的内容请自行复制进去。",
+      "restore": "将草稿用作上下文",
+      "research": "研究模式会读取你的邮箱：对话看不到这份草稿。"
     },
     "newChat": "新对话"
   },
@@ -356,5 +364,26 @@
     "statusBar": "对话：研究进行中…（{{step}}）",
     "matchesSoFar": "目前 {{n}} 条匹配——最新一条：",
     "threadEmails": "{{n}} 封邮件"
+  },
+  "toolApproval": {
+    "title": "助手想使用一个外部工具",
+    "server": "服务器",
+    "tool": "工具",
+    "arguments": "将要发送的内容",
+    "allow": "允许",
+    "deny": "拒绝",
+    "alwaysAllow": "始终允许",
+    "alwaysHint": "选择「始终允许」后，这个工具不再询问。你可以在 设置 › 外部工具 中撤销。"
+  },
+  "aiNotReady": {
+    "downloading": "模型下载完成后即可使用对话",
+    "verifying": "正在校验",
+    "interrupted": "模型下载已中断（{{percent}}%）",
+    "resume": "继续下载",
+    "needsModel": "对话需要 {{name}} 模型",
+    "download": "下载 {{size}}",
+    "chooseAnother": "对话需要 {{name}} 模型。请在 设置 → AI 中选择其他模型",
+    "chooseModel": "请在 设置 → AI 中选择对话模型",
+    "startFailed": "无法开始下载模型：{{message}}"
   }
 }

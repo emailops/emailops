@@ -89,5 +89,10 @@
   },
   "unifiedScope": {
     "hint": "在「全部账户」视图中，此区域只显示 {{email}}"
+  },
+  "layout": {
+    "resizeSidebar": "调整文件夹列表宽度",
+    "resizeList": "调整邮件列表宽度",
+    "resizeHint": "拖动以调整宽度 · 双击恢复默认"
   }
 }

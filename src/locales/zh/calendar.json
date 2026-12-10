@@ -80,7 +80,20 @@
     "cancellationMessagePlaceholder": "给参与人的留言（可选）",
     "googleCancellationHint": "Google 会向受邀者发送标准的取消邮件。",
     "deleteError": "无法删除日程：{{message}}",
-    "account": "账户"
+    "account": "账户",
+    "mailOrganizer": "写信给组织者",
+    "mailParticipants": "写信给所有参与人",
+    "yourResponse": "你的回复",
+    "response": {
+      "accepted": "接受",
+      "declined": "拒绝",
+      "tentative": "暂定"
+    },
+    "responseScope": {
+      "instance": "仅此活动",
+      "series": "所有活动"
+    },
+    "responseError": "无法发送你的回复：{{message}}"
   },
   "reminder": {
     "title": "即将开始的会议",
@@ -104,7 +117,18 @@
     },
     "change": "更改",
     "authError": "无法发送你的回复。请重新登录此账户以授予日历权限。",
-    "error": "无法发送你的回复：{{message}}"
+    "error": "无法发送你的回复：{{message}}",
+    "notYetInCalendar": "此邀请尚未到达你的日历——请稍后再试。",
+    "addToCalendar": "添加到日历",
+    "addedToCalendar": "已添加到你的日历",
+    "alreadyInCalendar": "已在你的日历中",
+    "replyTo": "你的回复将发送给 {{address}}",
+    "replyToNotSender": "你的回复将发送给 {{address}}，此人不是这封邮件的发件人",
+    "addError": "无法添加到你的日历：{{message}}",
+    "replyNotSent": {
+      "imported": "已添加到你的日历，但未能通知组织者。再次回复即可重试。",
+      "removed": "已从你的日历中移除，但未能通知组织者。再次回复即可重试。"
+    }
   },
   "calendars": {
     "hideOne": "隐藏 {{name}}",
@@ -120,5 +144,45 @@
     "setupBody": "IMAP 账户在 设置 → 日历 中订阅日历源后才会显示日历（Proton 日历用其「通过链接共享」的网址）。",
     "setupButton": "前往设置",
     "addEvent": "在这一天新建日程"
+  },
+  "import": {
+    "button": "导入 .ics",
+    "title": "导入日历文件",
+    "account": "导入到",
+    "choose": "选择文件…",
+    "chooseAnother": "选择其他文件",
+    "noFile": "选择一个 .ics 文件以查看其内容。",
+    "loading": "正在读取文件…",
+    "fileName": "文件：{{name}}",
+    "empty": "该文件中没有活动。",
+    "importN_one": "导入 {{count}} 个活动",
+    "importN_other": "导入 {{count}} 个活动",
+    "importing": "正在导入…",
+    "error": "无法导入：{{message}}",
+    "status": {
+      "importable": "将被导入",
+      "alreadyInCalendar": "已在日历中",
+      "unsupported": "无法导入"
+    },
+    "allDay": "全天",
+    "summary": {
+      "title": "导入完成",
+      "imported_one": "已导入 {{count}} 个活动",
+      "imported_other": "已导入 {{count}} 个活动",
+      "alreadyPresent": "已在日历中：{{count}}",
+      "unsupported": "无法导入：{{count}}",
+      "failed": "失败：{{count}}"
+    },
+    "reason": {
+      "missingUidOrStart": "该活动没有标识符或开始时间",
+      "cancelled": "该活动已取消",
+      "outlookRecurrence": "Outlook 不支持这种重复方式",
+      "outlookRdate": "Outlook 不支持重复活动中的额外日期",
+      "outlookOrphanOverride": "一个已修改的单次活动在此文件中没有对应的重复活动",
+      "unsupportedRecurrence": "不支持此重复模式",
+      "invalidProperty": "该活动包含无效的属性",
+      "unknownTimezone": "该活动使用了未知的时区",
+      "lookupFailed": "无法检查它是否已在日历中"
+    }
   }
 }
