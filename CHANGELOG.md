@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   LM Studio or another OpenAI-compatible server can connect it while setting
   up: enter its address (Ollama and LM Studio are one click away), pick one of
   the models it lists, and start. It replaces the wizard's Ollama card.
+- **Donate button** next to Star on GitHub. It opens a dialog to support
+  EmailOps through GitHub Sponsors or a one-off Mollie payment, where you
+  choose the amount. The Give feedback button is now just **Feedback**, so
+  the three fit on one row.
 
 ### Changed
 

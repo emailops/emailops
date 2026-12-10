@@ -9,14 +9,13 @@
 // Only the base config defines app.security.csp. tauri.intel.conf.json overrides
 // only bundle.resources and is merged on top of the base, so it inherits this CSP.
 
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import tauriConf from '../../../src-tauri/tauri.conf.json';
 import { BRIDGE_SCRIPT } from './EmailHtmlFrame';
 
-async function expectedScriptHash(): Promise<string> {
-  const bytes = new TextEncoder().encode(BRIDGE_SCRIPT);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(digest)));
+function expectedScriptHash(): string {
+  const b64 = createHash('sha256').update(BRIDGE_SCRIPT, 'utf8').digest('base64');
   return `'sha256-${b64}'`;
 }
 
@@ -42,10 +41,10 @@ describe('EmailHtmlFrame bridge script CSP', () => {
   // Compare whole source tokens, not a substring: a stray quote after the hash
   // ('sha256-…'') still contains the hash, but the browser drops the malformed
   // token and blocks the bridge script in release builds.
-  it('the production CSP allows the inline bridge script via its sha256 hash', async () => {
+  it('the production CSP allows the inline bridge script via its sha256 hash', () => {
     const csp = tauriConf.app.security.csp;
     const sources = scriptSrcDirective(csp).split(/\s+/);
-    expect(sources).toContain(await expectedScriptHash());
+    expect(sources).toContain(expectedScriptHash());
   });
 });
 

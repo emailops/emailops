@@ -48,7 +48,7 @@
   "collapseLenses": "Contraer lentes",
   "expandLenses": "Expandir lentes",
   "feedback": {
-    "button": "Enviar comentarios",
+    "button": "Feedback",
     "general": "Comentarios generales",
     "bug": "Informe de error",
     "idea": "Idea",
@@ -57,6 +57,15 @@
       "title": "Apoya EmailOps con una estrella en GitHub",
       "body": "¿Quieres visitar {{url}}?",
       "visit": "Visitar GitHub"
+    },
+    "donate": "Donar",
+    "donateDialog": {
+      "title": "Apoya el desarrollo de EmailOps",
+      "body": "Tu donación financia el desarrollo de EmailOps. Elige cómo donar:",
+      "githubSponsors": "GitHub Sponsors",
+      "githubSponsorsHint": "Con tu cuenta de GitHub",
+      "mollie": "Mollie",
+      "mollieHint": "Pago único, sin cuenta"
     }
   },
   "accountActions": {

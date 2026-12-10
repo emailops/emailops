@@ -1,6 +1,6 @@
-// The sidebar "Give feedback" row: the feedback popover plus the star button
-// next to it, which asks before opening the GitHub repository in the system
-// browser.
+// The sidebar "Feedback" row: the feedback popover plus the star and
+// donate buttons next to it, which ask before opening the GitHub repository or
+// a donation page in the system browser.
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -15,7 +15,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { useLogStore } from '@/stores/logStore';
-import { FeedbackMenu, GITHUB_REPO_URL } from './FeedbackMenu';
+import { FeedbackMenu, GITHUB_REPO_URL, GITHUB_SPONSORS_URL, MOLLIE_DONATION_URL } from './FeedbackMenu';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -97,6 +97,84 @@ describe('FeedbackMenu star button', () => {
     await renderMenu();
     await click('sidebar:feedback.star');
     await click('sidebar:feedback.starDialog.visit');
+    const entries = useLogStore.getState().entries;
+    expect(entries).toHaveLength(1);
+    expect(entries[0].level).toBe('error');
+    expect(entries[0].source).toBe('system');
+    expect(entries[0].message).toContain('no handler');
+  });
+});
+
+describe('FeedbackMenu donate button', () => {
+  function option(label: string): HTMLButtonElement {
+    const found = [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.startsWith(label));
+    if (!found) throw new Error(`donation option ${label} not rendered`);
+    return found;
+  }
+
+  async function pick(label: string) {
+    await act(async () => {
+      option(label).click();
+    });
+  }
+
+  it('renders an icon-only donate button right after the star', async () => {
+    await renderMenu();
+    const donate = button('sidebar:feedback.donate');
+    const star = button('sidebar:feedback.star');
+    expect(donate.textContent).toBe('');
+    expect(donate.title).toBe('sidebar:feedback.donate');
+    expect(donate.parentElement).toBe(star.parentElement);
+    expect(star.nextElementSibling).toBe(donate);
+  });
+
+  it('opens a dialog offering GitHub Sponsors and Mollie without opening the browser', async () => {
+    await renderMenu();
+    await click('sidebar:feedback.donate');
+    expect(dialog()?.textContent).toContain('sidebar:feedback.donateDialog.title');
+    expect(option('sidebar:feedback.donateDialog.githubSponsors').textContent).toContain(
+      'sidebar:feedback.donateDialog.githubSponsorsHint',
+    );
+    expect(option('sidebar:feedback.donateDialog.mollie').textContent).toContain(
+      'sidebar:feedback.donateDialog.mollieHint',
+    );
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('opens GitHub Sponsors in the system browser and closes the dialog', async () => {
+    await renderMenu();
+    await click('sidebar:feedback.donate');
+    await pick('sidebar:feedback.donateDialog.githubSponsors');
+    expect(openExternal).toHaveBeenCalledWith(GITHUB_SPONSORS_URL);
+    expect(dialog()).toBeNull();
+  });
+
+  it('opens the Mollie payment link in the system browser and closes the dialog', async () => {
+    await renderMenu();
+    await click('sidebar:feedback.donate');
+    await pick('sidebar:feedback.donateDialog.mollie');
+    expect(openExternal).toHaveBeenCalledWith(MOLLIE_DONATION_URL);
+    expect(dialog()).toBeNull();
+  });
+
+  it('points at the project Sponsors page and the Mollie payment link', () => {
+    expect(GITHUB_SPONSORS_URL).toBe('https://github.com/sponsors/emailops');
+    expect(MOLLIE_DONATION_URL).toMatch(/^https:\/\/payment-links\.mollie\.com\/payment\/\w+$/);
+  });
+
+  it('opens no donation page on Cancel', async () => {
+    await renderMenu();
+    await click('sidebar:feedback.donate');
+    await click('common:actions.cancel');
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
+  it('logs a system error when the donation page cannot be opened', async () => {
+    openExternal.mockImplementation(() => Promise.reject(new Error('no handler')));
+    await renderMenu();
+    await click('sidebar:feedback.donate');
+    await pick('sidebar:feedback.donateDialog.mollie');
     const entries = useLogStore.getState().entries;
     expect(entries).toHaveLength(1);
     expect(entries[0].level).toBe('error');

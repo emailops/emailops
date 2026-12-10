@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArchiveIcon, ClockIcon, InboxIcon, StarIcon } from '@/components/common/MailIcons';
 import { TagChips } from '@/components/common/TagChips';
+import { EmailActionsMenu } from '@/components/Inbox/EmailActionsMenu';
 import { SnoozeMenuButton } from '@/components/Inbox/SnoozePicker';
 import { useFormatters } from '@/hooks/useFormatters';
 import { useShortcutHint } from '@/hooks/useShortcutHint';
@@ -503,6 +504,13 @@ export function EmailView({
   // Only commands issued while this view is shown count: one from before it
   // mounted must not be replayed onto a different conversation.
   const [snoozeSignal, setSnoozeSignal] = useState(0);
+  // What the ⋮ menu last did ("Thread copied"), shown briefly by the toolbar.
+  const [menuStatus, setMenuStatus] = useState<string | null>(null);
+  useEffect(() => {
+    if (!menuStatus) return;
+    const timeoutId = window.setTimeout(() => setMenuStatus(null), 2000);
+    return () => window.clearTimeout(timeoutId);
+  }, [menuStatus]);
   const paneCommand = useShortcutStore((s) => s.paneCommand);
   const seenPaneCommandRef = useRef(paneCommand?.nonce ?? 0);
   const runPaneCommandRef = useRef<(command: PaneCommand) => void>(() => {});
@@ -927,6 +935,8 @@ export function EmailView({
                 />
               </svg>
             </button>
+            <EmailActionsMenu email={latestEmail} onStatus={setMenuStatus} />
+            {menuStatus && <span className="text-xs text-gray-500">{menuStatus}</span>}
             {fullWidth ? (
               <button
                 onClick={onClose}

@@ -1,0 +1,30 @@
+{
+  "rust": {
+    "src-tauri/src/services/thread_reader.rs::markdown_has_a_title_a_count_and_one_block_per_message": "El hilo copiado como Markdown lleva el asunto como título, el número de mensajes y un bloque numerado por mensaje con remitente, fecha y su contenido nuevo.",
+    "src-tauri/src/services/thread_reader.rs::a_single_message_thread_says_1_message": "Un hilo de un solo mensaje dice «1 message», en singular.",
+    "src-tauri/src/services/thread_reader.rs::a_reply_that_only_quotes_says_no_new_content": "Una respuesta que solo cita aparece igualmente, marcada como sin contenido nuevo.",
+    "src-tauri/src/services/thread_reader.rs::attachment_names_follow_the_message_that_carries_them": "Los nombres de los adjuntos van tras el mensaje que los lleva, y solo en ese.",
+    "src-tauri/src/services/thread_reader.rs::body_headings_do_not_pose_as_message_headings": "Un cuerpo con encabezados Markdown propios se copia tal cual y no se confunde con el encabezado numerado del mensaje.",
+    "src-tauri/src/services/thread_reader.rs::a_long_thread_is_never_cut": "Un hilo de 40 mensajes largos se copia entero: ni mensajes omitidos ni textos recortados.",
+    "src-tauri/src/services/thread_reader.rs::thread_markdown_lists_the_attachments_recorded_for_a_message": "El Markdown del hilo lista los adjuntos registrados en la base de datos para cada mensaje.",
+    "src-tauri/src/services/thread_reader.rs::a_message_whose_body_is_not_downloaded_is_marked_as_a_preview": "Un mensaje cuyo cuerpo no está descargado se copia desde su vista previa y lo dice, para que no pase por el mensaje completo.",
+    "src-tauri/src/services/thread_reader.rs::thread_markdown_errors_for_an_unknown_thread": "Pedir el Markdown de un hilo que no existe devuelve un error de no encontrado.",
+    "src-tauri/src/services/thread_reader.rs::thread_markdown_is_scoped_to_its_account": "El Markdown de un hilo solo se obtiene desde su cuenta, nunca desde otra.",
+    "src-tauri/src/services/thread_reader.rs::a_nameless_heading_carries_initials_and_no_address": "En la copia sin nombres, el encabezado de cada mensaje lleva las siglas del remitente y ninguna dirección.",
+    "src-tauri/src/services/thread_reader.rs::names_and_addresses_in_the_body_become_initials": "En la copia sin nombres, los nombres y direcciones de los participantes que aparecen en el texto se cambian por sus siglas.",
+    "src-tauri/src/services/thread_reader.rs::an_address_of_someone_outside_the_thread_is_dropped": "Una dirección de alguien ajeno al hilo que aparece en el texto se sustituye por «[email]».",
+    "src-tauri/src/services/thread_reader.rs::two_people_with_the_same_initials_stay_apart": "Dos personas con las mismas siglas se distinguen con un número (AE, AE2).",
+    "src-tauri/src/services/thread_reader.rs::a_sender_without_a_name_gets_initials_from_the_address": "Un remitente sin nombre recibe siglas sacadas de su dirección.",
+    "src-tauri/src/services/thread_reader.rs::the_subject_and_attachment_names_lose_names_too": "El asunto y los nombres de adjuntos también pierden los nombres de los participantes.",
+    "src-tauri/src/services/thread_reader.rs::a_nameless_thread_markdown_names_nobody_from_its_headers": "La copia sin nombres de un hilo real de la base cambia remitente y destinatarios por siglas y no deja direcciones."
+  },
+  "vitest": {
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::copies the whole thread of the row account": "«Copy to Markdown» pide el hilo de la cuenta de la fila, lo pone en el portapapeles y avisa de que se copió.",
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::starts the clipboard write in the click, before the thread arrives": "La escritura en el portapapeles empieza en el propio clic, antes de que llegue el hilo: el WebView de macOS rechaza la que empieza después.",
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::reports a failed copy": "Si el portapapeles rechaza la escritura, el aviso dice que no se pudo copiar, nunca que se copió.",
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::reports a backend failure and logs it": "Si el hilo no se puede leer, no se copia nada, se avisa del fallo y queda una línea de error en Logs.",
+    "src/components/Inbox/EmailActionsMenu.copyThread.test.tsx::copies the thread without names from its own item": "«Copy to Markdown without names» pide la versión sin nombres del hilo y la pone en el portapapeles.",
+    "src/components/EmailView/EmailView.actionsMenu.test.tsx::offers the thread copy from the open email": "El correo abierto ofrece el mismo menú ⋮ que su fila, con las dos copias del hilo.",
+    "src/components/EmailView/EmailView.actionsMenu.test.tsx::says next to the toolbar that the thread was copied": "Al copiar el hilo desde el correo abierto, la barra muestra «Thread copied»."
+  }
+}

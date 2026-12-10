@@ -173,6 +173,7 @@ macro_rules! app_commands {
             commands::emails::get_thread_reply_to,
             commands::emails::get_email_body,
             commands::emails::get_thread_new_content,
+            commands::emails::get_thread_markdown,
             commands::emails::mark_as_read,
             commands::emails::delete_email,
             commands::emails::delete_forever,

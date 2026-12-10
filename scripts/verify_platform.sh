@@ -22,11 +22,14 @@ fail() { echo "  ❌ $1"; FAILED=1; }
 pass() { echo "  ✅ $1"; }
 
 # Must match build_platform.sh's CARGO_TARGET_DIR override for Windows (see
-# that script for why): this runs as a separate CI step, so it can't inherit
-# an `export` from the Build step's own shell — it has to compute the same
-# value independently.
+# that script for why): this runs as a separate CI step, so it inherits a
+# CI-supplied CARGO_TARGET_DIR when `CI=true` and otherwise forces `C:/ct`.
 if [ "$PLATFORM" = "windows" ]; then
-  export CARGO_TARGET_DIR="C:/ct"
+  if [ "${CI:-}" = "true" ] && [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    export CARGO_TARGET_DIR
+  else
+    export CARGO_TARGET_DIR="C:/ct"
+  fi
 fi
 TARGET_DIR="${CARGO_TARGET_DIR:-src-tauri/target}"
 
