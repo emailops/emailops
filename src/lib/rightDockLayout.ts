@@ -28,15 +28,19 @@ export function railButtons(s: RightDockState): RightDockContent[] {
 }
 
 /**
- * The docked panel when it is open (the remembered content, or the other one
- * when that content is currently a full-page view); a rail to reopen it when
- * collapsed; nothing when neither chat nor calendar can be docked.
+ * The docked panel when it is open: the remembered content, or chat in its
+ * place. The calendar stands in for chat only while chat fills the page;
+ * otherwise (AI off, or a first run still choosing) the dock stays a rail
+ * until the user docks the calendar. A rail to reopen it when collapsed;
+ * nothing when neither chat nor calendar can be docked.
  */
 export function rightDockMode(s: RightDockState): RightDockMode {
   const available = railButtons(s);
   if (available.length === 0) return { kind: 'none' };
   if (!s.panelOpen) return { kind: 'rail' };
-  return { kind: 'panel', content: available.includes(s.content) ? s.content : available[0] };
+  if (available.includes(s.content)) return { kind: 'panel', content: s.content };
+  if (available[0] === 'calendar' && !s.fullChatView) return { kind: 'rail' };
+  return { kind: 'panel', content: available[0] };
 }
 
 /** Parse the persisted `right_dock_content` pref; null lets the default apply. */

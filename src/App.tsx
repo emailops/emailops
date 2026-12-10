@@ -2102,9 +2102,10 @@ function AppInner() {
         {/* Right dock: the chat panel (gated on the master AI switch like
             every other AI surface, and suppressed while the full-page chat is
             open so the same conversation isn't rendered twice) or the calendar
-            agenda (suppressed while the full calendar view is open). Collapsed,
-            it leaves a rail — chat button, calendar button below it — to
-            reopen either from any view. */}
+            agenda (suppressed while the full calendar view is open; docked
+            only when the user opened it, or in place of a full-page chat).
+            Collapsed, it leaves a rail — chat button, calendar button below
+            it — to reopen either from any view. */}
         {rightDock.kind === 'rail' && <RightDockRail buttons={railButtons(rightDockState)} onOpen={openRightDock} />}
         {rightDock.kind === 'panel' && (
           <RightDock>

@@ -44,6 +44,19 @@ describe('rightDockMode', () => {
     // Full-page chat while the dock remembers "chat": show the calendar.
     expect(rightDockMode({ ...base, fullChatView: true })).toEqual({ kind: 'panel', content: 'calendar' });
   });
+
+  // A first run (the wizard still choosing, or a plain email client) and AI
+  // switched off both leave chat unavailable while the dock remembers it.
+  it('leaves a rail instead of docking a calendar the user never opened', () => {
+    expect(rightDockMode({ ...base, aiEnabled: false })).toEqual({ kind: 'rail' });
+  });
+
+  it('falls back to chat when the remembered calendar cannot be docked', () => {
+    expect(rightDockMode({ ...base, content: 'calendar', calendarAvailable: false })).toEqual({
+      kind: 'panel',
+      content: 'chat',
+    });
+  });
 });
 
 describe('railButtons', () => {

@@ -114,6 +114,8 @@
     "src/lib/onboarding.test.ts::keeps a configured model the catalog does not know": "Un modelo configurado que el catálogo no conoce se respeta.",
     "src/lib/onboarding.test.ts::marks the recommended model when nothing is configured": "Sin modelo configurado se marca el recomendado.",
     "src/lib/onboarding.test.ts::keeps the configured model when no chat model is recommended": "Si ningún modelo de chat es recomendado, se mantiene el configurado.",
-    "src/components/Onboarding/StepAiBackend.primary.test.tsx::marks the recommended model over the default a fresh install reports": "En una instalación nueva, el botón principal anuncia la descarga del modelo recomendado, no la del modelo por defecto del backend."
+    "src/components/Onboarding/StepAiBackend.primary.test.tsx::marks the recommended model over the default a fresh install reports": "En una instalación nueva, el botón principal anuncia la descarga del modelo recomendado, no la del modelo por defecto del backend.",
+    "src/lib/rightDockLayout.test.ts::leaves a rail instead of docking a calendar the user never opened": "Con la IA apagada o el asistente sin terminar, el panel derecho queda plegado en la barra en vez de abrir la agenda que el usuario no abrió.",
+    "src/lib/rightDockLayout.test.ts::falls back to chat when the remembered calendar cannot be docked": "Si el panel recuerda el calendario pero ninguna cuenta puede mostrarlo, el panel enseña el chat."
   }
 }

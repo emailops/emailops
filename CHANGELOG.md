@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status bar shows the progress with **Resume** or **Retry** if the download
   stops. AI stays off until you finish that step, and closing the app halfway
   brings the wizard back on the next launch.
+- **The calendar agenda opens on the right only when you open it.** On a first
+  launch, or with AI turned off, the right side used to show the agenda in
+  place of the chat; it now stays collapsed, with the calendar button in its
+  rail.
 
 ### Fixed
 

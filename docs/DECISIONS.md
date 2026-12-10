@@ -5344,3 +5344,19 @@ status is computed from the config, the files on disk and the running download. 
 "not ready" when the provider loads* — it would also stop embeddings, which do not need the
 chat model. *Processing all pending AI work when the download ends* — classification is what
 the user sees missing; the rest can wait for the next idle sync.
+
+## 2026-12-10 — The right dock docks the calendar only when the user opens it
+
+**Decision:** When the right dock is open but the content it remembers cannot be shown, it
+shows chat in its place; it shows the calendar agenda in place of chat only while the
+full-page chat is on screen. With AI off, or during the first-run wizard, a dock that
+remembers chat (the default) stays a rail with the calendar button, until the user docks
+the calendar.
+**Context:** The dock is open by default and remembers chat. A fresh install has no chat
+until the wizard ends, so the agenda took its place on the very first launch, a panel
+nobody had asked for. Preferences do not store their defaults, so a fresh install cannot be
+told apart from an existing user who never touched the dock.
+**Rejected:** *Only for fresh installs* — it needs a stored "first launch" marker that the
+dock would read for the rest of the install's life. The general rule changes one thing for
+existing users with AI off who never opened the calendar: they see the rail instead of the
+agenda.
