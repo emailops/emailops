@@ -5,7 +5,7 @@
 // backends. The actual download logic requires the model_manager module.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -119,9 +119,10 @@ fn validate_model_id(id: &str) -> Result<(), AppError> {
 
 // ── Download ──────────────────────────────────────────────────────────────────
 
-/// Active download tasks keyed by model_id. Stored in AppState via a Mutex
-/// so cancel commands can reach the right token. Populated at download start,
-/// removed on completion or cancellation.
+/// Active download and link tasks keyed by model_id, so cancel commands can
+/// reach the right token. Populated when an operation is accepted, removed only
+/// when its task finishes (`finish_model_op`) — a cancelled task keeps its
+/// entry until it has stopped, so a new one cannot start beside it.
 ///
 /// We keep this as a module-level Mutex rather than AppState field to avoid a
 /// large refactor of AppState for the Step 3 skeleton.
@@ -130,6 +131,44 @@ static ACTIVE_DOWNLOADS: std::sync::OnceLock<Mutex<HashMap<String, model_manager
 
 fn active_downloads() -> &'static Mutex<HashMap<String, model_manager::CancelToken>> {
     ACTIVE_DOWNLOADS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Register an operation on `model_id` and hand back the handle its task
+/// polls for cancellation; `None` when one is already running. Check and
+/// insert happen under one lock so two clicks cannot both start a task.
+fn try_register_operation(model_id: &str) -> Option<model_manager::CancelHandle> {
+    let mut map = active_downloads().lock().unwrap_or_else(PoisonError::into_inner);
+    if map.contains_key(model_id) {
+        return None;
+    }
+    let (token, handle) = model_manager::CancelToken::new();
+    map.insert(model_id.to_string(), token);
+    Some(handle)
+}
+
+/// Ask the running operation on `model_id` to stop. Its entry stays until
+/// the task has finished.
+fn cancel_operation(model_id: &str) {
+    let map = active_downloads().lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(token) = map.get(model_id) {
+        token.cancel();
+    }
+}
+
+fn unregister_operation(model_id: &str) {
+    active_downloads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(model_id);
+}
+
+fn active_operation_ids() -> Vec<String> {
+    active_downloads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .keys()
+        .cloned()
+        .collect()
 }
 
 /// Shared completion handling for both `start_model_download` and
@@ -158,9 +197,7 @@ fn finish_model_op(
                 },
             );
             emit_log(app, "success", &format!("Model ready: {}", model_id));
-            if let Ok(mut map) = active_downloads().lock() {
-                map.remove(model_id);
-            }
+            unregister_operation(model_id);
 
             // Auto-select: if no model of this kind is configured — or the
             // configured one is not actually available locally — set this
@@ -239,9 +276,7 @@ fn finish_model_op(
                 },
             );
             emit_log(app, "info", &format!("Cancelled: {}", model_id));
-            if let Ok(mut map) = active_downloads().lock() {
-                map.remove(model_id);
-            }
+            unregister_operation(model_id);
         }
         Err(e) => {
             let msg = e.to_string();
@@ -260,11 +295,39 @@ fn finish_model_op(
                 "error",
                 &format!("Model operation failed for {}: {}", model_id, msg),
             );
-            if let Ok(mut map) = active_downloads().lock() {
-                map.remove(model_id);
-            }
+            unregister_operation(model_id);
         }
     }
+}
+
+/// Refuse a download the machine cannot hold: free disk for the file plus 10 %,
+/// and the model's RAM floor.
+fn check_download_resources(
+    app_data_dir: &std::path::Path,
+    entry: &crate::ai::model_catalog::CatalogModel,
+) -> Result<(), AppError> {
+    let required = entry.size_bytes + entry.size_bytes / 10; // +10% buffer
+    if let Some(avail) = crate::util::system::available_disk_bytes(app_data_dir) {
+        if avail < required {
+            return Err(AppError::AiError(format!(
+                "Not enough disk space: need {:.1} GB, available {:.1} GB",
+                required as f64 / 1e9,
+                avail as f64 / 1e9
+            )));
+        }
+    }
+    check_model_ram(entry)
+}
+
+fn check_model_ram(entry: &crate::ai::model_catalog::CatalogModel) -> Result<(), AppError> {
+    let ram_gb = crate::util::system::total_ram_gb();
+    if ram_gb > 0 && ram_gb < entry.min_ram_gb as u64 {
+        return Err(AppError::AiError(format!(
+            "This model requires {} GB RAM but your system has {} GB",
+            entry.min_ram_gb, ram_gb
+        )));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -277,42 +340,22 @@ pub async fn start_model_download(
     let entry = crate::ai::model_catalog::find(&model_id)
         .ok_or_else(|| AppError::NotFound(format!("Model '{}' not found in catalog", model_id)))?;
 
-    // Check free disk space.
+    // Already running: "Download" pressed twice, or "Resume" while it runs.
+    // Registered before the checks below so the second call cannot start a
+    // task writing the same `.partial` file; a failed check unregisters.
+    let Some(cancel_handle) = try_register_operation(&model_id) else {
+        return Ok(());
+    };
+    if let Err(e) = check_download_resources(&state.app_data_dir, entry) {
+        unregister_operation(&model_id);
+        return Err(e);
+    }
+
     let app_data_dir = state.app_data_dir.clone();
-    let required = entry.size_bytes + entry.size_bytes / 10; // +10% buffer
-    if let Some(avail) = crate::util::system::available_disk_bytes(&app_data_dir) {
-        if avail < required {
-            return Err(AppError::AiError(format!(
-                "Not enough disk space: need {:.1} GB, available {:.1} GB",
-                required as f64 / 1e9,
-                avail as f64 / 1e9
-            )));
-        }
-    }
-
-    // Check RAM ceiling.
-    let ram_gb = crate::util::system::total_ram_gb();
-    if ram_gb > 0 && ram_gb < entry.min_ram_gb as u64 {
-        return Err(AppError::AiError(format!(
-            "This model requires {} GB RAM but your system has {} GB",
-            entry.min_ram_gb, ram_gb
-        )));
-    }
-
     let model_id_clone = model_id.clone();
     let app_clone = app.clone();
     let db_clone = state.db.clone();
     let entry_kind = entry.kind; // Copy
-
-    // Create the cancel token + handle BEFORE submitting the task and store
-    // the sender side in ACTIVE_DOWNLOADS so cancel_model_download can reach
-    // it. The handle (receiver) travels into download_model and is polled
-    // between chunks. Without this, cancel was a no-op (token was never
-    // stored — see prior bug).
-    let (cancel_token, cancel_handle) = model_manager::CancelToken::new();
-    if let Ok(mut map) = active_downloads().lock() {
-        map.insert(model_id_clone.clone(), cancel_token);
-    }
 
     emit_log(&app, "info", &format!("Starting download: {}", entry.display_name));
 
@@ -357,15 +400,19 @@ pub async fn link_local_model(
     let entry = crate::ai::model_catalog::find(&model_id)
         .ok_or_else(|| AppError::NotFound(format!("Model '{}' not found in catalog", model_id)))?;
 
+    // A download or link of this model is still running: linking now would
+    // race it for the same destination file.
+    let Some(cancel_handle) = try_register_operation(&model_id) else {
+        return Err(AppError::InvalidInput(
+            "A download of this model is already running".to_string(),
+        ));
+    };
     // Check RAM ceiling — a linked model still has to run. No disk-space
     // check: linking creates a symlink, not a copy, so it doesn't consume
     // meaningful additional disk space.
-    let ram_gb = crate::util::system::total_ram_gb();
-    if ram_gb > 0 && ram_gb < entry.min_ram_gb as u64 {
-        return Err(AppError::AiError(format!(
-            "This model requires {} GB RAM but your system has {} GB",
-            entry.min_ram_gb, ram_gb
-        )));
+    if let Err(e) = check_model_ram(entry) {
+        unregister_operation(&model_id);
+        return Err(e);
     }
 
     let app_data_dir = state.app_data_dir.clone();
@@ -375,11 +422,6 @@ pub async fn link_local_model(
     let db_clone = state.db.clone();
     let entry_kind = entry.kind;
     let entry_owned = entry.clone();
-
-    let (cancel_token, cancel_handle) = model_manager::CancelToken::new();
-    if let Ok(mut map) = active_downloads().lock() {
-        map.insert(model_id_clone.clone(), cancel_token);
-    }
 
     emit_log(
         &app,
@@ -414,12 +456,17 @@ pub async fn link_local_model(
 
 #[tauri::command]
 pub async fn cancel_model_download(_state: State<'_, AppState>, model_id: String) -> Result<(), AppError> {
-    if let Ok(mut map) = active_downloads().lock() {
-        if let Some(token) = map.remove(&model_id) {
-            token.cancel();
-        }
-    }
+    cancel_operation(&model_id);
     Ok(())
+}
+
+/// What the configured chat model is doing: ready, downloading, stopped or
+/// not this provider's concern. Reads disk and process memory only.
+#[tauri::command]
+pub async fn get_chat_model_status(
+    state: State<'_, AppState>,
+) -> Result<crate::services::ai_model_status::ChatModelStatus, AppError> {
+    crate::services::ai_model_status::chat_model_status(&state.db, &state.app_data_dir, &active_operation_ids())
 }
 
 // ── System helpers ────────────────────────────────────────────────────────────
@@ -465,5 +512,32 @@ mod tests {
             let err = validate_model_id(id).unwrap_err();
             assert!(matches!(err, AppError::InvalidInput(_)), "should reject {id:?}");
         }
+    }
+
+    // Each test registers its own model id: the registry is process-global.
+
+    /// Pressing "Download" twice, or "Resume" while the download still runs,
+    /// started a second task writing the same `.partial` file.
+    #[test]
+    fn a_second_operation_on_the_same_model_is_not_registered() {
+        assert!(try_register_operation("test-registry-twice").is_some());
+        assert!(try_register_operation("test-registry-twice").is_none());
+        unregister_operation("test-registry-twice");
+    }
+
+    /// The task only notices a cancel at its next network chunk. Until it
+    /// finishes, "Resume" must not start a second one beside it.
+    #[test]
+    fn a_cancelled_operation_stays_registered_until_it_finishes() {
+        let handle = try_register_operation("test-registry-cancel").expect("first registration");
+
+        cancel_operation("test-registry-cancel");
+
+        assert!(handle.is_cancelled());
+        assert!(try_register_operation("test-registry-cancel").is_none());
+        assert!(active_operation_ids().contains(&"test-registry-cancel".to_string()));
+        unregister_operation("test-registry-cancel");
+        assert!(try_register_operation("test-registry-cancel").is_some());
+        unregister_operation("test-registry-cancel");
     }
 }

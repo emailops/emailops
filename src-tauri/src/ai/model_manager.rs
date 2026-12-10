@@ -37,7 +37,7 @@ pub struct ModelDownloadProgress {
     pub model_id: String,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
-    /// "downloading" | "verifying" | "complete" | "error"
+    /// "downloading" | "verifying" | "complete" | "error" | "cancelled"
     pub status: String,
     pub error: Option<String>,
 }
@@ -229,11 +229,7 @@ where
 
     // `.partial` file for resumable writes.
     let partial = dest.with_extension("gguf.partial");
-    let already_downloaded = if partial.exists() {
-        partial.metadata().map(|m| m.len()).unwrap_or(0)
-    } else {
-        0
-    };
+    let already_downloaded = partial_bytes(app_data_dir, model_id).unwrap_or(0);
 
     let (downloaded, total_bytes) = match plan_download_start(already_downloaded, entry.size_bytes) {
         // A previous attempt finished the transfer but not the verification.
@@ -294,6 +290,50 @@ where
     std::fs::rename(&partial, &dest).map_err(|e| AppError::IoError(format!("Failed to finalise model file: {}", e)))?;
 
     Ok(dest)
+}
+
+/// Bytes an earlier download of the catalog model `model_id` left in its
+/// `.partial` file; `None` when there is no such file or no such model.
+pub fn partial_bytes(app_data_dir: &Path, model_id: &str) -> Option<u64> {
+    let entry = crate::ai::model_catalog::find(model_id)?;
+    let partial = model_path(app_data_dir, entry.kind, model_id).with_extension("gguf.partial");
+    partial.metadata().ok().map(|m| m.len())
+}
+
+/// The last progress event a download emitted.
+struct EmitMark {
+    status: String,
+    percent: u8,
+    at: std::time::Instant,
+}
+
+impl EmitMark {
+    fn of(progress: &ModelDownloadProgress, at: std::time::Instant) -> Self {
+        EmitMark {
+            status: progress.status.clone(),
+            percent: download_percent(progress),
+            at,
+        }
+    }
+}
+
+fn download_percent(progress: &ModelDownloadProgress) -> u8 {
+    if progress.total_bytes == 0 {
+        return 0;
+    }
+    (progress.downloaded_bytes.saturating_mul(100) / progress.total_bytes).min(100) as u8
+}
+
+/// Whether `next` is worth an event: a new status, a whole percentage point
+/// more, or half a second since the last one. One event per network chunk
+/// sent the webview a few hundred thousand events for a large model.
+fn progress_emit_due(last: Option<&EmitMark>, next: &ModelDownloadProgress, now: std::time::Instant) -> bool {
+    let Some(last) = last else {
+        return true;
+    };
+    last.status != next.status
+        || download_percent(next) > last.percent
+        || now.duration_since(last.at) >= std::time::Duration::from_millis(500)
 }
 
 /// How a download starts, given what an earlier attempt left in `.partial`.
@@ -410,6 +450,7 @@ where
 
     let mut stream = resp.bytes_stream();
     let mut downloaded = start;
+    let mut last_emit: Option<EmitMark> = None;
 
     while let Some(chunk) = stream.next().await {
         // Check for user cancellation between chunks. Bail out cleanly so
@@ -434,13 +475,18 @@ where
 
         downloaded += chunk.len() as u64;
 
-        on_progress(ModelDownloadProgress {
+        let progress = ModelDownloadProgress {
             model_id: model_id.to_string(),
             downloaded_bytes: downloaded,
             total_bytes,
             status: "downloading".to_string(),
             error: None,
-        });
+        };
+        let now = std::time::Instant::now();
+        if progress_emit_due(last_emit.as_ref(), &progress, now) {
+            last_emit = Some(EmitMark::of(&progress, now));
+            on_progress(progress);
+        }
     }
 
     // Flush and close before hashing.
@@ -1091,5 +1137,98 @@ mod tests {
 
         seed_bundled_model(&src, &data_dir, ModelKind::Embedding, "nomic").unwrap();
         assert!(embed_models_dir(&data_dir).exists(), "models/embed/ must be created");
+    }
+
+    // ── progress spacing ─────────────────────────────────────────────────────
+
+    fn progress(status: &str, downloaded: u64, total: u64) -> ModelDownloadProgress {
+        ModelDownloadProgress {
+            model_id: "m".to_string(),
+            downloaded_bytes: downloaded,
+            total_bytes: total,
+            status: status.to_string(),
+            error: None,
+        }
+    }
+
+    fn mark(status: &str, percent: u8, at: std::time::Instant) -> EmitMark {
+        EmitMark {
+            status: status.to_string(),
+            percent,
+            at,
+        }
+    }
+
+    #[test]
+    fn the_first_progress_event_is_emitted() {
+        let now = std::time::Instant::now();
+        assert!(progress_emit_due(None, &progress("downloading", 1, 1000), now));
+    }
+
+    #[test]
+    fn a_new_status_is_emitted_at_once() {
+        let now = std::time::Instant::now();
+        let last = mark("downloading", 40, now);
+        assert!(progress_emit_due(Some(&last), &progress("verifying", 400, 1000), now));
+    }
+
+    #[test]
+    fn a_whole_percentage_point_is_emitted() {
+        let now = std::time::Instant::now();
+        let last = mark("downloading", 40, now);
+        assert!(progress_emit_due(Some(&last), &progress("downloading", 410, 1000), now));
+    }
+
+    /// One event per network chunk flooded the webview: a few hundred
+    /// thousand events for a large model.
+    #[test]
+    fn chunks_within_the_same_percentage_point_are_held_back() {
+        let now = std::time::Instant::now();
+        let last = mark("downloading", 40, now);
+        let soon = now + std::time::Duration::from_millis(100);
+        assert!(!progress_emit_due(
+            Some(&last),
+            &progress("downloading", 405, 1000),
+            soon
+        ));
+    }
+
+    #[test]
+    fn a_slow_download_still_reports_every_half_second() {
+        let now = std::time::Instant::now();
+        let last = mark("downloading", 40, now);
+        let later = now + std::time::Duration::from_millis(500);
+        assert!(progress_emit_due(
+            Some(&last),
+            &progress("downloading", 401, 1000),
+            later
+        ));
+    }
+
+    #[test]
+    fn an_unknown_total_counts_as_zero_percent() {
+        let now = std::time::Instant::now();
+        let last = mark("downloading", 0, now);
+        assert!(!progress_emit_due(Some(&last), &progress("downloading", 5000, 0), now));
+    }
+
+    // ── partial file size ────────────────────────────────────────────────────
+
+    #[test]
+    fn partial_bytes_reads_the_size_of_a_catalog_models_partial_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let id = "qwen3.5-9b-q4_k_m";
+        let dest = model_path(tmp.path(), ModelKind::Chat, id);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(dest.with_extension("gguf.partial"), vec![0u8; 1234]).unwrap();
+
+        assert_eq!(partial_bytes(tmp.path(), id), Some(1234));
+    }
+
+    #[test]
+    fn partial_bytes_is_none_without_a_partial_file_or_outside_the_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(partial_bytes(tmp.path(), "qwen3.5-9b-q4_k_m"), None);
+        assert_eq!(partial_bytes(tmp.path(), "not-in-the-catalog"), None);
     }
 }
