@@ -103,7 +103,7 @@ async-trait = "0.1"
 # docs/DECISIONS.md). Bump `rev` by pinning a commit of its emailops/2.4-panic-free branch.
 imap = { git = "https://github.com/emailops/rust-imap", rev = "baa933d5c37e145499fca1e1cbb779b3f944b6a1", features = ["native-tls"] }
 native-tls = "0.2"
-lettre = { version = "0.11.22", features = ["tokio1", "tokio1-native-tls", "builder"] }
+lettre = { version = "0.11.26", features = ["tokio1", "tokio1-native-tls", "builder"] }
 mailparse = "0.19"
 ammonia = "4"
 futures = "0.3"
