@@ -95,6 +95,9 @@ checks it before moving on — until then, keyword-only results are expected.
 - Check which Gmail categories are selected; if none are, nothing gets classified. <!-- claim:trbl-classification-tagging-2 -->
 - For mail that arrived before you enabled it, use **Classify Unclassified**, or
   **Reclassify All** after changing the prompt or rules. <!-- claim:trbl-classification-tagging-3 -->
+- Right after setup, the chat model may still be downloading: until it finishes only your
+  rules tag mail, and the rest is classified once the download completes — see
+  [While the model downloads](../getting-started/#while-the-model-downloads). <!-- claim:trbl-classification-tagging-4 -->
 
 ## Gmail sync stalls or reports rate limits
 

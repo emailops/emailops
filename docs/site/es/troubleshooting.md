@@ -102,6 +102,9 @@ esperado es que solo haya resultados por palabras clave.
   nada. <!-- claim:trbl-classification-tagging-2 -->
 - Para el correo que llegó antes de activarlo, usa **Clasificar sin clasificar**, o
   **Reclasificar todos** tras cambiar el prompt o las reglas. <!-- claim:trbl-classification-tagging-3 -->
+- Justo después de la instalación, el modelo de chat puede seguir descargándose: hasta que
+  termina solo etiquetan tus reglas, y el resto se clasifica al completarse la descarga —
+  consulta [Mientras se descarga el modelo](../getting-started/#while-the-model-downloads). <!-- claim:trbl-classification-tagging-4 -->
 
 ## La sincronización de Gmail se atasca o avisa de límites
 

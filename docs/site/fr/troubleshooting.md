@@ -106,6 +106,10 @@ d'ici là, des résultats par mots-clés uniquement sont normaux.
   classé. <!-- claim:trbl-classification-tagging-2 -->
 - Pour le courrier arrivé avant l'activation, utilisez **Classer les non classés**, ou
   **Tout reclasser** après une modification du prompt ou des règles. <!-- claim:trbl-classification-tagging-3 -->
+- Juste après l'installation, le modèle de chat peut encore être en cours de téléchargement :
+  d'ici là seules vos règles étiquettent le courrier, et le reste est classé une fois le
+  téléchargement terminé — voir
+  [Pendant le téléchargement du modèle](../getting-started/#while-the-model-downloads). <!-- claim:trbl-classification-tagging-4 -->
 
 ## La synchronisation Gmail se bloque ou signale des limites
 

@@ -5309,3 +5309,38 @@ would be trusted unseen. *Granting it from Settings* — the user would allow a 
 ever having seen a real call's arguments. *Keeping the grant across a changed description
 or schema* — the user allowed the text they read, not the new one. *Keeping the tools when
 the address changes* — the stored descriptions were written by another server.
+
+## 2026-12-10 — Onboarding asks for the account first and downloads the model in the background
+
+**Decision:** The first-run wizard runs account → inbox layout → AI choice → engine. A fresh
+install writes `ai_enabled=false` and then `onboarding_completed=false` before the wizard
+opens, so no AI work touches the mail until the user finishes the engine step, and closing
+the app halfway brings the wizard back on the next launch (at the layout step once an
+account exists). The engine step's primary button names the download size; pressing it is
+the consent to download: it starts the download, saves the AI config and ends the wizard,
+and the model downloads in the background while the inbox fills. A stopped download is
+resumed with one click from what is already on disk, never automatically. While the chat
+model is missing, `get_chat_model` returns the typed error `ai_model_not_ready`; the chat
+says so and disables its input, and the status bar shows the download. Classification keeps
+applying rules without the chat model, the mail that waits for the model is not counted as
+an error, and the log gets one line when classification pauses and one when it resumes. When
+the download finishes, only classification is queued, for the enabled accounts; the rest of
+the AI work catches up on the next idle sync. The wizard's Ollama card is replaced by **My
+own server**, which saves an `openai_compatible` config through the same path as Settings
+and asks for confirmation before mail goes to another machine; native Ollama stays in
+Settings.
+**Context:** On a fresh install with local AI, the old wizard kept **Continue** disabled
+until the chat model was on disk — 3 GB on a 16 GB machine and up to 22 GB on a large one —
+and only then asked for the account. Downloads of the installer far exceed Gmail sign-ins
+in the aggregate metrics, which points at people leaving between installing and connecting
+an account; with no telemetry that link is a hypothesis. Putting the account first exposed
+three faults the change also fixes: AI counted as enabled before anyone chose it, a wizard
+closed halfway was marked done, and classification without a model left one error per
+message.
+**Rejected:** *AI first, without blocking* — the account would still wait behind a choice
+most people cannot judge yet. *Resuming a partial download at startup* — a multi-GB transfer
+the user did not ask for on this launch. *A stored "AI ready" state* — it goes stale; the
+status is computed from the config, the files on disk and the running download. *Raising
+"not ready" when the provider loads* — it would also stop embeddings, which do not need the
+chat model. *Processing all pending AI work when the download ends* — classification is what
+the user sees missing; the rest can wait for the next idle sync.

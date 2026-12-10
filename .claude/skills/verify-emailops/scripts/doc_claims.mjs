@@ -221,90 +221,168 @@ async function fresh() {
 }
 
 async function wizard() {
-  const wizardSteps = {};
+  // The step header of each screen, «STEP n OF N», in the order the wizard shows them.
+  const stepOf = (s) => (s.match(/STEP (\d) OF (\d)/) || []).slice(1).map(Number);
+  const seen = {};
 
-  // Step 1 — AI or plain.
-  const step1 = await screen();
-  wizardSteps.ai = step1.match(/STEP 1 OF (\d)/)?.[1];
-  await claim('start-1-ai-1', 'recomendación por hardware', {
+  // Step 1 — the account.
+  const accountStep = await screen();
+  seen.account = stepOf(accountStep);
+  await claim('start-connect-1', 'primer paso', {
+    covers: ['The first step adds your first mailbox; Skip for now moves on without one.'],
+    how: 'En una instalación nueva, comprueba que el primer paso del asistente es el de la cuenta (ofrece Gmail) y que tiene el botón que nombra la doc para seguir sin cuenta; pulsarlo lleva al paso siguiente, lo comprueba el caso «pasos y orden».',
+  }, async ({ doc }) => {
+    doc.match(/The first step adds your first mailbox/);
+    const [skip] = doc.bold();
+    const [n] = seen.account;
+    return ok(n === 1 && /Gmail/.test(accountStep) && (await buttons()).includes(skip),
+      `el paso 1 añade la cuenta y ofrece «${skip}»`,
+      `el paso de cuentas es el ${n}; «${skip}»: ${(await buttons()).includes(skip) ? 'sí' : 'no'}`);
+  });
+  await claim('feat-accounts-sync-1', 'proveedores', {
+    covers: ['Connect as many mailboxes as you like — Gmail, Outlook / Microsoft 365 (Graph API), and any IMAP/SMTP server'], proof: 'label',
+    how: 'Lee los proveedores que nombra la doc y comprueba que el paso de cuentas ofrece cada uno. Que la conexión funcione necesita una cuenta real.',
+  }, async ({ doc }) => {
+    doc.match(/Gmail, Outlook \/ Microsoft 365 \(Graph API\)/);
+    const want = ['Gmail', 'Outlook / Microsoft 365', 'Graph API', 'IMAP / SMTP'].filter((x) => !accountStep.includes(x));
+    return ok(!want.length, 'Gmail, Outlook (Graph API) e IMAP/SMTP', `falta: ${want.join(', ')}`);
+  });
+  await claim('start-connect-2', 'Gmail', {
+    covers: ['Gmail — sign in through your browser and grant access.'], proof: 'label',
+    how: 'Comprueba que la opción Gmail del paso de cuentas es el inicio de sesión con OAuth de Google (en el navegador). Completar el flujo necesita una cuenta real.',
+  }, async ({ doc }) => {
+    doc.match(/sign in through your browser/);
+    return ok(accountStep.includes('Sign in with Google OAuth'), 'Gmail vía OAuth de Google', 'no hay Gmail con OAuth');
+  });
+  await claim('start-connect-3', 'Outlook', {
+    covers: ['Outlook / Microsoft 365 — same browser flow, via the Microsoft Graph API.'], proof: 'label',
+    how: 'Comprueba que la opción Outlook del paso de cuentas es OAuth de Microsoft sobre Graph API. Completar el flujo necesita una cuenta real.',
+  }, async ({ doc }) => {
+    doc.match(/Microsoft Graph API/);
+    return ok(accountStep.includes('Microsoft OAuth (Graph API)'), 'Outlook vía OAuth de Microsoft (Graph API)', 'no hay Outlook con Graph');
+  });
+  await press('IMAP / SMTP');
+  const imapForm = await screen();
+  await claim('start-connect-4', 'formulario IMAP', {
+    covers: ['IMAP / SMTP — iCloud, Yahoo, Fastmail, ProtonMail Bridge or any custom server.', 'Enter the server details and credentials directly.'],
+    how: 'Abre el alta IMAP del asistente; lee de la doc los proveedores que nombra y comprueba que cada uno es un preajuste del formulario, y que el formulario pide servidores IMAP y SMTP y contraseña.',
+  }, async ({ doc }) => {
+    const named = doc.match(/IMAP \/ SMTP — (.+) or any custom server/)[1].split(/, | or /);
+    const missing = named.filter((n) => !imapForm.includes(n));
+    const fields = ['IMAP host', 'SMTP host', 'Password'].filter((f) => !imapForm.includes(f));
+    return ok(!missing.length && !fields.length, `preajustes ${named.join(', ')} y campos de servidor y contraseña`, `falta: ${[...missing, ...fields].join(', ')}`);
+  });
+  await claim('feat-accounts-sync-2', 'nombre IMAP', {
+    covers: ['IMAP accounts with the display name you gave when connecting them'], proof: 'label',
+    how: 'Comprueba que el alta IMAP pide un nombre para mostrar. Que ese nombre acabe en el remitente de lo enviado necesita enviar desde una cuenta real.',
+  }, async ({ doc }) => {
+    doc.match(/display name you gave when connecting/);
+    return ok(imapForm.includes('Display Name'), 'el alta IMAP pide un nombre para mostrar', 'el formulario IMAP no pide nombre');
+  });
+  await press('Cancel');
+  await press(bold('start-connect-1')[0]);
+
+  // Step 2 — the inbox layout.
+  const layoutStep = await screen();
+  seen.layout = stepOf(layoutStep);
+  await claim('start-inbox-layout-1', 'paso de diseño', {
+    covers: ['Choose how the mailbox is laid out — split (list on the left, message on the right) or full width (one pane at a time).'],
+    how: 'En el paso de diseño del asistente, comprueba que las dos opciones que nombra la doc aparecen, y que su descripción coincide: lista a la izquierda y contenido a la derecha, frente a una sola columna.',
+  }, async ({ doc }) => {
+    doc.match(/split \(list on the left, message on the right\) or full width/);
+    const good = /Split view Email list on the left, content on the right/.test(layoutStep) && /Full-width list Single-column list/.test(layoutStep);
+    return ok(good, '«Split view» (lista a la izquierda) y «Full-width list» (una columna)', 'faltan las dos opciones de diseño');
+  });
+  await press('Split view'); await press('Continue');
+
+  // Step 3 — AI or plain.
+  const choiceStep = await screen();
+  seen.aiChoice = stepOf(choiceStep);
+  await claim('start-ai-choice-1', 'recomendación por hardware', {
     covers: ['EmailOps inspects your hardware and recommends whether to enable local AI.', 'Pick:'],
-    how: 'En una instalación nueva, lee qué opción del paso 1 lleva «Recommended» y la compara con lo que esta máquina puede correr: en Apple Silicon debe recomendar la IA local, en otra máquina el cliente sin IA.',
+    how: 'En una instalación nueva, lee qué opción del paso de la IA lleva «Recommended» y la compara con lo que esta máquina puede correr: en Apple Silicon debe recomendar la IA local, en otra máquina el cliente sin IA.',
   }, async ({ doc }) => {
     doc.match(/recommends whether to enable local AI/);
     const canRunLocally = process.platform === 'darwin' && process.arch === 'arm64';
-    const recommendsAi = /Recommended — this machine can run AI locally/.test(step1);
-    const recommendsPlain = /Recommended — no AI hardware required/.test(step1);
+    const recommendsAi = /Recommended — this machine can run AI locally/.test(choiceStep);
+    const recommendsPlain = /Recommended — no AI hardware required/.test(choiceStep);
     return ok(recommendsAi === canRunLocally && recommendsPlain === !canRunLocally,
       `en ${process.platform}/${process.arch} recomienda ${recommendsAi ? 'la IA local' : 'el cliente sin IA'}, como corresponde a este hardware`,
       `en ${process.platform}/${process.arch} la recomendación no corresponde al hardware (IA: ${recommendsAi}, sin IA: ${recommendsPlain})`);
   });
-  await claim('start-1-ai-2', 'opción IA', {
+  await claim('start-ai-choice-2', 'opción IA', {
     covers: ['Use AI'], proof: 'label',
-    how: 'Comprueba que el paso 1 ofrece la opción con el nombre en negrita de la doc («Use AI»). Que esas funciones corran en la máquina no se ve en el asistente.',
+    how: 'Comprueba que el paso de la IA ofrece la opción con el nombre en negrita de la doc («Use AI»). Que esas funciones corran en la máquina no se ve en el asistente.',
   }, async () => {
-    const { missing, want } = await labelsVisible('start-1-ai-2');
-    return ok(!missing.length, `el paso 1 ofrece «${want.join('», «')}»`, `el paso 1 no muestra ${missing.map((m) => `«${m}»`).join(', ')}`);
-  }, 'Quote the wizard option exactly as step 1 shows it, in each language.');
-  await claim('start-1-ai-3', 'opción sin IA', {
+    const { missing, want } = await labelsVisible('start-ai-choice-2');
+    return ok(!missing.length, `el paso de la IA ofrece «${want.join('», «')}»`, `el paso de la IA no muestra ${missing.map((m) => `«${m}»`).join(', ')}`);
+  }, 'Quote the wizard option exactly as the AI step shows it, in each language.');
+  await claim('start-ai-choice-3', 'opción sin IA', {
     covers: ['Plain email client'], proof: 'label',
-    how: 'Comprueba que el paso 1 ofrece «Plain email client». Que no se descargue ningún modelo lo prueba el caso «sin modelos» tras el asistente.',
+    how: 'Comprueba que el paso de la IA ofrece «Plain email client». Que no se descargue ningún modelo lo prueba el caso «sin modelos» tras el asistente.',
   }, async () => {
-    const { missing } = await labelsVisible('start-1-ai-3', { only: ['Plain email client'] });
-    return ok(!missing.length, 'el paso 1 ofrece «Plain email client»', 'el paso 1 no ofrece «Plain email client»');
+    const { missing } = await labelsVisible('start-ai-choice-3', { only: ['Plain email client'] });
+    return ok(!missing.length, 'el paso de la IA ofrece «Plain email client»', 'el paso de la IA no ofrece «Plain email client»');
   });
   await claim('inst-system-requirements-1', 'la IA es opcional', {
     covers: ['You can decline it in the first-run wizard and run EmailOps as a plain email client'],
     how: 'Recorre el asistente eligiendo «Plain email client» hasta el final: la instalación termina sin IA. Aquí comprueba que la opción existe; el recorrido completo está en los casos siguientes.',
   }, async ({ doc }) => {
     doc.match(/decline it in the first-run wizard/);
-    return ok(step1.includes('Plain email client'), 'el asistente ofrece rechazar la IA', 'no hay opción sin IA');
+    return ok(choiceStep.includes('Plain email client'), 'el asistente ofrece rechazar la IA', 'no hay opción sin IA');
   });
-  await claim('inst-system-requirements-local-ai-1', 'disco y memoria mínimos', {
-    covers: ['| Minimum | 8 GB unified', '| Free disk | ~3 GB'],
-    how: 'Lee en el paso 1 la línea de hardware que la app calcula del catálogo («N GB+ RAM, ~X GB disk for the smallest model») y la compara con las filas «Minimum» y «Free disk» de la tabla de la doc.',
+  await claim('inst-system-requirements-local-ai-1', 'memoria mínima', {
+    covers: ['| Minimum | 8 GB unified'],
+    how: 'Lee en el paso de la IA la memoria mínima que la app calcula del catálogo («Hardware: N GB+ RAM») y la compara con la fila «Minimum» de la tabla de la doc.',
   }, async ({ doc }) => {
-    const [, ram, disk] = step1.match(/Hardware: (\d+) GB\+ RAM, ~([\d.]+) GB disk for the smallest model/) || [];
+    const ram = choiceStep.match(/Hardware: (\d+) GB\+ RAM/)?.[1];
     const docRam = doc.number(/Minimum \| (\d+) GB unified/);
-    const docDisk = doc.number(/Free disk \| ~(\d+) GB/);
-    return ok(+ram === docRam && Math.round(+disk) === docDisk,
-      `el asistente pide ${ram} GB de RAM y ~${disk} GB de disco; la doc, ${docRam} GB y ~${docDisk} GB`,
-      `el asistente pide ${ram} GB de RAM y ~${disk} GB de disco; la doc dice ${docRam} GB y ~${docDisk} GB`);
-  }, 'Quote the RAM and disk figures the wizard derives from the catalog in the requirements table, in all four languages.');
+    return ok(+ram === docRam, `el asistente pide ${ram} GB de RAM; la doc, ${docRam} GB`, `el asistente pide ${ram} GB de RAM; la doc dice ${docRam} GB`);
+  }, 'Quote the RAM figure the wizard derives from the catalog in the requirements table, in all four languages.');
   await claim('ai-classification-1', 'tres ejes', {
     covers: ['tagged along three axes — priority, intent and topic'], proof: 'label',
     how: 'Lee los tres ejes que nombra la doc y comprueba que el asistente anuncia la clasificación con esos mismos ejes. Que el correo se etiquete de verdad necesita un modelo descargado.',
   }, async ({ doc }) => {
     const axes = doc.match(/three axes — (\w+), (\w+) and (\w+)/).slice(1);
-    const shown = step1.match(/Auto-classification \(([^)]+)\)/)?.[1] || '';
+    const shown = choiceStep.match(/Auto-classification \(([^)]+)\)/)?.[1] || '';
     return ok(axes.every((x) => shown.includes(x)), `el asistente anuncia ${shown}`, `la doc dice ${axes.join(', ')}; el asistente, «${shown}»`);
   });
   await claim('inst-system-requirements-local-ai-1', 'fuera de la tabla', {
     covers: ['One of the most important requirements for running local AI is the memory available'],
-    how: 'El asistente condiciona la recomendación de IA local a la memoria: comprueba que la línea de hardware del paso 1 la expresa en GB de RAM.',
+    how: 'El asistente condiciona la recomendación de IA local a la memoria: comprueba que la línea de hardware del paso de la IA la expresa en GB de RAM.',
   }, async ({ doc }) => {
     doc.match(/memory available to load the model/);
-    return ok(/Hardware: \d+ GB\+ RAM/.test(step1), 'el asistente pide un mínimo de memoria para la IA local', 'el asistente no menciona memoria');
+    return ok(/Hardware: \d+ GB\+ RAM/.test(choiceStep), 'el asistente pide un mínimo de memoria para la IA local', 'el asistente no menciona memoria');
   });
 
-  // Step 2 — backend and model (AI path). Continue stays disabled without a model.
+  // Step 4 — engine and model (AI path). Nothing is saved: the case goes back.
   await press('Use AI'); await press('Continue');
   const step2 = await screen();
-  await claim('start-2-ai-1', 'backends', {
-    covers: ['| In-app |', '| Ollama |', '| OpenRouter |'], proof: 'label',
-    how: 'Tras elegir «Use AI», lee los nombres de backend en negrita de la tabla y comprueba que el paso 2 los ofrece tal cual. Lo que hace cada backend lo prueban los casos de Ajustes → AI Backend & Models.',
+  seen.aiBackend = stepOf(step2);
+  await claim('start-ai-engine-1', 'backends', {
+    covers: ['| In-app |', '| My own server |', '| OpenRouter |'], proof: 'label',
+    how: 'Tras elegir «Use AI», lee los nombres de backend en negrita de la tabla y comprueba que el paso del motor los ofrece tal cual. Lo que hace cada backend lo prueban los casos de Ajustes → AI Backend & Models.',
   }, async () => {
-    const { missing } = await labelsVisible('start-2-ai-1');
-    const shown = ['In-app', 'Ollama', 'OpenRouter'].filter((l) => step2.includes(l));
+    const { missing } = await labelsVisible('start-ai-engine-1');
+    const shown = ['In-app', 'My own server', 'OpenRouter'].filter((l) => step2.includes(l));
     return ok(!missing.length, 'los tres backends con sus nombres', `el doc cita ${missing.map((m) => `«${m}»`).join(', ')}; el asistente muestra ${shown.join(', ')}`);
-  }, 'Quote the backend names as the wizard shows them (In-app, Ollama, OpenRouter) in all four languages.');
-  await claim('start-2-ai-1', 'In-app por defecto', {
+  }, 'Quote the backend names as the wizard shows them (In-app, My own server, OpenRouter) in all four languages.');
+  await claim('start-ai-engine-1', 'servidores nombrados', {
+    covers: ['An OpenAI-compatible server you already run, such as Ollama or LM Studio.'], proof: 'label',
+    how: 'Lee los servidores que la doc pone de ejemplo y comprueba que la tarjeta «My own server» del asistente los nombra.',
+  }, async ({ doc }) => {
+    const named = doc.match(/such as (.+?) or (.+?)\./).slice(1);
+    const card = step2.match(/My own server (.{0,80})/)?.[1] || '';
+    return ok(named.every((n) => card.includes(n)), `la tarjeta dice «${card.slice(0, 40)}»`, `la doc nombra ${named.join(' y ')}; la tarjeta dice «${card.slice(0, 40)}»`);
+  });
+  await claim('start-ai-engine-1', 'In-app por defecto', {
     covers: ['| In-app | The default.'],
-    how: 'Comprueba que, sin tocar nada, el paso 2 muestra el catálogo del backend In-app (las filas «N+ GB RAM · X GB»), es decir, que In-app es el backend preseleccionado.',
+    how: 'Comprueba que, sin tocar nada, el paso del motor muestra el catálogo del backend In-app (las filas «N+ GB RAM · X GB»), es decir, que In-app es el backend preseleccionado.',
   }, async ({ doc }) => {
     doc.match(/In-app \| The default/);
-    return ok((await catalogRows()).length > 0, 'In-app viene seleccionado: el paso 2 muestra su catálogo', 'el paso 2 no muestra el catálogo de In-app');
+    return ok((await catalogRows()).length > 0, 'In-app viene seleccionado: el paso del motor muestra su catálogo', 'el paso del motor no muestra el catálogo de In-app');
   });
-  await claim('start-2-ai-2', 'recomendado según memoria', {
+  await claim('start-ai-engine-2', 'recomendado según memoria', {
     covers: ['EmailOps preselects the largest model your machine can comfortably run', 'on a 16 GB machine that is Qwen 3.5 4B'],
     how: 'Lee la memoria de esta máquina y las filas del selector, calcula qué modelo le corresponde (el mayor cuyo mínimo cabe dos veces en la RAM) y comprueba que el distintivo «Recommended» está en él; si la máquina tiene la memoria que nombra la doc, el modelo debe ser el que la doc nombra.',
   }, async ({ doc }) => {
@@ -321,7 +399,7 @@ async function wizard() {
       `${Math.round(ramGb)} GB → «${badged?.name}» recomendado${sameSize ? `, el que nombra la doc para ${docRam} GB` : ''}`,
       `${Math.round(ramGb)} GB: la app recomienda «${badged?.name}», la regla predice «${expect.name}»${sameSize ? ` y la doc nombra «${docModel}»` : ''}`);
   });
-  await claim('start-2-ai-2', 'descarga del recomendado', {
+  await claim('start-ai-engine-2', 'descarga del recomendado', {
     covers: ['about 3 GB to download'],
     how: 'Lee el tamaño de descarga que el selector muestra para el modelo que la doc nombra (el recomendado en la máquina de la doc, no necesariamente en esta) y lo compara con la cifra de la doc.',
   }, async ({ doc }) => {
@@ -333,17 +411,17 @@ async function wizard() {
   });
   await claim('priv-there-no-1', 'origen de los modelos', {
     covers: ['| Hugging Face | Only while downloading an AI model you picked'], proof: 'label',
-    how: 'Comprueba que el paso 2 declara Hugging Face como origen de las descargas. Que la app no contacte con Hugging Face fuera de una descarga se comprueba con la auditoría de red que propone la propia página.',
+    how: 'Comprueba que el paso del motor declara Hugging Face como origen de las descargas. Que la app no contacte con Hugging Face fuera de una descarga se comprueba con la auditoría de red que propone la propia página.',
   }, async ({ doc }) => {
     doc.match(/Hugging Face/);
     return ok(/Models downloaded from Hugging Face/.test(step2), 'el asistente declara Hugging Face como origen de los modelos', 'no lo dice');
   });
-  await claim('start-2-ai-4', 'búsqueda sin descarga', {
+  await claim('start-ai-engine-4', 'búsqueda sin descarga', {
     covers: ['so there is nothing to download for search'], proof: 'label',
-    how: 'Comprueba que el paso 2 del asistente dice que el modelo de búsqueda viene incluido y no hay que descargarlo. Que de verdad esté ya en disco lo prueba el caso «incluido de fábrica».',
+    how: 'Comprueba que el paso del motor dice que el modelo de búsqueda viene incluido y no hay que descargarlo. Que de verdad esté ya en disco lo prueba el caso «incluido de fábrica».',
   }, async ({ doc }) => {
     doc.match(/nothing to download for search/);
-    return ok(/built-in with the app — no download needed/.test(step2), 'el paso 2 dice que el modelo de búsqueda viene incluido', 'no lo dice');
+    return ok(/built-in with the app — no download needed/.test(step2), 'el paso del motor dice que el modelo de búsqueda viene incluido', 'no lo dice');
   });
   await claim('ai-choosing-backend-model-catalog-1', 'tabla vs selector', {
     covers: ['| Qwen 3.5 4B |', '| Qwen 3.5 4B Q8 |', '| Qwen 3.5 9B |', '| Gemma 4 12B Instruct |', '| Qwen 3.5 27B |', '| Qwen 3.6 35B A3B |'],
@@ -371,6 +449,16 @@ async function wizard() {
       `«${min.name}» pide ${min.ram} GB y el mayor ${max} GB, como dice la doc`,
       `el selector: «${min.name}» ${min.ram} GB, máximo ${max} GB; la doc: «${named}» ${small} GB, máximo ${large} GB`);
   });
+  await claim('inst-system-requirements-local-ai-1', 'disco mínimo', {
+    covers: ['| Free disk | ~3 GB'],
+    how: 'Lee en el selector del paso del motor la descarga del modelo de chat con menos memoria (el que la app ofrece en la máquina mínima) y la compara con la fila «Free disk» de la tabla de la doc.',
+  }, async ({ doc }) => {
+    const rows = (await catalogRows()).filter((r) => !/Nomic/.test(r.name));
+    const smallest = rows.reduce((x, r) => (r.ram < x.ram ? r : x));
+    const disk = Number(smallest.size.match(/[\d.]+/)[0]);
+    const docDisk = doc.number(/Free disk \| ~(\d+) GB/);
+    return ok(Math.round(disk) === docDisk, `«${smallest.name}» descarga ${smallest.size}; la doc, ~${docDisk} GB`, `«${smallest.name}» descarga ${smallest.size}; la doc dice ~${docDisk} GB`);
+  }, 'Quote the smallest chat model\'s download in the requirements table, in all four languages.');
   await claim('ai-choosing-backend-model-catalog-6', 'badge', {
     covers: ['One model carries a Recommended badge, chosen for the machine you are on'],
     how: 'Cuenta cuántos modelos del selector llevan «Recommended»: debe ser exactamente uno. A qué modelo corresponde según la memoria lo prueba el caso «recomendado según memoria».',
@@ -379,90 +467,59 @@ async function wizard() {
     const n = (await js(() => document.body.innerText.match(/\nRecommended\n/g)?.length || 0));
     return ok(n === 1, 'un único modelo con «Recommended»', `${n} modelos llevan «Recommended»`);
   });
-  await claim('start-2-ai-2', 'Continue bloqueado sin modelo', {
-    covers: ['With the in-app backend, pick a chat model from the built-in catalog.', 'Continue stays disabled until the chat model has finished downloading, or until you pick a file you already have with Use existing file…'],
-    how: 'En el paso 2 con In-app y sin ningún modelo de chat en disco, comprueba que el botón que nombra la doc («Continue») está deshabilitado y que cada modelo ofrece la alternativa que nombra la doc («Use existing file…»).',
-  }, async () => {
-    const [cont, existing] = bold('start-2-ai-2').filter((l) => !/Qwen/.test(l));
-    const offersExisting = (await buttons()).filter((x) => x === existing).length > 0;
-    return ok((await buttonState(cont)) === 'disabled' && offersExisting,
-      `«${cont}» deshabilitado sin modelo; «${existing}» disponible`,
-      `«${cont}»: ${await buttonState(cont)}; «${existing}»: ${offersExisting ? 'sí' : 'no'}`);
+  await claim('start-model-download-1', 'tamaño en el botón', {
+    covers: ['The button at the bottom of the step says how much it downloads.'],
+    how: 'En una instalación nueva, sin modelos de chat en disco, lee el botón principal del paso del motor y comprueba que nombra el tamaño de descarga del modelo preseleccionado (el que lleva «Recommended»), tal como lo muestra su fila.',
+  }, async ({ doc }) => {
+    doc.match(/says how much it downloads/);
+    const label = await js(() => document.querySelector('[data-testid="ai-backend-primary"]')?.innerText.trim() || '');
+    const recommended = await js(() => document.body.innerText.match(/\n[^\n]+\nRecommended\n\d+\+ GB RAM · ([\d.]+ (?:GB|MB))/)?.[1] || '');
+    return ok(recommended && label.includes(recommended), `el botón dice «${label}», el tamaño del recomendado`,
+      `el botón dice «${label}»; el modelo recomendado descarga ${recommended || '?'}`);
   });
+  await claim('start-model-download-1', 'archivo existente', {
+    covers: ['Use existing file… uses a model file you already have instead.'], proof: 'label',
+    how: 'Comprueba que los modelos que no están en disco ofrecen el botón que nombra la doc («Use existing file…»). Que el archivo elegido se use sin descargar nada lo cubren los tests de StepAiBackend.',
+  }, async ({ doc }) => {
+    const existing = doc.bold().find((l) => /…$/.test(l));
+    return ok(existing && (await buttons()).includes(existing), `los modelos ofrecen «${existing}»`, `no hay «${existing}» en el paso del motor`);
+  });
+  await press('My own server');
+  await claim('start-ai-engine-5', 'dirección del servidor', {
+    covers: ['My own server asks for the server\'s address — Ollama and LM Studio are one click away — and an optional key'],
+    how: 'Elige «My own server» y comprueba que pide la dirección del servidor y una clave, y que el atajo de cada servidor que nombra la doc rellena la dirección al pulsarlo.',
+  }, async ({ doc }) => {
+    const named = doc.match(/— (\S+) and (.+?) are one click away/).slice(1);
+    const filled = [];
+    for (const n of named) {
+      await press(n);
+      filled.push(await js(() => document.querySelector('[data-testid="own-server-url"]')?.value || ''));
+    }
+    const hasKey = /API key/i.test(await screen());
+    const good = filled.length === 2 && filled.every((u) => /^http:\/\/localhost:\d+\/v1$/.test(u)) && filled[0] !== filled[1] && hasKey;
+    return ok(good, `${named.join(' y ')} rellenan ${filled.join(' y ')}; pide una clave`,
+      `${named.join(' y ')} dejan la dirección en ${filled.map((u) => `«${u}»`).join(', ')}; clave: ${hasKey ? 'sí' : 'no'}`);
+  });
+  await press('Back');
 
-  // Plain path: fewer steps, layout, then account.
-  await press('Back'); await press('Plain email client'); await press('Continue');
-  wizardSteps.plain = (await screen()).match(/STEP \d OF (\d)/)?.[1];
-  await claim('start-intro-1', 'pasos del asistente', {
-    covers: ['a wizard of up to four steps runs — three if you choose a plain email client'],
-    how: 'Recorre el asistente de una instalación nueva por los dos caminos y lee «STEP n OF N» en cada uno; compara N con las dos cifras que da la doc («up to four», «three if you choose a plain email client»).',
+  // Plain path: the AI choice is the last step.
+  const backAtChoice = stepOf(await screen());
+  await press('Plain email client'); await press('Continue');
+  const afterPlain = await screen();
+  await claim('start-intro-1', 'pasos y orden', {
+    covers: ['a wizard of four steps runs: your mailbox first, then the inbox layout, then AI', 'Choosing a plain email client ends it at the third step.'],
+    how: 'Recorre el asistente de una instalación nueva y lee «STEP n OF N» en cada paso: comprueba el total que da la doc, que la cuenta, el diseño y la IA van en ese orden, y que eligiendo el cliente sin IA en el paso que dice la doc el asistente se cierra.',
   }, async ({ doc }) => {
-    const max = doc.number(/up to (\w+) steps/);
-    const plain = doc.number(/(\w+) if you choose a plain email client/);
-    return ok(+wizardSteps.ai === max && +wizardSteps.plain === plain,
-      `con IA: ${wizardSteps.ai} pasos; sin IA: ${wizardSteps.plain}, como dice la doc`,
-      `la doc dice ${max} y ${plain}; el asistente tiene ${wizardSteps.ai} con IA y ${wizardSteps.plain} sin IA`);
-  }, 'State the step counts the wizard actually has, with and without AI, in all four languages.');
-  const layoutStep = await screen();
-  await claim('start-3-inbox-1', 'paso de diseño', {
-    covers: ['Choose how the mailbox is laid out — split (list on the left, message on the right) or full width (one pane at a time).'],
-    how: 'En el paso de diseño del asistente, comprueba que las dos opciones que nombra la doc aparecen, y que su descripción coincide: lista a la izquierda y contenido a la derecha, frente a una sola columna.',
-  }, async ({ doc }) => {
-    doc.match(/split \(list on the left, message on the right\) or full width/);
-    const good = /Split view Email list on the left, content on the right/.test(layoutStep) && /Full-width list Single-column list/.test(layoutStep);
-    return ok(good, '«Split view» (lista a la izquierda) y «Full-width list» (una columna)', 'faltan las dos opciones de diseño');
-  });
-  await press('Split view'); await press('Continue');
-  const accountStep = await screen();
-  await claim('start-4-connect-1', 'último paso', {
-    covers: ['The last step adds your first mailbox.'],
-    how: 'Comprueba que el paso de cuentas es el último del asistente (su número coincide con el total de pasos).',
-  }, async ({ doc }) => {
-    doc.match(/The last step adds your first mailbox/);
-    const [, n, of] = accountStep.match(/STEP (\d) OF (\d)/) || [];
-    return ok(n && n === of && /Gmail/.test(accountStep), `el paso ${n} de ${of} añade la cuenta`, `el paso de cuentas es el ${n} de ${of}`);
-  });
-  await claim('feat-accounts-sync-1', 'proveedores', {
-    covers: ['Connect as many mailboxes as you like — Gmail, Outlook / Microsoft 365 (Graph API), and any IMAP/SMTP server'], proof: 'label',
-    how: 'Lee los proveedores que nombra la doc y comprueba que el paso de cuentas ofrece cada uno. Que la conexión funcione necesita una cuenta real.',
-  }, async ({ doc }) => {
-    doc.match(/Gmail, Outlook \/ Microsoft 365 \(Graph API\)/);
-    const want = ['Gmail', 'Outlook / Microsoft 365', 'Graph API', 'IMAP / SMTP'].filter((x) => !accountStep.includes(x));
-    return ok(!want.length, 'Gmail, Outlook (Graph API) e IMAP/SMTP', `falta: ${want.join(', ')}`);
-  });
-  await claim('start-4-connect-2', 'Gmail', {
-    covers: ['Gmail — sign in through your browser and grant access.'], proof: 'label',
-    how: 'Comprueba que la opción Gmail del paso de cuentas es el inicio de sesión con OAuth de Google (en el navegador). Completar el flujo necesita una cuenta real.',
-  }, async ({ doc }) => {
-    doc.match(/sign in through your browser/);
-    return ok(accountStep.includes('Sign in with Google OAuth'), 'Gmail vía OAuth de Google', 'no hay Gmail con OAuth');
-  });
-  await claim('start-4-connect-3', 'Outlook', {
-    covers: ['Outlook / Microsoft 365 — same browser flow, via the Microsoft Graph API.'], proof: 'label',
-    how: 'Comprueba que la opción Outlook del paso de cuentas es OAuth de Microsoft sobre Graph API. Completar el flujo necesita una cuenta real.',
-  }, async ({ doc }) => {
-    doc.match(/Microsoft Graph API/);
-    return ok(accountStep.includes('Microsoft OAuth (Graph API)'), 'Outlook vía OAuth de Microsoft (Graph API)', 'no hay Outlook con Graph');
-  });
-  await press('IMAP / SMTP');
-  const imapForm = await screen();
-  await claim('start-4-connect-4', 'formulario IMAP', {
-    covers: ['IMAP / SMTP — iCloud, Yahoo, Fastmail, ProtonMail Bridge or any custom server.', 'Enter the server details and credentials directly.'],
-    how: 'Abre el alta IMAP del asistente; lee de la doc los proveedores que nombra y comprueba que cada uno es un preajuste del formulario, y que el formulario pide servidores IMAP y SMTP y contraseña.',
-  }, async ({ doc }) => {
-    const named = doc.match(/IMAP \/ SMTP — (.+) or any custom server/)[1].split(/, | or /);
-    const missing = named.filter((n) => !imapForm.includes(n));
-    const fields = ['IMAP host', 'SMTP host', 'Password'].filter((f) => !imapForm.includes(f));
-    return ok(!missing.length && !fields.length, `preajustes ${named.join(', ')} y campos de servidor y contraseña`, `falta: ${[...missing, ...fields].join(', ')}`);
-  });
-  await claim('feat-accounts-sync-2', 'nombre IMAP', {
-    covers: ['IMAP accounts with the display name you gave when connecting them'], proof: 'label',
-    how: 'Comprueba que el alta IMAP pide un nombre para mostrar. Que ese nombre acabe en el remitente de lo enviado necesita enviar desde una cuenta real.',
-  }, async ({ doc }) => {
-    doc.match(/display name you gave when connecting/);
-    return ok(imapForm.includes('Display Name'), 'el alta IMAP pide un nombre para mostrar', 'el formulario IMAP no pide nombre');
-  });
-  await press('Cancel'); await press('Skip for now');
+    const total = doc.number(/a wizard of (\w+) steps/);
+    const ORD = { first: 1, second: 2, third: 3, fourth: 4 };
+    const plainEnd = ORD[doc.match(/ends it at the (\w+) step/)[1]];
+    const order = ['account', 'layout', 'aiChoice', 'aiBackend'].map((k) => seen[k]?.[0]);
+    const totals = new Set(Object.values(seen).map((s) => s?.[1]));
+    const closed = !/STEP \d OF \d/.test(afterPlain);
+    const good = order.join() === '1,2,3,4' && totals.size === 1 && totals.has(total) && backAtChoice[0] === plainEnd && closed;
+    return ok(good, `cuenta, diseño, IA y motor son los pasos ${order.join(', ')} de ${total}; «Plain email client» en el paso ${plainEnd} cierra el asistente`,
+      `pasos ${order.join(', ')} de ${[...totals].join('/')}; la IA es el paso ${backAtChoice[0]}; el asistente ${closed ? 'se cerró' : 'siguió abierto'}`);
+  }, 'State the order and the step count the wizard actually has, and where the plain path ends, in all four languages.');
 }
 
 // The value of the form control in the row a label starts: what a setting is
@@ -496,7 +553,7 @@ async function afterWizard() {
   // ── the app without AI (the plain path was taken) ──────────────────────────
   const plainScreen = await screen();
   const plainSide = plainScreen.split('SMART FILTERS')[0];
-  await claim('start-1-ai-3', 'sin modelos', {
+  await claim('start-ai-choice-3', 'sin modelos', {
     covers: ['no model is downloaded'], partial: 'que no se haga ninguna llamada de IA no se observa desde fuera',
     how: 'Tras terminar el asistente por el camino «Plain email client», lista la carpeta models/ del directorio de datos: no debe haber ningún modelo de chat (el de embeddings viene dentro de la app y se copia, no se descarga).',
   }, async ({ doc }) => {
@@ -556,7 +613,7 @@ async function afterWizard() {
     const want = [...langs, 'Split view', 'Full-width list'].filter((l) => !plainTabs.includes(l));
     return ok(!want.length, `${langs.join(', ')} y los dos diseños`, `falta: ${want.join(', ')}`);
   });
-  await claim('start-3-inbox-1', 'Settings → Appearance', {
+  await claim('start-inbox-layout-1', 'Settings → Appearance', {
     covers: ['Change both whenever you like in Settings → Appearance, along with the interface language (English, Spanish, French, German).'],
     how: 'Abre Ajustes → Appearance y comprueba que están allí el diseño de la bandeja, el tema y «Display language» con los idiomas que enumera la doc.',
   }, async ({ doc }) => {
@@ -726,7 +783,7 @@ async function afterWizard() {
     const shown = ['AI Classification', 'AI Search'].filter((t) => aiDialog.includes(t));
     return ok(shown.length === 2 && !/AI Classification/.test(plainDialog), 'el interruptor enciende todas las funciones de IA', `tras encenderlo: ${shown.join(', ') || 'ninguna pestaña de IA'}`);
   });
-  await claim('start-1-ai-3', 'encender más tarde', {
+  await claim('start-ai-choice-3', 'encender más tarde', {
     covers: ['You can turn AI on later in Settings → AI Backend & Models'],
     how: 'Tras el camino sin IA, enciende «AI Features» en Ajustes → AI Backend & Models y comprueba que las funciones de IA aparecen.',
   }, async ({ doc }) => {
@@ -812,7 +869,7 @@ async function afterWizard() {
     await press('OpenRouter'); const or = await screen(); await press('In-app');
     return ok(/API Key/i.test(or), 'la IA puede enrutarse a OpenRouter', 'no se puede elegir OpenRouter');
   });
-  await claim('start-2-ai-4', 'incluido de fábrica', {
+  await claim('start-ai-engine-4', 'incluido de fábrica', {
     covers: ['The embedding model that powers semantic search (Nomic Embed Text v1.5, ~80 MB) ships inside the app on macOS'],
     how: 'En la instalación nueva, sin haber descargado nada, busca en el catálogo de AI Backend & Models el modelo de embeddings que nombra la doc: debe figurar como «Downloaded» y pesar lo que dice la doc (±15 %).',
   }, async ({ doc }) => {
@@ -822,7 +879,7 @@ async function afterWizard() {
     return ok(size && Math.abs(size - +mb) / +mb <= 0.15, `${name} viene descargado de fábrica y pesa ${size} MB`,
       row ? `${name} pesa ${size} MB; la doc dice ~${mb} MB` : `${name} no figura como descargado en una instalación nueva`);
   });
-  await claim('start-2-ai-2', 'tool-calling', {
+  await claim('start-ai-engine-2', 'tool-calling', {
     covers: ['Every recommended model supports the tool-calling that chat relies on.'],
     how: 'En el catálogo de AI Backend & Models, lee la fila del modelo con «Recommended» y comprueba que lleva la marca «tool-calling».',
   }, async ({ doc }) => {
