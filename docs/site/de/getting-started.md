@@ -42,7 +42,7 @@ hinzu. Mit mehreren verbundenen Konten erhalten Sie zusätzlich zu den Einzelans
 Wählen Sie die Aufteilung — **geteilt** (Liste links, Nachricht rechts) oder **volle Breite**
 (ein Bereich nach dem anderen). Derselbe Schritt bietet das Farbschema an: hell, dunkel oder
 wie das System. Beides ist jederzeit änderbar unter **Einstellungen → Erscheinungsbild**,
-zusammen mit der Sprache der Oberfläche (Deutsch, Englisch, Spanisch, Französisch).
+zusammen mit der Sprache der Oberfläche (Deutsch, Englisch, Spanisch, Französisch, vereinfachtes Chinesisch).
 
 ## KI an oder aus {#ai-on-or-off}
 

@@ -460,9 +460,10 @@ until you allow them, and credentials live in the system keyring. All of it is c
 ## Interface {#interface}
 
 <!-- claim:feat-interface-1 -->
-Split or full-width inbox layout, and a UI available in English, Spanish, French and German.
-The AI's output language is set separately, so you can read the interface in one language and
-have replies drafted in another.
+Split or full-width inbox layout, and a UI available in English, Spanish, French, German and
+Simplified Chinese. The AI's output language is set separately, so you can read the interface in
+one language and have replies drafted in another. The help guides are in English, Spanish, French
+and German.
 
 <!-- claim:feat-interface-2 -->
 EmailOps has a light and a dark theme. **Settings → Appearance → Theme** offers **Light**,

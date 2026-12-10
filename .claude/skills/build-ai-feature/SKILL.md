@@ -293,8 +293,10 @@ TDD that, then the `Tool` trait impl is the thin executor.
 - **Logging:** emit `app-log` events for user-visible operations (levels
   info/success/error/debug, sources sync/embeddings/account/ai/system).
 - **i18n:** new user-facing strings get keys in all locales (`en`, `es`, `fr`,
-  `de`). Respect locked terms: "Embeddings" stays English everywhere; the
-  reasoning-trace `tool:` label stays "tool:" in Spanish.
+  `de`, `zh`). Respect locked terms: "Embeddings" stays English everywhere; the
+  reasoning-trace `tool:` / `tool_call:` labels stay English in Spanish and
+  Chinese. A backend string with a per-language variant also needs a
+  `Language::Zh` arm, including the functions that match a code with `_ =>`.
 - **Docs:** update the module's `MODULE.md` if you changed its public surface.
 
 ## Phase 6 — Eval gate (mandatory for reply-moving changes)

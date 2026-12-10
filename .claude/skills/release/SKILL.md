@@ -125,22 +125,22 @@ EmailOps follows Keep a Changelog + SemVer. In `CHANGELOG.md`:
    invent release notes — **ask the user** what the headline changes are before
    tagging.
 
-### Phase 3b — In-app release notes (four languages)
+### Phase 3b — In-app release notes (five languages)
 
 The app shows a "what's new" dialog on the first launch after an update, from
-files bundled at `src/releaseNotes/X.Y.Z/{en,es,fr,de}.md`. Write all four from
-the new CHANGELOG section:
+files bundled at `src/releaseNotes/X.Y.Z/{en,es,fr,de,zh}.md`. Write all five
+from the new CHANGELOG section (the docs site stays in four languages):
 
 1. A short, user-facing summary — the headline changes only, grouped under
    `### ` headings (e.g. New / Privacy and security / Fixes), one bullet each.
    Follow `src/releaseNotes/0.6.12/` as the model. No links to internal docs, no
    personal data.
-2. Translate into es/fr/de using the labels the UI itself shows (read them from
+2. Translate into es/fr/de/zh (Simplified Chinese) using the labels the UI itself shows (read them from
    `src/locales/<lang>/*.json`, e.g. the Settings tab names), and keep the
    glossary rules: "Embeddings" and "Logs" stay in English, a Lens is "Lente"
-   in Spanish.
+   in Spanish and "视图" in Chinese.
 3. `src/lib/releaseNotes.test.ts` ("ships notes for the current version") fails
-   until all four files exist for the `package.json` version, so Phase 4 catches
+   until all five files exist for the `package.json` version, so Phase 4 catches
    a missing one. Stage the folder with the release commit (Phase 6). Run
    `npx vitest --clearCache` after adding the folder: Vitest's on-disk module
    cache keys `src/lib/releaseNotes.ts` by its own text, not by the files its

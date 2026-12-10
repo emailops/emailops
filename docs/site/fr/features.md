@@ -505,8 +505,9 @@ trousseau du système. Tout est détaillé dans
 
 <!-- claim:feat-interface-1 -->
 Boîte en vue divisée ou pleine largeur, et une interface disponible en français, anglais,
-espagnol et allemand. La langue de sortie de l'IA se règle séparément : vous pouvez lire
-l'interface dans une langue et faire rédiger les réponses dans une autre.
+espagnol, allemand et chinois simplifié. La langue de sortie de l'IA se règle séparément : vous
+pouvez lire l'interface dans une langue et faire rédiger les réponses dans une autre. Les guides
+d'aide sont en français, anglais, espagnol et allemand.
 
 <!-- claim:feat-interface-2 -->
 EmailOps propose un thème clair et un thème sombre. **Paramètres → Apparence → Thème** offre

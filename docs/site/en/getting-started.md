@@ -39,7 +39,7 @@ connected you get a unified "All accounts" inbox on top of the per-account views
 Choose how the mailbox is laid out — **split** (list on the left, message on the right) or
 **full width** (one pane at a time). The same step offers the theme: light, dark, or whatever
 the system uses. Change both whenever you like in **Settings → Appearance**, along with the
-interface language (English, Spanish, French, German).
+interface language (English, Spanish, French, German, Simplified Chinese).
 
 ## AI on or off {#ai-on-or-off}
 

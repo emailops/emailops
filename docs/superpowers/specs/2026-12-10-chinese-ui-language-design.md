@@ -1,6 +1,5 @@
 # Simplified Chinese as a Fifth Language
 
-*   **Author:** gerodp
 *   **Status:** Approved for implementation (review resolved 2026-12-10)
 *   **Date:** 2026-12-10
 *   **Source:** community PR #241 (`feat(i18n): add Chinese (zh) UI translation`, head
@@ -141,8 +140,8 @@ later, and the release note says so.
     gap is measured (Verification Plan) and stated in the release note.
 *   **Chinese keyword cues in heuristics.** These per-language lists are not extended:
     *   the phrase lists in `services/chat/turn.rs` (`answer_claims_no_tools`,
-        `answer_claims_no_results`, `DRAFT_INTENT_STEMS`, `REMEMBER_INTENT_STEMS`,
-        `TASK_INTENT_STEMS`);
+        `answer_claims_no_results`). The three side-effect gates (`DRAFT_INTENT_STEMS`,
+        `REMEMBER_INTENT_STEMS`, `TASK_INTENT_STEMS`) are the exception, see section 3;
     *   the routing keyword list in `services/chat/routing.rs`;
     *   the stop-word lists in `services/chat/mod.rs` and `services/chat/retrieval.rs`
         (`is_anchor_stopword`);
@@ -304,7 +303,7 @@ names a language, including those the compiler does not flag.
     Its two error strings (`ui_language` and `ai_output_language_v2`) list
     `en/es/fr/de/zh`.
 *   `get_system_locale` calls a new pure helper `ui_language_for_os_locale(raw: &str) ->
-    Language`. The helper normalizes `_` to `-` and drops a `.charset` suffix, then returns
+    Language` in `services/i18n.rs` (business logic stays out of the command). The helper normalizes `_` to `-` and drops a `.charset` suffix, then returns
     `En` for a `zh` tag whose script is `Hant` or whose region is `TW`, `HK` or `MO`, and
     `from_pref(tag).unwrap_or_default()` otherwise. (`region_subtag` splits on `-` only,
     which is why the helper normalizes first.)
@@ -341,7 +340,23 @@ names a language, including those the compiler does not flag.
     alike, and a reply to a Traditional thread should keep its script.
 *   `missing_fact_example` in `drafts.rs` matches on the language *name* and falls back to
     `[date]`. It gains `Some("Chinese") | Some("Simplified Chinese") => "[日期]"`.
-*   No prompt template changes.
+*   No prompt template changes. Two per-turn additions instead, found by the CUJ 3 CLI
+    check (a Chinese question over English mail came back in Spanish on the bundled
+    4B model):
+    *   `build_prompt_fitted` writes `(Reply in <language>.)` on the line before the
+        question. The system prompt names the language tens of thousands of characters
+        earlier, and the model followed the question's language instead. The tail is per
+        turn, so the KV prefix is unchanged; the question stays last.
+    *   The bilingual (Spanish + English) closing and corrective instructions of the
+        synthesis pass end with `Reply in <language>.` (`reply_language_reminder`). Read
+        last, their Spanish half had pulled the answer into Spanish.
+*   **Side-effect gates.** `generate_email_draft`, `remember` and `create_task` run only
+    when the user asked (`draft_call_allowed` and its siblings), detected by word stems
+    matched at the start of a space-separated word. Chinese has no spaces, so a Chinese
+    request was refused. Each gate gains a short list of Chinese phrases matched as
+    substrings (草稿, 起草, 写一封, 回复 …; 记住, 记下; 任务, 待办, 提醒我), the short
+    confirmations gain 好, 好的, 可以, 是的, 行, 请, and an offer is recognised by `？`
+    too. These open a feature; they are not a routing net.
 
 ### 4. Backend-written strings
 
@@ -467,7 +482,8 @@ table test is what catches a missing arm in the fallback functions.
 
 *   `src/i18n/terminology.test.ts` (new, next to the parity test), for every language in
     `SUPPORTED_LANGUAGES` except `en`: a value whose English counterpart contains
-    "embedding" (any case) contains "Embedding"; a value whose English counterpart
+    "embedding" (any case) contains it too, in any case (Spanish and French write
+    "embeddings"); a value whose English counterpart
     contains the word "Logs" contains "Logs". It covers only the two rules that apply to
     every locale; the trace labels are checked by a single assertion each for `es` and
     `zh`.
@@ -499,21 +515,26 @@ The privacy-policy link keeps the PR's choice: `zh` points to the English page.
 
 One pure helper, `han_ratio(text: &str) -> f32` in a shared eval module
 (`src-tauri/src/evals/lang_script.rs`), returns the share of `\p{L}` characters that are
-`\p{Han}`; text with no letters returns 0. A text is Chinese when its ratio is ≥ 0.3. The
+`\p{Han}`; text with no letters returns 0. A text is Chinese when its ratio is ≥ 0.2. The
 threshold is a named constant there.
 
 *   **Drafts** (`src-tauri/src/evals/draft_cases.rs`). `is_foreign_line(line, expected)`
     gains a script rule, OR-ed with the existing set-phrase and stop-word rules: for
-    `expected == "zh"`, a line with ≥ 10 letters and a ratio < 0.3 is foreign; for any
-    other `expected`, a line with a ratio ≥ 0.3 is foreign. English set phrases ("Best
-    regards") still flag a line in a `zh` draft through the existing set-phrase rule. The
-    stop-word rule is skipped for `zh` (`STOP_WORDS` has no `zh` entry, and whitespace
-    tokenization cannot read Chinese).
+    `expected == "zh"`, a line with ≥ 10 letters and a ratio < 0.2 is foreign; for any
+    other `expected`, a line with a ratio ≥ 0.2 is foreign. English set phrases ("Best
+    regards") still flag a line in a `zh` draft through the existing set-phrase rule, and
+    the stop-word rule stays: `STOP_WORDS` has no `zh` entry, so it only flags a line with
+    two or more stop words of another language.
 *   **Chat shortcuts** (`src-tauri/src/evals/shortcuts/metrics.rs`). `language_heuristic`
-    returns early for `expected == "zh"`: pass when the whole answer's ratio is ≥ 0.3. For
-    the other four, an answer with a ratio ≥ 0.3 fails before the stop-word count. Today a
+    returns early for `expected == "zh"`: pass when the whole answer's ratio is ≥ 0.2. For
+    the other four, an answer with a ratio ≥ 0.2 fails before the stop-word count. Today a
     Chinese answer to an `es` case tokenizes to one or two long tokens, gets fewer than 3
     stop-word hits, and passes as "too short to judge".
+*   **Chat** (`src-tauri/evals/chat/cases/chinese_ui.yaml`, smoke tier). A case can set
+    `ui_language` (the harness sets it, clears the AI output overrides and restores all
+    three afterwards) and `expected_answer_language: zh` (script check). Two cases: a
+    single fact asked in Chinese over English mail, and a new-draft request that must call
+    `generate_email_draft`.
 *   **Translation** (`src-tauri/evals/translation/cases.yaml`). `normalize_detected_code`
     already knows `zh`; the cases below exercise it.
 
@@ -784,6 +805,14 @@ variant (they fail to compile, which is the red), then add the variant and every
     `Language::ALL`; this is the test that fails today when `Zh` is added, because the
     `_ => ""` arm compiles. Add `(Zh, "发票")` to the invoice-label table test.
 
+#### 13b. `src-tauri/src/services/chat/turn.rs` (Modify — found in verification)
+
+*   **Type / Scope**: Reply-language reminder and Chinese side-effect gates (section 3).
+*   **Proposed Changes**: Tests: the final user message has `(Reply in Simplified
+    Chinese.)` right before the question; the closing instruction ends with `Reply in
+    Simplified Chinese.`; a Chinese draft, memory and task request opens its tool, a
+    Chinese summary request does not; `好的` after `需要我帮你起草回复吗？` confirms.
+
 #### 13. `src-tauri/src/services/emails/drafts.rs` (Modify)
 
 *   **Type / Scope**: Draft prompt helper.
@@ -824,7 +853,7 @@ variant (they fail to compile, which is the red), then add the variant and every
 #### 18. `src-tauri/src/evals/lang_script.rs` (Create), `src-tauri/src/evals/mod.rs` (Modify)
 
 *   **Type / Scope**: Shared eval helper.
-*   **Proposed Changes**: `han_ratio` and the `CHINESE_MIN_HAN_RATIO = 0.3` constant
+*   **Proposed Changes**: `han_ratio` and the `CHINESE_MIN_HAN_RATIO = 0.2` constant
     (section 8), with unit tests.
 
 #### 19. `src-tauri/src/evals/draft_cases.rs`, `src-tauri/evals/drafts/cases.yaml` (Modify)
@@ -931,7 +960,7 @@ variant (they fail to compile, which is the red), then add the variant and every
         ('ai_output_language','ai_output_language_v2');`.
     3.  `make cli-run EMAILOPS_DATA_DIR=<copy> ARGS="chat '总结一下今天的邮件' --json"`, and
         likewise a new-draft request (`帮我给 Ana 写一封邮件，确认周四的会议`). Pass when
-        `han_ratio(answer) ≥ 0.3` for both.
+        `han_ratio(answer) ≥ 0.2` for both.
 *   **Retrieval gap (feeds Decision 3)**: on the same scratch copy, with `--trace`, ask a
     retrieval-dependent question in Chinese and the same question in English (one of the
     demo persona's canonical queries). Record sources found and whether the answer is

@@ -30,7 +30,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ALLOWED_UNRESOLVED = {
     "docs/site/README.md:scripts/sync-docs.sh": "lives in the getemailops.com repo",
     "homebrew/README.md:../homebrew-tap/Casks/emailops.rb": "lives in the emailops/homebrew-tap repo",
-    "docs/superpowers/specs/2026-12-10-chinese-ui-language-design.md:src-tauri/src/evals/lang_script.rs": "planned in the Chinese-language spec, phase 4; remove when created",
 }
 
 # Source and config files only. Binary artefacts (png, icns, gguf) are

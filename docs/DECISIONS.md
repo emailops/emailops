@@ -5427,3 +5427,28 @@ told apart from an existing user who never touched the dock.
 dock would read for the rest of the install's life. The general rule changes one thing for
 existing users with AI off who never opened the calendar: they see the rail instead of the
 agenda.
+
+## 2026-12-10 — Simplified Chinese is a fifth interface and AI language; docs and search stay as they are
+
+**Decision:** `zh` joins `Language` and `SUPPORTED_LANGUAGES` as Simplified Chinese for the
+interface, AI output and backend-written text. Traditional system locales (`zh-TW/HK/MO`,
+`zh-Hant`) start in English; a user can still pick 中文. "Embedding(s)" and "Logs" stay English
+in Chinese, and the trace labels `tool:` / `tool_call:` stay English in Spanish and Chinese
+(`src/i18n/terminology.test.ts`). The release that ships it announces Chinese and states that
+search and the help guides work best in the other four languages. Help docs, the website and
+CJK-aware search are out of scope (design:
+`docs/superpowers/specs/2026-12-10-chinese-ui-language-design.md`).
+**Context:** Community PR #241 translated the React interface only; the backend rejected `zh`,
+so the language could not be selected. The work landed on `feature/i18n-zh` with the
+contributor's commits rebased under their authorship, and #241 is closed with credit. The
+catalog is agent-translated from English and nobody on the project reads Chinese: community
+corrections are welcome. Retrieval gap measured on the demo DB (English mail, Chinese UI): a backups-billing question asked
+in Chinese searched for 备份 and found nothing, while the same question in English found five
+emails and answered correctly in Chinese. Chinese questions about mail written in other languages
+need the English (or the mail's) words; the release note says so.
+**Rejected:** Interface-only merge (language not selectable; AI and backend stay English). An
+interface-only language without a `Language` variant (two disagreeing lists; AI cannot answer
+in Chinese). Declining the PR (drops a finished translation for small upkeep). `zh-Hans` as the
+code (special case in i18next, `Intl` and `from_pref`; `zh-Hant` can be added beside `zh`
+later). Mapping Traditional locales to Simplified (imposes a script the user did not choose).
+Pushing to the contributor's fork (force-push over a branch 458 commits behind).
