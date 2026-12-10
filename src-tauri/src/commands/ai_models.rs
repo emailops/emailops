@@ -176,9 +176,10 @@ fn active_operation_ids() -> Vec<String> {
 /// log it, drop the cancel token from `ACTIVE_DOWNLOADS`, and — on success —
 /// auto-select the model as the configured default if none was configured
 /// yet. Kept in one place so the two flows can't drift.
-fn finish_model_op(
+async fn finish_model_op(
     app: &AppHandle,
-    db: &crate::db::Database,
+    db: &std::sync::Arc<crate::db::Database>,
+    ai_background: &crate::services::task_queue::TaskQueue,
     app_data_dir: &std::path::Path,
     model_id: &str,
     entry_kind: ModelKind,
@@ -260,6 +261,34 @@ fn finish_model_op(
             };
             if selected {
                 let _ = app.emit("ai-config-updated", serde_json::Value::Null);
+            }
+            // The classification that waited for this model can run now. Read
+            // after the auto-select above, so a model it just chose counts.
+            match crate::services::ai::AiService::get_config(db) {
+                Ok(config)
+                    if crate::services::ai_model_status::should_classify_after_download(
+                        model_id,
+                        entry_kind,
+                        &config.provider,
+                        &config.model,
+                    ) =>
+                {
+                    if let Err(e) =
+                        crate::services::emails::enqueue_classification_for_enabled_accounts(db, ai_background).await
+                    {
+                        emit_log(
+                            app,
+                            "error",
+                            &format!("Could not queue the classification that waited for {model_id}: {e}"),
+                        );
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => emit_log(
+                    app,
+                    "error",
+                    &format!("Could not read the AI settings after {model_id} finished: {e}"),
+                ),
             }
         }
         Err(AppError::Cancelled) => {
@@ -355,6 +384,7 @@ pub async fn start_model_download(
     let model_id_clone = model_id.clone();
     let app_clone = app.clone();
     let db_clone = state.db.clone();
+    let ai_background = state.ai_background.clone();
     let entry_kind = entry.kind; // Copy
 
     emit_log(&app, "info", &format!("Starting download: {}", entry.display_name));
@@ -377,7 +407,16 @@ pub async fn start_model_download(
             )
             .await;
 
-            finish_model_op(&app_clone, &db_clone, &app_data_dir, &mid, entry_kind, result);
+            finish_model_op(
+                &app_clone,
+                &db_clone,
+                &ai_background,
+                &app_data_dir,
+                &mid,
+                entry_kind,
+                result,
+            )
+            .await;
         })
         .await;
 
@@ -420,6 +459,7 @@ pub async fn link_local_model(
     let model_id_clone = model_id.clone();
     let app_clone = app.clone();
     let db_clone = state.db.clone();
+    let ai_background = state.ai_background.clone();
     let entry_kind = entry.kind;
     let entry_owned = entry.clone();
 
@@ -447,7 +487,16 @@ pub async fn link_local_model(
             )
             .await;
 
-            finish_model_op(&app_clone, &db_clone, &app_data_dir, &mid, entry_kind, result);
+            finish_model_op(
+                &app_clone,
+                &db_clone,
+                &ai_background,
+                &app_data_dir,
+                &mid,
+                entry_kind,
+                result,
+            )
+            .await;
         })
         .await;
 

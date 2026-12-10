@@ -1413,6 +1413,44 @@ fn sweep_stale_pending_sent(db: &Arc<Database>, account: &Account) {
     }
 }
 
+/// Queue the classification that waited for the chat model, for every enabled
+/// account, once the model has finished downloading. Only classification needs
+/// the chat model; spam scoring, memory and embeddings follow at the next idle
+/// sync. Same task body as the classification step of `enqueue_ai_followups`.
+pub async fn enqueue_classification_for_enabled_accounts(
+    db: &Arc<Database>,
+    ai_background: &crate::services::task_queue::TaskQueue,
+) -> Result<()> {
+    // `sync_scheduler::enabled_accounts` is desktop-only; this also runs
+    // without the scheduler.
+    let accounts: Vec<Account> = db.list_accounts()?.into_iter().filter(|a| a.enabled).collect();
+    if accounts.is_empty() {
+        return Ok(());
+    }
+    crate::services::logger::log(
+        "info",
+        "classification",
+        "Classifying the emails that waited for the AI model",
+    );
+    for account in accounts {
+        let db_classify = Arc::clone(db);
+        let task_label = format!("classify:new_emails:{}:model_ready", account.id);
+        ai_background
+            .submit_named(&task_label, async move {
+                if let Err(e) = crate::services::classification::classify_new_emails(&db_classify, &account.id).await {
+                    emit_account_log(
+                        "error",
+                        "classification",
+                        &account.email,
+                        &format!("Classification failed: {}", e),
+                    );
+                }
+            })
+            .await;
+    }
+    Ok(())
+}
+
 /// Enqueue the AI follow-up tasks (classification, memory extraction +
 /// embedding + consolidation, search embeddings) onto `ai_background`.
 async fn enqueue_ai_followups(
@@ -5843,5 +5881,52 @@ mod download_pipeline_tests {
             elapsed <= Duration::from_millis(12_000),
             "fetching and processing ran one after the other: {elapsed:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod classification_after_download_tests {
+    use super::*;
+    use crate::services::task_queue::TaskQueue;
+
+    fn seed_account(db: &Database, id: &str, enabled: bool) {
+        db.connection()
+            .execute(
+                "INSERT INTO accounts (id, provider, email, name, created_at, sort_order, enabled) \
+                 VALUES (?1, 'gmail', ?1 || '@example.com', ?1, 0, 0, ?2)",
+                rusqlite::params![id, enabled],
+            )
+            .expect("seed account");
+    }
+
+    /// When the chat model lands, the classification that waited for it is
+    /// queued for every enabled account — and nothing else: spam, memory and
+    /// embeddings follow at the next idle sync.
+    #[tokio::test]
+    async fn the_finished_model_queues_classification_for_enabled_accounts_only() {
+        let db = Arc::new(Database::new_for_testing().expect("db"));
+        seed_account(&db, "acc-on", true);
+        seed_account(&db, "acc-off", false);
+        let queue = TaskQueue::new(1, "test_ai");
+        let (release, blocker) = tokio::sync::oneshot::channel::<()>();
+        queue
+            .submit_named("blocker", async move {
+                let _ = blocker.await;
+            })
+            .await;
+
+        enqueue_classification_for_enabled_accounts(&db, &queue)
+            .await
+            .expect("enqueue");
+
+        let queued: Vec<String> = queue
+            .snapshot()
+            .pending
+            .into_iter()
+            .map(|t| t.name)
+            .filter(|name| name != "blocker")
+            .collect();
+        drop(release);
+        assert_eq!(queued, vec!["classify:new_emails:acc-on:model_ready".to_string()]);
     }
 }

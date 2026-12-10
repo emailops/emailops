@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -1145,6 +1146,9 @@ async fn classify_email_ids_with(
     let mut rule_matched = 0u32;
     let mut ai_classified = 0u32;
     let mut errors = 0u32;
+    // Emails the chat model has to decide while it is still downloading.
+    // They stay unclassified for a later run and are not failures.
+    let mut waiting = 0u32;
 
     // Compile rule regexes once for the whole batch rather than per email.
     let compiled_rules = compile_rules(rules);
@@ -1241,6 +1245,9 @@ async fn classify_email_ids_with(
                 );
                 break;
             }
+            // The chat model is not on disk yet: rules have already had their
+            // say, so this email waits for the model.
+            Err(AppError::AiModelNotReady { .. }) => waiting += 1,
             Err(e) => {
                 errors += 1;
                 emit_log(
@@ -1281,22 +1288,77 @@ async fn classify_email_ids_with(
         message: format!("Classification complete: {} emails classified", classified),
     });
 
-    let (level, summary) = batch_summary(classified, rule_matched, ai_classified, errors);
+    let (level, summary) = batch_summary(classified, rule_matched, ai_classified, errors, waiting);
     emit_log(level, &summary);
+    let was_paused = CLASSIFICATION_PAUSED.load(Ordering::SeqCst);
+    match pause_transition(was_paused, waiting, ai_classified) {
+        Some(PauseLog::Paused { waiting }) => {
+            CLASSIFICATION_PAUSED.store(true, Ordering::SeqCst);
+            emit_log(
+                "info",
+                &format!(
+                    "Classification paused: the chat model is not available yet; {waiting} emails wait (rules still apply)"
+                ),
+            );
+        }
+        Some(PauseLog::Resumed) => {
+            CLASSIFICATION_PAUSED.store(false, Ordering::SeqCst);
+            emit_log("info", "Classification resumed");
+        }
+        None => {}
+    }
     Ok(decisions)
+}
+
+/// Whether classification is waiting for a chat model that is still
+/// downloading, so the pause and the resume are each logged once instead of
+/// on every sync.
+static CLASSIFICATION_PAUSED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, PartialEq, Eq)]
+enum PauseLog {
+    Paused { waiting: u32 },
+    Resumed,
+}
+
+/// The pause starts with the first batch that leaves emails waiting for the
+/// model, and ends with the first batch the model decides an email in. A
+/// batch decided by rules alone says nothing about the model.
+fn pause_transition(was_paused: bool, waiting: u32, ai_classified: u32) -> Option<PauseLog> {
+    match (was_paused, waiting, ai_classified) {
+        (false, w, _) if w > 0 => Some(PauseLog::Paused { waiting: w }),
+        (true, _, a) if a > 0 => Some(PauseLog::Resumed),
+        _ => None,
+    }
 }
 
 /// Log level and text of a finished batch. An email that failed stays
 /// unclassified for the next run, so a batch with failures is no success.
-fn batch_summary(classified: u32, rule_matched: u32, ai_classified: u32, errors: u32) -> (&'static str, String) {
-    let level = match (classified, errors) {
-        (_, 0) => "success",
-        (0, _) => "error",
+/// Emails waiting for the chat model are no failure either: a batch of only
+/// those is reported at `info`.
+fn batch_summary(
+    classified: u32,
+    rule_matched: u32,
+    ai_classified: u32,
+    errors: u32,
+    waiting: u32,
+) -> (&'static str, String) {
+    let level = match (classified, errors, waiting) {
+        (0, 0, w) if w > 0 => "info",
+        (_, 0, _) => "success",
+        (0, _, _) => "error",
         _ => "warn",
+    };
+    let waiting_note = if waiting > 0 {
+        format!(", {waiting} waiting for the AI model")
+    } else {
+        String::new()
     };
     (
         level,
-        format!("Classified {classified} emails ({rule_matched} by rules, {ai_classified} by AI, {errors} errors)"),
+        format!(
+            "Classified {classified} emails ({rule_matched} by rules, {ai_classified} by AI, {errors} errors{waiting_note})"
+        ),
     )
 }
 
@@ -1494,9 +1556,33 @@ mod reply_parsing_tests {
 
     #[test]
     fn a_batch_with_failures_is_not_reported_as_a_success() {
-        assert_eq!(batch_summary(3, 2, 1, 0).0, "success");
-        assert_eq!(batch_summary(3, 2, 1, 2).0, "warn");
-        assert_eq!(batch_summary(0, 0, 0, 5).0, "error");
+        assert_eq!(batch_summary(3, 2, 1, 0, 0).0, "success");
+        assert_eq!(batch_summary(3, 2, 1, 2, 0).0, "warn");
+        assert_eq!(batch_summary(0, 0, 0, 5, 0).0, "error");
+    }
+
+    /// Emails waiting for a chat model that is still downloading are not
+    /// failures: every sync used to log an error batch until it arrived.
+    #[test]
+    fn emails_waiting_for_the_model_are_not_counted_as_errors() {
+        let (level, text) = batch_summary(2, 2, 0, 0, 7);
+        assert_eq!(level, "success");
+        assert!(text.contains("7 waiting for the AI model"), "{text}");
+        assert_eq!(batch_summary(0, 0, 0, 0, 7).0, "info");
+        assert!(!batch_summary(3, 2, 1, 0, 0).1.contains("waiting"));
+    }
+
+    #[test]
+    fn the_pause_is_logged_once_when_it_starts_and_once_when_it_ends() {
+        assert_eq!(pause_transition(false, 5, 0), Some(PauseLog::Paused { waiting: 5 }));
+        assert_eq!(pause_transition(true, 5, 0), None, "already paused");
+        assert_eq!(pause_transition(true, 0, 3), Some(PauseLog::Resumed));
+        assert_eq!(pause_transition(false, 0, 3), None, "never paused");
+        assert_eq!(
+            pause_transition(true, 0, 0),
+            None,
+            "rules only: says nothing about the model"
+        );
     }
 }
 
@@ -2108,6 +2194,117 @@ mod tests {
             .any(|e| e.level == "error" && e.message.contains("AI budget exceeded"));
         crate::services::logger::install(std::sync::Arc::new(crate::services::logger::NoopLogger));
         assert!(logged, "the user must see why classification stopped");
+    }
+
+    /// An email the rules cannot decide, from a sender of its own.
+    fn add_unruled_email(db: &Database, id: &str) {
+        db.connection()
+            .execute(
+                "INSERT INTO emails
+                 (id, account_id, thread_id, subject, sender, sender_email, sender_domain,
+                  recipients_json, cc_json, snippet, timestamp, is_read, category, created_at)
+                 VALUES (?1,'acct',?1,'Quarterly plan','P','person@example.org','example.org','[]','[]',
+                         'a snippet long enough to pass the length filter',200,0,'primary',0)",
+                rusqlite::params![id],
+            )
+            .unwrap();
+    }
+
+    fn news_rule() -> ClassificationRule {
+        ClassificationRule {
+            id: "r".into(),
+            account_id: "acct".into(),
+            name: "r".into(),
+            sender_pattern: Some("news@example.com".into()),
+            subject_pattern: None,
+            priority: "normal".into(),
+            intent: "notification".into(),
+            topic: "operations".into(),
+            enabled: true,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    // Sync with its own runtime so the global seam lock is never held across
+    // an await point (`clippy::await_holding_lock`).
+    #[test]
+    fn without_the_chat_model_rules_still_classify_and_the_rest_waits_quietly() {
+        let _g = crate::services::events::seam_test_lock();
+        let logger = crate::services::logger::install_for_testing();
+        CLASSIFICATION_PAUSED.store(false, Ordering::SeqCst);
+        let db = db_with_emails(&["ruled"]);
+        add_unruled_email(&db, "waiting");
+        let not_ready = || -> Result<Arc<dyn crate::ai::provider::AIProvider>> {
+            Err(AppError::AiModelNotReady {
+                model: "Qwen 3.5 9B".into(),
+            })
+        };
+        let ids = ids(&["ruled", "waiting"]);
+
+        let decided = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(classify_email_ids_with(
+                &db,
+                "acct",
+                &ids,
+                &taxonomy_config(),
+                &[news_rule()],
+                &not_ready,
+            ))
+            .unwrap();
+
+        let events = logger.events();
+        crate::services::logger::install(std::sync::Arc::new(crate::services::logger::NoopLogger));
+        assert_eq!(decided, vec![("ruled".to_string(), ClassifyMethod::Rule)]);
+        assert_eq!(
+            db.get_unclassified_email_ids("acct", 10, &[], None).unwrap(),
+            vec!["waiting".to_string()]
+        );
+        let summary = events
+            .iter()
+            .find(|e| e.message.contains("1 waiting for the AI model"))
+            .expect("the batch summary counts the waiting email");
+        assert_eq!(summary.level, "success", "{}", summary.message);
+        assert!(
+            events
+                .iter()
+                .any(|e| e.level == "info" && e.message.starts_with("Classification paused")),
+            "the pause is logged once"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| e.message.contains("Failed to classify 'Quarterly plan'")),
+            "no per-email failure for a waiting email"
+        );
+    }
+
+    #[test]
+    fn the_first_model_decision_after_a_pause_logs_that_classification_resumed() {
+        let _g = crate::services::events::seam_test_lock();
+        let logger = crate::services::logger::install_for_testing();
+        CLASSIFICATION_PAUSED.store(true, Ordering::SeqCst);
+        let db = db_with_emails(&[]);
+        add_unruled_email(&db, "decided");
+        let provider = Arc::new(FakeAiProvider::new());
+        provider.push_completion(TAGS);
+
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+            .block_on(classify_batch(&db, &provider, &ids(&["decided"])));
+
+        let events = logger.events();
+        crate::services::logger::install(std::sync::Arc::new(crate::services::logger::NoopLogger));
+        assert!(
+            events.iter().any(|e| e.message == "Classification resumed"),
+            "{:?}",
+            events.iter().map(|e| &e.message).collect::<Vec<_>>()
+        );
     }
 
     #[test]
