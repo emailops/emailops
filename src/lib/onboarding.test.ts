@@ -3,6 +3,7 @@ import type { CatalogModel } from '@/types';
 import {
   decideOnboarding,
   firstStep,
+  initialChatModel,
   nextStep,
   prevStep,
   primaryAction,
@@ -80,6 +81,34 @@ describe('primaryAction', () => {
   it('offers nothing when no catalog chat model is marked', () => {
     expect(primaryAction([chat('a', false)], '')).toBeNull();
     expect(primaryAction([{ ...chat('e', true), kind: 'embedding' }], 'e')).toBeNull();
+  });
+});
+
+describe('initialChatModel', () => {
+  function chat(id: string, isLocal: boolean, recommended = false): CatalogModel {
+    return { id, kind: 'chat', isLocal, recommended, sizeBytes: 1 } as CatalogModel;
+  }
+
+  // A fresh install reports the backend's fixed default (the smallest model)
+  // as the configured one: it must not hide the recommendation.
+  it('marks the recommended model when the configured one is not on disk', () => {
+    expect(initialChatModel([chat('small', false), chat('big', false, true)], 'small')).toBe('big');
+  });
+
+  it('keeps a configured model that is already on disk', () => {
+    expect(initialChatModel([chat('small', true), chat('big', false, true)], 'small')).toBe('small');
+  });
+
+  it('keeps a configured model the catalog does not know', () => {
+    expect(initialChatModel([chat('big', false, true)], 'my-own.gguf')).toBe('my-own.gguf');
+  });
+
+  it('marks the recommended model when nothing is configured', () => {
+    expect(initialChatModel([chat('big', false, true)], '')).toBe('big');
+  });
+
+  it('keeps the configured model when no chat model is recommended', () => {
+    expect(initialChatModel([chat('small', false)], 'small')).toBe('small');
   });
 });
 

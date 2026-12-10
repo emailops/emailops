@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The first-run wizard marks the model recommended for your machine.** On a
+  machine with more memory it marked the smallest model even though the larger
+  one carried the Recommended badge.
 - **No classification errors while the chat model is missing.** Without the
   model, classification still applies your rules; the rest of the mail waits
   without an error per message and is classified once the download finishes.

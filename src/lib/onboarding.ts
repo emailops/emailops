@@ -61,6 +61,16 @@ export function firstStep(accountCount: number): WizardStep {
   return accountCount > 0 ? 'layout' : 'account';
 }
 
+/** The chat model the engine step marks when it opens. A fresh install
+ *  reports the backend's fixed default as the configured model, so a
+ *  configured model counts only when it is already on disk or the catalog
+ *  does not know it; otherwise the model recommended for this machine wins. */
+export function initialChatModel(catalog: CatalogModel[], configured: string): string {
+  const known = catalog.find((m) => m.id === configured && m.kind === 'chat');
+  if (configured && (!known || known.isLocal)) return configured;
+  return catalog.find((m) => m.kind === 'chat' && m.recommended)?.id || configured;
+}
+
 /** The engine step's primary button for the chat model the user marked:
  *  start right away when it is on disk, or download it — in the background,
  *  after the wizard ends — and start. `null` when no catalog model is marked. */

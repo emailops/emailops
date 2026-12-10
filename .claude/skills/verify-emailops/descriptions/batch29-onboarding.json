@@ -108,6 +108,12 @@
     "src/stores/chatModelStatusStore.test.ts::says nothing when the model is ready or another provider answers": "Con el modelo listo u otro proveedor, el chat no muestra aviso.",
     "src/stores/chatModelStatusStore.test.ts::records a failed download of the configured model and refreshes": "El fallo de descarga del modelo configurado se registra y el estado se relee.",
     "src/stores/chatModelStatusStore.test.ts::keeps the last status when the backend cannot be read": "Si el backend no responde, se conserva el último estado conocido.",
-    "src/stores/chatModelStatusStore.test.ts::drops the failure of a model the user moved away from": "Al cambiar de modelo se descarta el fallo del anterior."
+    "src/stores/chatModelStatusStore.test.ts::drops the failure of a model the user moved away from": "Al cambiar de modelo se descarta el fallo del anterior.",
+    "src/lib/onboarding.test.ts::marks the recommended model when the configured one is not on disk": "Si el modelo configurado no está en disco (el valor por defecto de una instalación nueva), el paso del motor marca el recomendado.",
+    "src/lib/onboarding.test.ts::keeps a configured model that is already on disk": "Un modelo configurado que ya está en disco sigue marcado aunque no sea el recomendado.",
+    "src/lib/onboarding.test.ts::keeps a configured model the catalog does not know": "Un modelo configurado que el catálogo no conoce se respeta.",
+    "src/lib/onboarding.test.ts::marks the recommended model when nothing is configured": "Sin modelo configurado se marca el recomendado.",
+    "src/lib/onboarding.test.ts::keeps the configured model when no chat model is recommended": "Si ningún modelo de chat es recomendado, se mantiene el configurado.",
+    "src/components/Onboarding/StepAiBackend.primary.test.tsx::marks the recommended model over the default a fresh install reports": "En una instalación nueva, el botón principal anuncia la descarga del modelo recomendado, no la del modelo por defecto del backend."
   }
 }

@@ -10,7 +10,7 @@ import { Select } from '@/components/shared/Select';
 import * as api from '@/lib/api';
 import { getSafeExternalUrl } from '@/lib/emailFormatting';
 import { errorText, isDataPolicyError } from '@/lib/errors';
-import { primaryAction } from '@/lib/onboarding';
+import { initialChatModel, primaryAction } from '@/lib/onboarding';
 import { credentialStoreKey } from '@/lib/platform';
 import { useAiStore } from '@/stores/aiStore';
 import { useLogStore } from '@/stores/logStore';
@@ -112,7 +112,7 @@ export function StepAiBackend({ onBack, onFinish }: { onBack: () => void; onFini
       try {
         const cat = await api.listCatalogModels();
         setCatalog(cat);
-        setChatModelId((prev) => prev || cat.find((m) => m.kind === 'chat' && m.recommended)?.id || '');
+        setChatModelId((prev) => initialChatModel(cat, prev));
         setEmbedModelId((prev) => prev || cat.find((m) => m.kind === 'embedding' && m.recommended)?.id || '');
       } catch {
         setCatalog([]);

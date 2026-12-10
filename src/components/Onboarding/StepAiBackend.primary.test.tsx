@@ -121,6 +121,30 @@ describe('StepAiBackend — the primary button', () => {
     expect(primary().textContent).toBe('auth:onboarding.aiBackend.downloadAndStart(5.7 GB)');
   });
 
+  it('marks the recommended model over the default a fresh install reports', async () => {
+    // A fresh install reports the backend's fixed default as the configured
+    // model; it is not on disk, so the recommendation must win.
+    api.getAiConfig.mockResolvedValue({
+      provider: 'llamacpp',
+      model: 'small',
+      embeddingModel: 'embed',
+      remembered: { llamacpp: { model: 'small', embeddingModel: 'embed' }, ollama: NOTHING, openrouter: NOTHING },
+      server: {
+        baseUrl: null,
+        embeddingSource: 'server',
+        contextWindow: 0,
+        embeddingBatchSize: 8,
+        disclosedHost: null,
+      },
+    });
+    await mount([
+      { ...chat('small', false), sizeBytes: 3_000_000_000 },
+      { ...chat('big', false, true), sizeBytes: 22_400_000_000 },
+      embed,
+    ]);
+    expect(primary().textContent).toBe('auth:onboarding.aiBackend.downloadAndStart(22.4 GB)');
+  });
+
   it('starts right away with a model already on disk', async () => {
     await mount([chat('big', true, true), embed]);
     expect(primary().textContent).toBe('auth:onboarding.aiBackend.start');
