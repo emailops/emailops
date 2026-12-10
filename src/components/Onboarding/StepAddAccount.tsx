@@ -8,7 +8,19 @@ import { useAccountStore } from '@/stores/accountStore';
 import { useLogStore } from '@/stores/logStore';
 import type { Account } from '@/types';
 
-export function StepAddAccount({ onBack, onComplete }: { onBack: () => void; onComplete: () => Promise<void> | void }) {
+/** The wizard's first step. Connecting an account (its settings saved or
+ *  closed) or skipping moves on; there is no "Back". */
+export function StepAddAccount({
+  onNext,
+  setupError,
+  onRetrySetup,
+}: {
+  onNext: () => void;
+  /** The "AI undecided" writes failed: connecting an account now would let
+   *  its sync start AI work, so no account can be added until a retry works. */
+  setupError: string | null;
+  onRetrySetup: () => void;
+}) {
   const { t } = useTranslation(['auth', 'common']);
   const { addAccount, registerImapAccount, syncAccount, setAccountEnabled, removeAccount, refetch } = useAccountStore(
     useShallow((s) => ({
@@ -70,23 +82,41 @@ export function StepAddAccount({ onBack, onComplete }: { onBack: () => void; onC
         addLog('error', 'sync', `Sync failed: ${e}`);
       }
     }
-    await onComplete();
+    onNext();
   };
 
   const handleSettingsClose = async () => {
     const id = newAccount?.id;
     setNewAccount(null);
     if (id) useAccountStore.getState().clearSetupPending(id);
-    await onComplete();
+    onNext();
   };
 
-  const handleSkip = async () => {
-    addLog('info', 'system', 'Onboarding skipped — no account added');
-    await onComplete();
+  const handleSkip = () => {
+    addLog('info', 'system', 'Onboarding: no account added');
+    onNext();
   };
+
+  const blocked = oauthInFlight !== null || setupError !== null;
 
   return (
     <div className="space-y-5">
+      {/* Above the content so it is seen without scrolling. */}
+      {setupError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm"
+        >
+          <span>{t('auth:onboarding.addAccount.setupFailed', { error: setupError })}</span>
+          <button
+            type="button"
+            onClick={onRetrySetup}
+            className="shrink-0 px-3 py-1 text-xs font-medium bg-white border border-red-200 rounded hover:bg-red-100"
+          >
+            {t('auth:onboarding.addAccount.retrySetup')}
+          </button>
+        </div>
+      )}
       <p className="text-sm text-gray-500">{t('auth:onboarding.addAccount.intro')}</p>
 
       <div className="space-y-2">
@@ -97,7 +127,7 @@ export function StepAddAccount({ onBack, onComplete }: { onBack: () => void; onC
               ? t('auth:onboarding.addAccount.gmailWaiting')
               : t('auth:onboarding.addAccount.gmailIdle')
           }
-          disabled={oauthInFlight !== null}
+          disabled={blocked}
           onClick={() => void startOAuth('gmail')}
         />
         <ProviderButton
@@ -107,30 +137,21 @@ export function StepAddAccount({ onBack, onComplete }: { onBack: () => void; onC
               ? t('auth:onboarding.addAccount.outlookWaiting')
               : t('auth:onboarding.addAccount.outlookIdle')
           }
-          disabled={oauthInFlight !== null}
+          disabled={blocked}
           onClick={() => void startOAuth('outlook')}
         />
         <ProviderButton
           label={t('auth:onboarding.addAccount.imapLabel')}
           description={t('auth:onboarding.addAccount.imapDescription')}
-          disabled={oauthInFlight !== null}
+          disabled={blocked}
           onClick={() => setShowImap(true)}
         />
       </div>
 
       {error && <div className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>}
 
-      <div className="flex items-center justify-between pt-2">
-        <button
-          onClick={onBack}
-          className="px-4 py-2 text-sm text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors"
-        >
-          {t('common:actions.back')}
-        </button>
-        <button
-          onClick={() => void handleSkip()}
-          className="text-sm text-gray-500 hover:text-gray-700 underline underline-offset-2"
-        >
+      <div className="flex items-center justify-end pt-2">
+        <button onClick={handleSkip} className="text-sm text-gray-500 hover:text-gray-700 underline underline-offset-2">
           {t('auth:onboarding.addAccount.skipForNow')}
         </button>
       </div>

@@ -69,4 +69,20 @@ describe('BackgroundActivityStatus', () => {
     expect(el?.textContent).toContain('activity.lensBackfill');
     expect(el?.textContent).toContain('120/400');
   });
+
+  it('says the model is being checked instead of showing a percentage', () => {
+    useActivityStore.setState({
+      activities: [
+        {
+          key: 'modelDownload:m',
+          kind: 'modelDownload',
+          target: 'm',
+          progress: { current: 100, total: 100, unit: 'bytes', phase: 'verifying' },
+        },
+      ],
+    });
+    const el = render();
+    expect(el?.textContent).toContain('activity.verifying');
+    expect(el?.textContent).not.toContain('%');
+  });
 });

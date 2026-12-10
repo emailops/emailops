@@ -18,12 +18,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `http://` on this computer); the URL and token are kept in the system
   keychain. External tools are offered to the model only when its context
   window is 16,384 tokens or larger.
+- **My own server in the first-run wizard.** People who already run Ollama,
+  LM Studio or another OpenAI-compatible server can connect it while setting
+  up: enter its address (Ollama and LM Studio are one click away), pick one of
+  the models it lists, and start. It replaces the wizard's Ollama card.
 - **Donate button** next to Star on GitHub. It opens a dialog to support
   EmailOps through GitHub Sponsors or a one-off Mollie payment, where you
   choose the amount. The Give feedback button is now just **Feedback**, so
   the three fit on one row.
 
+### Changed
+
+- **The first-run wizard asks for your mailbox first and no longer waits for
+  the AI model.** The steps are now account, inbox layout, then AI. The AI
+  step's button says how much it will download; pressing it finishes the
+  wizard and the model downloads in the background while your inbox fills.
+  Until it is ready, the chat says so and keeps its input disabled, and the
+  status bar shows the progress with **Resume** or **Retry** if the download
+  stops. AI stays off until you finish that step, and closing the app halfway
+  brings the wizard back on the next launch.
+- **The calendar agenda opens on the right only when you open it.** On a first
+  launch, or with AI turned off, the right side used to show the agenda in
+  place of the chat; it now stays collapsed, with the calendar button in its
+  rail.
+
 ### Fixed
+
+- **The first-run wizard marks the model recommended for your machine.** On a
+  machine with more memory it marked the smallest model even though the larger
+  one carried the Recommended badge.
+- **No classification errors while the chat model is missing.** Without the
+  model, classification still applies your rules; the rest of the mail waits
+  without an error per message and is classified once the download finishes.
 
 - **A Gmail draft with an unfinished address now reaches Gmail.** An address
   still being typed when the draft saved itself (such as `ana@exam`) made

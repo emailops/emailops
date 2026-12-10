@@ -10,18 +10,29 @@ import { Select } from '@/components/shared/Select';
 import * as api from '@/lib/api';
 import { getSafeExternalUrl } from '@/lib/emailFormatting';
 import { errorText, isDataPolicyError } from '@/lib/errors';
+import { initialChatModel, primaryAction } from '@/lib/onboarding';
 import { credentialStoreKey } from '@/lib/platform';
+import { useAiStore } from '@/stores/aiStore';
 import { useLogStore } from '@/stores/logStore';
-import type { AiConfig, CatalogModel, ModelDownloadProgress } from '@/types';
+import type { CatalogModel, ModelDownloadProgress } from '@/types';
+import { OwnServerForm } from './OwnServerForm';
 
 const HUGGINGFACE_URL = 'https://huggingface.co';
 
 /** Selector value of the entry that reveals the free-text model id field. */
 const OTHER_EMBEDDING_MODEL = '__other__';
 
-type Backend = 'llamacpp' | 'ollama' | 'openrouter';
+type Backend = 'llamacpp' | 'ownServer' | 'openrouter';
 
-export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
+/**
+ * The wizard's last step: which engine answers. Its primary button ends the
+ * wizard without waiting for the chat model — for the in-app runtime it
+ * starts the download when the model is not on disk, saves the config and
+ * turns AI on; the model then downloads in the background. "My own server"
+ * is Settings → AI's OpenAI-compatible provider; native Ollama stays in
+ * Settings.
+ */
+export function StepAiBackend({ onBack, onFinish }: { onBack: () => void; onFinish: () => void }) {
   const { t } = useTranslation(['auth', 'settings']);
   const addLog = useLogStore((s) => s.addLog);
   const [backend, setBackend] = useState<Backend>('llamacpp');
@@ -46,12 +57,8 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
   const [orEmbedOther, setOrEmbedOther] = useState(false);
   // The OpenRouter embedding model that already passed the probe.
   const [orValidatedEmbed, setOrValidatedEmbed] = useState<string>('');
-  // The models Ollama was last saved with, if it ever was (it has no picker
-  // here: its models are chosen in Settings).
-  const [ollamaRemembered, setOllamaRemembered] = useState<AiConfig['remembered']['ollama']>({
-    model: null,
-    embeddingModel: null,
-  });
+  // The remote server host whose disclosure was already confirmed, if any.
+  const [disclosedHost, setDisclosedHost] = useState<string | null>(null);
   // The saved zero-data-retention choice, which the probe runs under.
   const [orZeroDataRetention, setOrZeroDataRetention] = useState(false);
   const [testStatus, setTestStatus] = useState<null | 'ok' | 'fail'>(null);
@@ -81,17 +88,16 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
         const cfg = await api.getAiConfig();
         // A stored `llamacpp` choice must not resurrect the unusable option:
         // this is exactly the state an already-affected install is in.
-        if (
-          (cfg.provider === 'llamacpp' && embeddedOk !== false) ||
-          cfg.provider === 'ollama' ||
-          cfg.provider === 'openrouter'
-        ) {
+        if ((cfg.provider === 'llamacpp' && embeddedOk !== false) || cfg.provider === 'openrouter') {
           setBackend(cfg.provider);
+        } else if (cfg.provider === 'openai_compatible') {
+          setBackend('ownServer');
         }
+        setDisclosedHost(cfg.server?.disclosedHost ?? null);
         setOrZeroDataRetention(!!cfg.zeroDataRetention);
         // Each card starts from the models its provider was last saved with
         // (the saved provider's are the ones in use), whichever is saved now.
-        const { llamacpp, ollama, openrouter } = cfg.remembered;
+        const { llamacpp, openrouter } = cfg.remembered;
         setOrChatModel(openrouter.model || DEFAULT_OPENROUTER_CHAT_MODEL);
         const orEmbed = openrouter.embeddingModel ?? '';
         setOrEmbedModel(orEmbed);
@@ -100,14 +106,13 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
         setOrHasSavedKey(!!cfg.hasApiKey);
         setChatModelId(llamacpp.model ?? '');
         setEmbedModelId(llamacpp.embeddingModel ?? '');
-        setOllamaRemembered(ollama);
       } catch {
         // Non-fatal — first-run defaults stand.
       }
       try {
         const cat = await api.listCatalogModels();
         setCatalog(cat);
-        setChatModelId((prev) => prev || cat.find((m) => m.kind === 'chat' && m.recommended)?.id || '');
+        setChatModelId((prev) => initialChatModel(cat, prev));
         setEmbedModelId((prev) => prev || cat.find((m) => m.kind === 'embedding' && m.recommended)?.id || '');
       } catch {
         setCatalog([]);
@@ -173,18 +178,6 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
     };
   }, [addLog, t]);
 
-  const handleDownload = async (modelId: string) => {
-    setError(null);
-    try {
-      await api.startModelDownload(modelId);
-      addLog('info', 'ai', `Started download: ${modelId}`);
-    } catch (err) {
-      const msg = errorText(err);
-      setError(t('auth:onboarding.aiBackend.downloadFailed', { error: msg }));
-      addLog('error', 'ai', `Model download failed: ${msg}`);
-    }
-  };
-
   const handleUseExistingFile = async (modelId: string) => {
     setError(null);
     let sourcePath: string | null;
@@ -210,18 +203,10 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
     }
   };
 
-  const handleCancel = async (modelId: string) => {
-    try {
-      await api.cancelModelDownload(modelId);
-    } catch {
-      // Ignore — cancellation is best-effort.
-    }
-  };
-
   const chatModels = catalog.filter((m) => m.kind === 'chat');
   const embedModels = catalog.filter((m) => m.kind === 'embedding');
   const hasLocalEmbed = embedModels.some((m) => m.isLocal);
-  const hasLocalChat = chatModels.some((m) => m.isLocal);
+  const localAction = primaryAction(catalog, chatModelId);
 
   const invalidateTest = () => {
     setTestStatus(null);
@@ -237,11 +222,7 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
 
   const orHasKey = orHasSavedKey || orApiKey.trim().length > 0;
   const canContinue =
-    backend === 'llamacpp'
-      ? hasLocalEmbed && hasLocalChat
-      : backend === 'openrouter'
-        ? orHasKey && orChatModel.trim() !== ''
-        : true;
+    backend === 'llamacpp' ? hasLocalEmbed && localAction !== null : orHasKey && orChatModel.trim() !== '';
 
   const handleTestConnection = async () => {
     if (testing) return;
@@ -270,15 +251,24 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
       let model = chatModelId;
       let embedding: string | null = embedModelId;
       let apiKey: string | null = null;
-      if (backend === 'ollama') {
-        // The in-app embedding model is not one Ollama has: send the one
-        // remembered for Ollama, or none and let the backend pick its default.
-        model = ollamaRemembered.model ?? chatModelId;
-        embedding = ollamaRemembered.embeddingModel;
-      } else if (backend === 'llamacpp') {
-        if (!model) model = chatModels.find((m) => m.isLocal)?.id || '';
+      if (backend === 'llamacpp') {
         if (!embedding) embedding = embedModels.find((m) => m.isLocal)?.id || '';
-      } else if (backend === 'openrouter') {
+        // Start the download first: it fails at once without the disk space
+        // or memory for the model, and then nothing is saved. Asking again
+        // after a failed save is harmless — the backend ignores a second
+        // request for a model already downloading.
+        if (localAction?.kind === 'download') {
+          try {
+            await api.startModelDownload(model);
+            addLog('info', 'ai', `Started download: ${model}`);
+          } catch (err) {
+            const msg = errorText(err);
+            setError(t('auth:onboarding.aiBackend.downloadFailed', { error: msg }));
+            addLog('error', 'ai', `Model download failed: ${msg}`);
+            return;
+          }
+        }
+      } else {
         model = orChatModel.trim();
         embedding = orEmbedModel.trim();
         apiKey = orApiKey.trim() === '' ? null : orApiKey.trim();
@@ -300,8 +290,9 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
         }
       }
       await api.setAiConfig(backend, model, embedding, apiKey, 0, false);
+      await useAiStore.getState().setEnabled(true);
       addLog('success', 'ai', `AI backend set to ${backend}`);
-      onNext();
+      onFinish();
     } catch (err) {
       const msg = errorText(err);
       setError(t('auth:onboarding.aiBackend.saveConfigFailed', { error: msg }));
@@ -347,11 +338,11 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
           disabledReason={t('auth:onboarding.aiBackend.embeddedUnavailable')}
         />
         <BackendCard
-          selected={backend === 'ollama'}
-          onSelect={() => setBackend('ollama')}
-          title={t('auth:onboarding.aiBackend.ollamaTitle')}
-          subtitle={t('auth:onboarding.aiBackend.ollamaSubtitle')}
-          detail={t('auth:onboarding.aiBackend.ollamaDetail')}
+          selected={backend === 'ownServer'}
+          onSelect={() => setBackend('ownServer')}
+          title={t('auth:onboarding.aiBackend.ownServerTitle')}
+          subtitle={t('auth:onboarding.aiBackend.ownServerSubtitle')}
+          detail={t('auth:onboarding.aiBackend.ownServerDetail')}
         />
         <BackendCard
           selected={backend === 'openrouter'}
@@ -385,11 +376,13 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
           <div>
             <div className="flex items-baseline justify-between mb-1.5">
               <h3 className="text-sm font-semibold text-gray-800">{t('auth:onboarding.aiBackend.chatModel')}</h3>
-              <span className={`text-xs ${hasLocalChat ? 'text-green-600' : 'text-amber-600'}`}>
-                {hasLocalChat
-                  ? t('auth:onboarding.aiBackend.ready')
-                  : t('auth:onboarding.aiBackend.requiredToContinue')}
-              </span>
+              {localAction && (
+                <span className={`text-xs ${localAction.kind === 'start' ? 'text-green-600' : 'text-gray-500'}`}>
+                  {localAction.kind === 'start'
+                    ? t('auth:onboarding.aiBackend.ready')
+                    : t('auth:onboarding.aiBackend.downloadsInBackground')}
+                </span>
+              )}
             </div>
             <p className="text-xs text-gray-500 mb-2">{t('auth:onboarding.aiBackend.chatHelp')}</p>
             <div className="space-y-1.5">
@@ -403,9 +396,7 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
                   isSelected={chatModelId === m.id}
                   progress={downloads[m.id] ?? null}
                   onSelect={() => setChatModelId(m.id)}
-                  onDownload={() => void handleDownload(m.id)}
                   onUseExistingFile={() => void handleUseExistingFile(m.id)}
-                  onCancel={() => void handleCancel(m.id)}
                 />
               ))}
             </div>
@@ -413,12 +404,14 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
         </div>
       )}
 
-      {backend === 'ollama' && (
-        <div className="p-3 bg-gray-50 border border-gray-200 rounded text-xs text-gray-500">
-          {t('auth:onboarding.aiBackend.ollamaFinishHint')}{' '}
-          <span className="text-gray-800 font-medium">{t('auth:onboarding.aiBackend.ollamaFinishHintOllama')}</span>{' '}
-          {t('auth:onboarding.aiBackend.ollamaFinishHintRest')}
-        </div>
+      {backend === 'ownServer' && (
+        <OwnServerForm
+          catalog={catalog}
+          embeddedAvailable={embeddedAvailable}
+          disclosedHost={disclosedHost}
+          onFinish={onFinish}
+          onUseAppAi={() => setBackend('llamacpp')}
+        />
       )}
 
       {backend === 'openrouter' && (
@@ -534,20 +527,29 @@ export function StepAiBackend({ onBack, onNext }: { onBack: () => void; onNext: 
         >
           {t('auth:onboarding.aiBackend.back')}
         </button>
-        <button
-          onClick={() => void handleContinue()}
-          disabled={!canContinue || busy}
-          className="px-5 py-2 bg-primary-600 text-white rounded text-sm hover:bg-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
-          title={
-            !canContinue
-              ? backend === 'openrouter'
-                ? t('auth:onboarding.aiBackend.continueTitleOpenrouter')
-                : t('auth:onboarding.aiBackend.continueTitleChat')
-              : undefined
-          }
-        >
-          {busy ? t('auth:onboarding.aiBackend.saving') : t('auth:onboarding.aiBackend.continue')}
-        </button>
+        {/* "My own server" saves from its own form. */}
+        {backend !== 'ownServer' && (
+          <button
+            type="button"
+            data-testid="ai-backend-primary"
+            onClick={() => void handleContinue()}
+            disabled={!canContinue || busy}
+            className="px-5 py-2 bg-primary-600 text-white rounded text-sm hover:bg-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
+            title={
+              !canContinue
+                ? backend === 'openrouter'
+                  ? t('auth:onboarding.aiBackend.continueTitleOpenrouter')
+                  : t('auth:onboarding.aiBackend.continueTitleChat')
+                : undefined
+            }
+          >
+            {busy
+              ? t('auth:onboarding.aiBackend.saving')
+              : backend === 'llamacpp' && localAction?.kind === 'download'
+                ? t('auth:onboarding.aiBackend.downloadAndStart', { size: formatBytes(localAction.bytes) })
+                : t('auth:onboarding.aiBackend.start')}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -600,22 +602,21 @@ function formatBytes(bytes: number): string {
   return `${mb.toFixed(0)} MB`;
 }
 
+/** A chat model to choose, on disk or not: the step's primary button
+ *  downloads the chosen one. A model file already on disk elsewhere can be
+ *  linked instead. */
 function CompactModelRow({
   model,
   isSelected,
   progress,
   onSelect,
-  onDownload,
   onUseExistingFile,
-  onCancel,
 }: {
   model: CatalogModel;
   isSelected: boolean;
   progress: ModelDownloadProgress | null;
   onSelect: () => void;
-  onDownload: () => void;
   onUseExistingFile: () => void;
-  onCancel: () => void;
 }) {
   const { t } = useTranslation(['auth']);
   const isDownloading = progress !== null && progress.status === 'downloading';
@@ -631,22 +632,21 @@ function CompactModelRow({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0 flex-1">
-          {model.isLocal && (
-            <button
-              type="button"
-              onClick={onSelect}
-              className="mt-0.5 flex-shrink-0"
-              title={t('auth:onboarding.aiBackend.useThisModel')}
+          <button
+            type="button"
+            data-testid={`choose-model-${model.id}`}
+            onClick={onSelect}
+            className="mt-0.5 flex-shrink-0"
+            title={t('auth:onboarding.aiBackend.useThisModel')}
+          >
+            <div
+              className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
+                isSelected ? 'border-primary-500' : 'border-gray-400'
+              }`}
             >
-              <div
-                className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                  isSelected ? 'border-primary-500' : 'border-gray-400'
-                }`}
-              >
-                {isSelected && <div className="w-2 h-2 rounded-full bg-primary-500" />}
-              </div>
-            </button>
-          )}
+              {isSelected && <div className="w-2 h-2 rounded-full bg-primary-500" />}
+            </div>
+          </button>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs font-medium text-gray-800">{model.displayName}</span>
@@ -672,34 +672,15 @@ function CompactModelRow({
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-1 flex-shrink-0">
-          {model.isLocal ? null : isDownloading || isVerifying ? (
-            <button
-              type="button"
-              onClick={onCancel}
-              className="px-2 py-1 text-xs text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors"
-            >
-              {t('auth:onboarding.aiBackend.cancel')}
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={onUseExistingFile}
-                className="px-2 py-1 text-xs text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded border border-gray-300 transition-colors"
-              >
-                {t('auth:onboarding.aiBackend.useExistingFile')}
-              </button>
-              <button
-                type="button"
-                onClick={onDownload}
-                className="px-2 py-1 text-xs bg-primary-700 hover:bg-primary-600 text-white rounded transition-colors"
-              >
-                {t('auth:onboarding.aiBackend.download')}
-              </button>
-            </>
-          )}
-        </div>
+        {!model.isLocal && !isDownloading && !isVerifying && (
+          <button
+            type="button"
+            onClick={onUseExistingFile}
+            className="flex-shrink-0 px-2 py-1 text-xs text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded border border-gray-300 transition-colors"
+          >
+            {t('auth:onboarding.aiBackend.useExistingFile')}
+          </button>
+        )}
       </div>
 
       {(isDownloading || isVerifying) && progress && (

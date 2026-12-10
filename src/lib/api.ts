@@ -30,6 +30,7 @@ import type {
   ChatConversation,
   ChatDraftContext,
   ChatMessage,
+  ChatModelStatus,
   ChatStarter,
   ClassificationConfig,
   ClassificationRule,
@@ -1305,8 +1306,9 @@ export interface ServerSettingsInput {
   embeddingSource: 'server' | 'inapp' | 'openrouter';
   /** Tokens; 0 reads it from the server. */
   contextWindow: number;
-  /** Chunks per embeddings request, 1 to 64 (the backend refuses others). */
-  embeddingBatchSize: number;
+  /** Chunks per embeddings request, 1 to 64 (the backend refuses others);
+   *  omitted is 1, the backend default. */
+  embeddingBatchSize?: number;
   /** The remote host whose disclosure the user just confirmed. */
   disclosureAcceptedHost: string | null;
 }
@@ -1416,6 +1418,10 @@ export async function linkLocalModel(modelId: string, sourcePath: string): Promi
 
 export async function cancelModelDownload(modelId: string): Promise<void> {
   return invoke('cancel_model_download', { modelId });
+}
+
+export async function getChatModelStatus(): Promise<ChatModelStatus> {
+  return invoke('get_chat_model_status');
 }
 
 // ── Prompts (user-editable LLM prompt templates) ─────────────────────────

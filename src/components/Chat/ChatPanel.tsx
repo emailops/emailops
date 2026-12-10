@@ -12,10 +12,12 @@ import {
 } from '@/lib/chatContext';
 import { draftForTurn, planDraftOffer } from '@/lib/chatDraft';
 import { errorText } from '@/lib/errors';
+import { useChatModelBlocking } from '@/stores/chatModelStatusStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useDraftContextStore } from '@/stores/draftContextStore';
 import { useLogStore } from '@/stores/logStore';
 import { useChatViewContext } from '@/stores/viewContextStore';
+import { AiNotReadyNotice } from './AiNotReadyNotice';
 import { ChatAccountPicker } from './ChatAccountPicker';
 import { ChatInput } from './ChatInput';
 import { ChatStarters } from './ChatStarters';
@@ -58,6 +60,8 @@ export function ChatPanel({
   onOpenAiSettings,
 }: ChatPanelProps) {
   const { t } = useTranslation(['chat', 'common']);
+  // The chat model is still downloading or missing: nothing can be sent yet.
+  const modelBlocking = useChatModelBlocking();
   const {
     conversations,
     activeConversationId,
@@ -306,7 +310,7 @@ export function ChatPanel({
               accountId={accountId}
               openContext={threadGrounding ? (threadGrounding.attachmentId ? 'document' : 'thread') : undefined}
               compact
-              disabled={isSending || streamingMessageId !== null}
+              disabled={isSending || streamingMessageId !== null || modelBlocking}
               onSend={(prompt, threadId) => void handleSend(prompt, threadId)}
               onPrefill={prefillInput}
               onSomethingElse={() => setInputFocusNonce((n) => (n ?? 0) + 1)}
@@ -345,6 +349,7 @@ export function ChatPanel({
         {error && <div className="border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600">{error}</div>}
       </div>
 
+      <AiNotReadyNotice />
       <ChatInput
         compact
         onSend={handleSend}
@@ -352,7 +357,7 @@ export function ChatPanel({
         prefillText={inputPrefill?.text}
         prefillNonce={inputPrefill?.nonce}
         focusNonce={inputFocusNonce}
-        disabled={isSending || streamingMessageId !== null}
+        disabled={isSending || streamingMessageId !== null || modelBlocking}
         placeholder={streamingMessageId ? t('chat:input.waitingReply') : t('chat:input.placeholderEmails')}
         contextSlot={
           draftOffer.shown || contextOffer.kind !== 'none' ? (

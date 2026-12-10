@@ -5376,3 +5376,54 @@ these workflow invariants.
   `compile-llamacpp` coverage on back-to-back merges to `main`.
 - *Touching `release.yml` in the same PR*: the signed release pipeline needs its own
   dry-run validation and stays out of scope for PR CI changes.
+
+## 2026-12-10 — Onboarding asks for the account first and downloads the model in the background
+
+**Decision:** The first-run wizard runs account → inbox layout → AI choice → engine. A fresh
+install writes `ai_enabled=false` and then `onboarding_completed=false` before the wizard
+opens, so no AI work touches the mail until the user finishes the engine step, and closing
+the app halfway brings the wizard back on the next launch (at the layout step once an
+account exists). The engine step's primary button names the download size; pressing it is
+the consent to download: it starts the download, saves the AI config and ends the wizard,
+and the model downloads in the background while the inbox fills. A stopped download is
+resumed with one click from what is already on disk, never automatically. While the chat
+model is missing, `get_chat_model` returns the typed error `ai_model_not_ready`; the chat
+says so and disables its input, and the status bar shows the download. Classification keeps
+applying rules without the chat model, the mail that waits for the model is not counted as
+an error, and the log gets one line when classification pauses and one when it resumes. When
+the download finishes, only classification is queued, for the enabled accounts; the rest of
+the AI work catches up on the next idle sync. The wizard's Ollama card is replaced by **My
+own server**, which saves an `openai_compatible` config through the same path as Settings
+and asks for confirmation before mail goes to another machine; native Ollama stays in
+Settings.
+**Context:** On a fresh install with local AI, the old wizard kept **Continue** disabled
+until the chat model was on disk — 3 GB on a 16 GB machine and up to 22 GB on a large one —
+and only then asked for the account. Downloads of the installer far exceed Gmail sign-ins
+in the aggregate metrics, which points at people leaving between installing and connecting
+an account; with no telemetry that link is a hypothesis. Putting the account first exposed
+three faults the change also fixes: AI counted as enabled before anyone chose it, a wizard
+closed halfway was marked done, and classification without a model left one error per
+message.
+**Rejected:** *AI first, without blocking* — the account would still wait behind a choice
+most people cannot judge yet. *Resuming a partial download at startup* — a multi-GB transfer
+the user did not ask for on this launch. *A stored "AI ready" state* — it goes stale; the
+status is computed from the config, the files on disk and the running download. *Raising
+"not ready" when the provider loads* — it would also stop embeddings, which do not need the
+chat model. *Processing all pending AI work when the download ends* — classification is what
+the user sees missing; the rest can wait for the next idle sync.
+
+## 2026-12-10 — The right dock docks the calendar only when the user opens it
+
+**Decision:** When the right dock is open but the content it remembers cannot be shown, it
+shows chat in its place; it shows the calendar agenda in place of chat only while the
+full-page chat is on screen. With AI off, or during the first-run wizard, a dock that
+remembers chat (the default) stays a rail with the calendar button, until the user docks
+the calendar.
+**Context:** The dock is open by default and remembers chat. A fresh install has no chat
+until the wizard ends, so the agenda took its place on the very first launch, a panel
+nobody had asked for. Preferences do not store their defaults, so a fresh install cannot be
+told apart from an existing user who never touched the dock.
+**Rejected:** *Only for fresh installs* — it needs a stored "first launch" marker that the
+dock would read for the rest of the install's life. The general rule changes one thing for
+existing users with AI off who never opened the calendar: they see the rail instead of the
+agenda.

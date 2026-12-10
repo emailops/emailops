@@ -36,7 +36,7 @@ interface ServerPanelProps {
 
 /** The models the server listed, each a button that fills the field above.
  *  A native `<datalist>` does not open in the app's webview. */
-function LoadedModels({
+export function LoadedModels({
   testId,
   label,
   models,
@@ -76,7 +76,7 @@ const INPUT_CLASS =
 
 /** The embedding model to offer when the source changes: none for the server
  *  and OpenRouter (keyword search until one is chosen), the local in-app one. */
-function embeddingModelForSource(source: EmbeddingSource, catalog: CatalogModel[]): string {
+export function embeddingModelForSource(source: EmbeddingSource, catalog: CatalogModel[]): string {
   if (source !== 'inapp') return '';
   const models = catalog.filter((m) => m.kind === 'embedding');
   return (models.find((m) => m.isLocal) ?? models.find((m) => m.recommended))?.id ?? '';

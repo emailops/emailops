@@ -63,7 +63,7 @@ export default (h) => async function demoCases() {
   // ── sidebar ────────────────────────────────────────────────────────────
   await view('Inbox');
   const side = await buttons();
-  await claim('start-4-connect-5', 'añadir cuenta', {
+  await claim('start-connect-5', 'añadir cuenta', {
     covers: ['Add more accounts any time with the + button next to Accounts in the sidebar.'],
     how: 'Busca en la barra lateral, junto al encabezado «Accounts», un botón sin texto (el icono +) y lo pulsa: debe abrir el alta de cuenta con Gmail e IMAP. Luego la cierra sin añadir nada.',
   }, async ({ doc }) => {
@@ -92,7 +92,7 @@ export default (h) => async function demoCases() {
   const allTexts = await rowTexts();
   const allScreen = await screen();
   const fromEach = DEMO.filter((m) => perAccount[m].some((t) => allTexts.includes(t)));
-  await claim('start-4-connect-5', 'bandeja unificada', {
+  await claim('start-connect-5', 'bandeja unificada', {
     covers: ['With several connected you get a unified "All accounts" inbox on top of the per-account views.'],
     how: 'En el buzón demo, lee los hilos más recientes de dos cuentas por separado y después los de «All accounts»: la vista unificada debe contener hilos de las dos, y las cuentas siguen ofreciéndose por separado.',
   }, async ({ doc }) => {

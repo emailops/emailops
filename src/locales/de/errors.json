@@ -19,7 +19,6 @@
   "ai": {
     "disabled": "Die KI ist deaktiviert. Aktiviere sie in den Einstellungen.",
     "providerUnreachable": "Der KI-Anbieter konnte nicht erreicht werden.",
-    "modelMissing": "Das ausgewählte Modell ist nicht verfügbar.",
     "rateLimited": "Der KI-Anbieter hat die Anfrage gedrosselt.",
     "contextTooLong": "Die Nachricht überschreitet das Kontextfenster des Modells."
   },
@@ -53,6 +52,7 @@
     "invalid_input": "Ungültige Eingabe: {{detail}}",
     "ai": "KI-Fehler: {{detail}}",
     "ai_disabled": "Die KI ist deaktiviert. Aktiviere sie in den Einstellungen.",
+    "ai_model_not_ready": "Die KI ist noch nicht bereit: Das Chat-Modell wird gerade heruntergeladen oder wurde nicht heruntergeladen. Den Fortschritt siehst du in der Statusleiste.",
     "ai_data_policy": "Das Modell {{model}} ist mit der Datenrichtlinie von EmailOps nicht verfügbar. Wähle in den Einstellungen → KI ein anderes Modell.",
     "ai_context_exceeded": "Die Anfrage ist länger als das Kontextfenster, mit dem das Modell geladen ist. Lade das Modell auf dem Server mit mehr Kontext oder verringere das Kontextfenster in Einstellungen → KI.",
     "io": "Dateifehler. Siehe Ausgabebereich.",

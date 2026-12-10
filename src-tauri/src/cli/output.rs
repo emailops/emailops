@@ -235,6 +235,7 @@ pub fn exit_code(err: &AppError) -> u8 {
         | AppError::ExpungeNotSafe => 5,
         AppError::AiError(_)
         | AppError::AiDisabled
+        | AppError::AiModelNotReady { .. }
         | AppError::AiDataPolicy { .. }
         | AppError::AiContextExceeded
         | AppError::BudgetExceeded(_) => 6,
@@ -1522,6 +1523,7 @@ mod tests {
         assert_eq!(exit_code(&AppError::BudgetExceeded("x".into())), 6);
         assert_eq!(exit_code(&AppError::AiDataPolicy { model: "m".into() }), 6);
         assert_eq!(exit_code(&AppError::AiContextExceeded), 6);
+        assert_eq!(exit_code(&AppError::AiModelNotReady { model: "m".into() }), 6);
         // cancelled
         assert_eq!(exit_code(&AppError::Cancelled), 130);
         // catch-all

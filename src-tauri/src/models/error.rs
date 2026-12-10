@@ -62,6 +62,14 @@ pub enum AppError {
     #[error("AI features are disabled in Settings")]
     AiDisabled,
 
+    /// The embedded runtime's chat model is not on disk yet: it is still
+    /// downloading, the download stopped, or none was configured. `model` is
+    /// the catalog display name, the file's id outside the catalog, or empty
+    /// when no chat model is configured. Callers that can wait (background
+    /// classification) treat it as "pending", not as a failure.
+    #[error("The AI model {model} is not ready yet: it is still downloading or was not downloaded")]
+    AiModelNotReady { model: String },
+
     /// OpenRouter has no provider for `model` that meets EmailOps' data policy
     /// (no training on prompts, plus zero retention when the user asked for
     /// it). The user has to pick another model; the request is never retried
@@ -155,6 +163,7 @@ impl AppError {
             AppError::InvalidInput(_) => "invalid_input",
             AppError::AiError(_) => "ai",
             AppError::AiDisabled => "ai_disabled",
+            AppError::AiModelNotReady { .. } => "ai_model_not_ready",
             AppError::AiDataPolicy { .. } => "ai_data_policy",
             AppError::AiContextExceeded => "ai_context_exceeded",
             AppError::IoError(_) => "io",
@@ -202,7 +211,7 @@ impl AppError {
             AppError::NeedsReauth { account_id } | AppError::CalendarPermissionDenied { account_id } => {
                 p.insert("accountId", account_id.clone());
             }
-            AppError::AiDataPolicy { model } => {
+            AppError::AiDataPolicy { model } | AppError::AiModelNotReady { model } => {
                 p.insert("model", model.clone());
             }
             AppError::AiDisabled
@@ -303,6 +312,23 @@ mod tests {
         };
         assert_eq!(e.code(), "ai_data_policy");
         assert_eq!(e.params().get("model").map(String::as_str), Some("vendor/model"));
+    }
+
+    #[test]
+    fn a_model_not_ready_error_carries_the_model() {
+        let e = AppError::AiModelNotReady {
+            model: "Qwen 3.5 9B".into(),
+        };
+        assert_eq!(e.code(), "ai_model_not_ready");
+        assert_eq!(e.params().get("model").map(String::as_str), Some("Qwen 3.5 9B"));
+        let v: serde_json::Value = serde_json::to_value(&e).expect("serialize");
+        assert_eq!(v["code"], "ai_model_not_ready");
+        assert_eq!(v["params"]["model"], "Qwen 3.5 9B");
+        assert!(
+            v["message"].as_str().unwrap().contains("not ready"),
+            "message: {}",
+            v["message"]
+        );
     }
 
     #[test]

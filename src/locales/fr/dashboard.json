@@ -70,6 +70,14 @@
     "embeddings": "Génération des Embeddings",
     "junk": "Évaluation des indésirables",
     "modelDownload": "Téléchargement du modèle",
-    "remaining": "reste {{n}}"
+    "remaining": "reste {{n}}",
+    "verifying": "vérification"
+  },
+  "modelDownload": {
+    "failed": "Le téléchargement du modèle a échoué",
+    "interrupted": "Téléchargement du modèle interrompu ({{percent}} %)",
+    "retry": "Réessayer",
+    "resume": "Reprendre",
+    "startFailed": "Impossible de lancer le téléchargement du modèle : {{message}}"
   }
 }

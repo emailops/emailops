@@ -1,10 +1,11 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { type Activity, embeddingRunEnded } from '@/lib/backgroundActivity';
+import { type Activity, embeddingRunEnded, modelDownloadProgress } from '@/lib/backgroundActivity';
 import { useActivityStore } from '@/stores/activityStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useLensStore } from '@/stores/lensStore';
+import type { ModelDownloadProgress } from '@/types';
 
 /** How often the status bar re-reads the task queues. */
 const POLL_MS = 2000;
@@ -19,12 +20,6 @@ interface EmbeddingProgressEvent {
   status: string;
   current: number;
   total: number;
-}
-interface ModelDownloadProgressEvent {
-  modelId: string;
-  downloadedBytes: number;
-  totalBytes: number;
-  status: string;
 }
 
 /** Poll the queues and follow the processes that report progress by event. */
@@ -46,13 +41,8 @@ function useActivityFeed() {
         const done = embeddingRunEnded(payload.status);
         setProgress('embeddings', null, done ? null : { current: payload.current, total: payload.total });
       }),
-      listen<ModelDownloadProgressEvent>('model-download-progress', ({ payload }) => {
-        const done = payload.status !== 'downloading';
-        setProgress(
-          'modelDownload',
-          payload.modelId,
-          done ? null : { current: payload.downloadedBytes, total: payload.totalBytes, unit: 'bytes' },
-        );
+      listen<ModelDownloadProgress>('model-download-progress', ({ payload }) => {
+        setProgress('modelDownload', payload.modelId, modelDownloadProgress(payload));
       }),
     ];
     return () => {
@@ -72,7 +62,8 @@ function useActivityText() {
     if (lensName) text += ` «${lensName}»`;
     const p = a.progress;
     if (p) {
-      if (p.unit === 'remaining') text += ` · ${t('dashboard:activity.remaining', { n: p.current })}`;
+      if (p.phase === 'verifying') text += ` · ${t('dashboard:activity.verifying')}`;
+      else if (p.unit === 'remaining') text += ` · ${t('dashboard:activity.remaining', { n: p.current })}`;
       else if (p.unit === 'bytes' && p.total) text += ` · ${Math.round((p.current / p.total) * 100)}%`;
       else if (p.total) text += ` · ${p.current}/${p.total}`;
     }

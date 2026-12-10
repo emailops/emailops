@@ -2,17 +2,30 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DataLocationLine } from '@/components/DataLocation/DataLocationLine';
 import * as api from '@/lib/api';
-import { useAiStore } from '@/stores/aiStore';
+import { errorText } from '@/lib/errors';
+import { useLogStore } from '@/stores/logStore';
 
-export function StepAiChoice({ onNext }: { onNext: () => void }) {
+/** Bytes to GB the way the model catalog and the docs print them: decimal,
+ *  one place. */
+function gb(bytes: number): string {
+  return (bytes / 1e9).toFixed(1);
+}
+
+/** AI or not. Choosing only reports it: the wizard writes `ai_enabled` —
+ *  `false` for "Without AI" here, `true` once the engine step has saved. */
+export function StepAiChoice({ onChoose }: { onChoose: (choice: 'ai' | 'plain') => Promise<void> }) {
   const { t } = useTranslation(['auth']);
-  const { setEnabled } = useAiStore();
+  const addLog = useLogStore((s) => s.addLog);
   // Capability is RAM-based and platform-neutral. Keying this off
   // `appleSilicon`, as it used to, defaulted every Linux and Windows machine to
   // the no-AI client no matter how much memory it had.
   const [capability, setCapability] = useState<api.AiCapability | null>(null);
   const [choice, setChoice] = useState<'ai' | 'plain' | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The download of the chat model the engine step will pre-select: the one
+  // the catalog recommends for this machine's memory and GPU.
+  const [recommendedBytes, setRecommendedBytes] = useState<number | null>(null);
 
   useEffect(() => {
     api
@@ -26,6 +39,13 @@ export function StepAiChoice({ onNext }: { onNext: () => void }) {
         setCapability(null);
         setChoice('plain');
       });
+    api
+      .listCatalogModels()
+      .then((catalog) => {
+        const recommended = catalog.find((m) => m.kind === 'chat' && m.recommended);
+        setRecommendedBytes(recommended ? recommended.sizeBytes : null);
+      })
+      .catch(() => setRecommendedBytes(null));
   }, []);
 
   const capable = capability?.localAiCapable ?? null;
@@ -36,16 +56,23 @@ export function StepAiChoice({ onNext }: { onNext: () => void }) {
   const ramCopy = {
     ram: String(capability?.totalRamGb ?? 0),
     minRam: String(capability?.minRamGbForLocalAi ?? 0),
-    // Decimal GB with one place, the way the model catalog and the docs print it.
-    minDisk: ((capability?.minDownloadBytesForLocalAi ?? 0) / 1e9).toFixed(1),
+    minDisk: gb(capability?.minDownloadBytesForLocalAi ?? 0),
   };
+  const hardwareLine =
+    recommendedBytes === null
+      ? t('auth:onboarding.aiChoice.useAiHardwareSmallest', ramCopy)
+      : t('auth:onboarding.aiChoice.useAiHardware', { minRam: ramCopy.minRam, disk: gb(recommendedBytes) });
 
   const handleContinue = async () => {
     if (!choice) return;
     setSubmitting(true);
+    setError(null);
     try {
-      await setEnabled(choice === 'ai');
-      onNext();
+      await onChoose(choice);
+    } catch (err) {
+      const message = errorText(err);
+      setError(message);
+      addLog('error', 'ai', `Failed to save the AI choice: ${message}`);
     } finally {
       setSubmitting(false);
     }
@@ -53,6 +80,11 @@ export function StepAiChoice({ onNext }: { onNext: () => void }) {
 
   return (
     <div className="space-y-5">
+      {error && (
+        <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">
+          {error}
+        </div>
+      )}
       <p className="text-sm text-gray-500">{t('auth:onboarding.aiChoice.intro')}</p>
 
       <div className="grid grid-cols-2 gap-3">
@@ -79,7 +111,7 @@ export function StepAiChoice({ onNext }: { onNext: () => void }) {
             <li>{t('auth:onboarding.aiChoice.useAiBullet3')}</li>
             <li>{t('auth:onboarding.aiChoice.useAiBullet4')}</li>
           </ul>
-          <p className="text-[11px] text-gray-500 mt-3">{t('auth:onboarding.aiChoice.useAiHardware', ramCopy)}</p>
+          <p className="text-[11px] text-gray-500 mt-3">{hardwareLine}</p>
         </ChoiceCard>
 
         <ChoiceCard

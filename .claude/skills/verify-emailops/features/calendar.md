@@ -42,6 +42,7 @@ Preconditions: baseline; the credential-less Gmail account `ulises.emailopslabs@
 - Subscribing a feed needs network (the backend fetches the URL once): not drivable on the demo instance either — assert the setup prompt and the Settings form, and test a real feed manually.
 - Demo events are re-anchored to "now" on every run (`ensure_demo_db.sh` → `--refresh-calendar`); assert on titles, never on dates.
 - The all-day step writes its event with SQL as the providers store it (UTC midnights, end exclusive) and removes it: the chat evals read the demo calendar.
+- The dock docks the agenda only when the user opened it (`right_dock_content=calendar`) or while the full-page chat is on screen; with AI off and the dock remembering chat it stays a rail, so a step that needs the agenda opens it from the sidebar or the rail first.
 - The agenda and the full view are never mounted together (the dock hides its calendar while the full view is open), but switching between them runs `sync_calendar_now` twice in a row.
 
 | Case | Test kind |

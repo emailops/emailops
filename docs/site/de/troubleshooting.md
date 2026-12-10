@@ -108,6 +108,9 @@ Stichwort-Treffer zu erwarten.
 - Für E-Mails, die vor dem Einschalten eintrafen, verwenden Sie **Nicht klassifizierte
   klassifizieren** oder **Alle neu klassifizieren** nach einer Änderung von Prompt oder
   Regeln. <!-- claim:trbl-classification-tagging-3 -->
+- Direkt nach der Einrichtung lädt das Chat-Modell womöglich noch herunter: bis dahin
+  kennzeichnen nur Ihre Regeln E-Mails, der Rest wird klassifiziert, sobald der Download
+  fertig ist — siehe [Während das Modell herunterlädt](../getting-started/#while-the-model-downloads). <!-- claim:trbl-classification-tagging-4 -->
 
 ## Die Gmail-Synchronisierung stockt oder meldet Limits
 

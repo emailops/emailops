@@ -249,7 +249,8 @@
         "src/stores/folderStore",
         "src/stores/connectivityStore",
         "src/lib/apiContract/cuentas.api.test",
-        "src/lib/providerNames"
+        "src/lib/providerNames",
+        "src/lib/onboarding"
       ],
       "e2e": [
         "Cuentas"
@@ -523,7 +524,8 @@
         "commands::ai_models",
         "commands::ai_config",
         "db::ai_processing_cutoff_tests",
-        "util::fs_link"
+        "util::fs_link",
+        "services::ai_model_status"
       ],
       "vitest": [
         "src/components/Settings/AiSettings",
@@ -533,7 +535,10 @@
         "src/lib/aiProviderWork",
         "src/lib/backgroundActivity",
         "src/stores/aiStore",
-        "src/lib/apiContract/ia.api.test"
+        "src/lib/apiContract/ia.api.test",
+        "src/components/Onboarding/OwnServerForm",
+        "src/stores/chatModelStatusStore",
+        "src/hooks/useChatModelStatusFeed"
       ],
       "e2e": [
         "IA"
@@ -804,7 +809,8 @@
       "src-tauri/tauri.conf.json",
       "src-tauri/tests/integration.rs",
       "src/App.tsx",
-      "src/types/index.ts"
+      "src/types/index.ts",
+      "src/lib/apiContract/contract.ts"
     ]
   },
   "contract": {

@@ -573,10 +573,28 @@ export interface ModelDownloadProgress {
   modelId: string;
   downloadedBytes: number;
   totalBytes: number;
-  /** "downloading" | "verifying" | "complete" | "error" */
+  /** "downloading" | "verifying" | "complete" | "error" | "cancelled" */
   status: string;
   error?: string;
 }
+
+/** What the configured chat model of the embedded runtime is doing
+ *  (`get_chat_model_status`). `notApplicable`: another provider, or no
+ *  embedded runtime on this machine. `downloading` covers the checksum step. */
+export type ChatModelStatus =
+  | { kind: 'notApplicable' }
+  | { kind: 'ready'; modelId: string }
+  | { kind: 'downloading'; modelId: string; displayName: string }
+  | {
+      kind: 'notDownloaded';
+      modelId: string;
+      displayName: string;
+      /** What a stopped download left on disk; 0 when none was started. */
+      partialBytes: number;
+      totalBytes: number;
+      /** False for a model outside the catalog. */
+      downloadable: boolean;
+    };
 
 export interface AiUsageSummary {
   totalCostUsd: number;

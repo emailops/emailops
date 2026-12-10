@@ -410,77 +410,106 @@ fix = 'Say which CUDA build the release publishes (release.yml windows-* jobs, v
 [start-intro-1]
 checks = [
   { app = true },
+  { manual = 'That the model downloads after the wizard, while the inbox fills, is not exercised: the fresh phase never starts a multi-GB download (start-model-download-1).', covers = ["A local AI model downloads in the background after the wizard, while you read your mail."] },
 ]
 
-[start-1-ai-1]
+[start-intro-2]
 checks = [
-  { app = true },
+  { manual = "Resuming needs a relaunch halfway through the wizard, which the fresh phase does not do. decideOnboarding, firstStep and writeUndecided (AI off before the wizard opens, ai_enabled written before onboarding_completed) are covered by src/lib/onboarding.test.ts (vitest); the account-first resume by src/components/Onboarding/OnboardingWizard.flow.test.tsx." },
 ]
 
-[start-1-ai-2]
-checks = [
-  { app = true },
-]
-
-[start-1-ai-3]
-checks = [
-  { app = true },
-]
-
-[start-2-ai-1]
-checks = [
-  { app = true },
-  { tests = ['ai::ollama::base_url_tests::defaults_to_the_local_daemon'], covers = ["Uses your existing Ollama server at http://localhost:11434"] },
-  { manual = 'That OpenRouter is opt-in per feature is not visible in the wizard.' },
-]
-
-[start-2-ai-2]
-checks = [
-  { app = true },
-]
-
-[start-2-ai-3]
-checks = [
-  { tests = ['ai::gpu_plan::tests::the_roomiest_discrete_card_sets_the_budget'], covers = ["your GPU's VRAM on a Windows or Linux box with a discrete card"] },
-  { manual = 'Which memory counts on each kind of machine is hardware explanation; the recommendation that follows from it is checked in the app (start-2-ai-2).' },
-]
-
-[start-2-ai-4]
-checks = [
-  { app = true },
-]
-
-[start-3-inbox-1]
-checks = [
-  { app = true },
-  { judge = "In the onboarding's inbox-layout step, is a Theme choice (Light, Dark, System) shown under the layout cards with System selected on a fresh install, and does choosing Dark darken the app behind the wizard at once?", evidence = ["file:src/components/Onboarding/StepLayout.tsx", "file:src/components/shared/ThemeChoice.tsx"], visual = true, covers = ["The same step offers the theme: light, dark, or whatever the system uses."] },
-]
-
-[start-4-connect-1]
+[start-connect-1]
 checks = [
   { app = true },
   { none = 'Lead-in to the list of supported providers.', covers = ["EmailOps supports:"] },
 ]
 
-[start-4-connect-2]
+[start-connect-2]
 checks = [
   { app = true },
   { tests = ['services::keychain::chunking_tests::a_value_within_budget_is_stored_verbatim_under_its_own_key'], covers = ["Tokens go straight into your OS keychain."] },
 ]
 
-[start-4-connect-3]
+[start-connect-3]
 checks = [
   { app = true },
 ]
 
-[start-4-connect-4]
+[start-connect-4]
 checks = [
   { app = true },
 ]
 
-[start-4-connect-5]
+[start-connect-5]
 checks = [
   { app = true },
+]
+
+[start-inbox-layout-1]
+checks = [
+  { app = true },
+  { judge = "In the onboarding's inbox-layout step, is a Theme choice (Light, Dark, System) shown under the layout cards with System selected on a fresh install, and does choosing Dark darken the app behind the wizard at once?", evidence = ["file:src/components/Onboarding/StepLayout.tsx", "file:src/components/shared/ThemeChoice.tsx"], visual = true, covers = ["The same step offers the theme: light, dark, or whatever the system uses."] },
+]
+
+[start-ai-choice-1]
+checks = [
+  { app = true },
+]
+
+[start-ai-choice-2]
+checks = [
+  { app = true },
+]
+
+[start-ai-choice-3]
+checks = [
+  { app = true },
+]
+
+[start-ai-engine-1]
+checks = [
+  { app = true },
+  { manual = 'That OpenRouter is opt-in per feature is not visible in the wizard.' },
+]
+
+[start-ai-engine-2]
+checks = [
+  { app = true },
+]
+
+[start-ai-engine-3]
+checks = [
+  { tests = ['ai::gpu_plan::tests::the_roomiest_discrete_card_sets_the_budget'], covers = ["your GPU's VRAM on a Windows or Linux box with a discrete card"] },
+  { manual = 'Which memory counts on each kind of machine is hardware explanation; the recommendation that follows from it is checked in the app (start-ai-engine-2).' },
+]
+
+[start-ai-engine-4]
+checks = [
+  { app = true },
+]
+
+[start-model-download-1]
+checks = [
+  { app = true },
+  { manual = "The fresh phase never presses the button: that would download gigabytes. Ending the wizard, starting the download before saving the config, and the Start label for a model already on disk are covered by src/components/Onboarding/StepAiBackend.primary.test.tsx and primaryAction in src/lib/onboarding.test.ts (vitest).", covers = ["Pressing it ends the wizard, and the model downloads in the background while your inbox fills.", "With the model already on disk the button reads Start"] },
+]
+
+[start-ai-engine-5]
+checks = [
+  { app = true },
+  { manual = "Listing the models, saving the openai_compatible config, the confirmation for a remote host and the in-app embeddings need a running server; src/components/Onboarding/OwnServerForm.test.tsx (vitest) covers them against a fake.", covers = ["then lists the models the server offers.", "It is saved as the OpenAI-compatible server in Settings → AI Backend & Models, and a server on another machine asks you to confirm before any mail is sent to it.", "When this computer can run the in-app engine, search embeddings are still computed in the app; your server answers chat, drafts and classification."] },
+]
+
+[start-model-download-2]
+checks = [
+  { tests = ['ai::model_manager::tests::a_partial_file_resumes_where_it_stopped', 'services::ai_model_status::tests::a_stopped_download_reports_what_its_partial_file_holds'], covers = ["and the download picks up where it stopped."] },
+  { manual = "No docs-check phase has AI on without a chat model: the fresh phase ends on the plain path and the demo has its model. The notice, the disabled input, the progress, Resume and Retry are covered by src/components/Chat/AiNotReadyNotice.test.tsx, src/components/Chat/ChatPanel.modelNotReady.test.tsx, src/components/LogPanel/ModelDownloadStatus.test.tsx and src/stores/chatModelStatusStore.test.ts (vitest)." },
+]
+
+[start-model-download-3]
+checks = [
+  { tests = ['services::classification::tests::without_the_chat_model_rules_still_classify_and_the_rest_waits_quietly', 'services::classification::reply_parsing_tests::emails_waiting_for_the_model_are_not_counted_as_errors'], covers = ["Classification applies your rules in the meantime.", "The rest of your mail waits, without errors"] },
+  { tests = ['services::emails::sync::classification_after_download_tests::the_finished_model_queues_classification_for_enabled_accounts_only'], covers = ["and is classified as soon as the download finishes."] },
 ]
 
 [start-after-wizard-first-sync-1]
@@ -1129,7 +1158,7 @@ checks = [
 
 [ai-choosing-backend-model-catalog-3]
 checks = [
-  { manual = 'Hardware explanation; that the app budgets Apple Silicon as unified memory is pinned by ai::gpu_plan tests and checked in the app through the recommendation (start-2-ai-2).' },
+  { manual = 'Hardware explanation; that the app budgets Apple Silicon as unified memory is pinned by ai::gpu_plan tests and checked in the app through the recommendation (start-ai-engine-2).' },
 ]
 
 [ai-choosing-backend-model-catalog-4]
@@ -1876,6 +1905,13 @@ checks = [
 [trbl-classification-tagging-3]
 checks = [
   { app = true },
+]
+
+[trbl-classification-tagging-4]
+checks = [
+  { tests = ['services::classification::tests::without_the_chat_model_rules_still_classify_and_the_rest_waits_quietly'], covers = ["until it finishes only your rules tag mail"] },
+  { tests = ['services::emails::sync::classification_after_download_tests::the_finished_model_queues_classification_for_enabled_accounts_only'], covers = ["the rest is classified once the download completes"] },
+  { manual = 'Right after setup is when a download is most likely to be running; no docs-check phase has AI on without its chat model.', covers = ["Right after setup, the chat model may still be downloading"] },
 ]
 
 [trbl-gmail-sync-1]

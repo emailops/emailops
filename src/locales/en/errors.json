@@ -19,7 +19,6 @@
   "ai": {
     "disabled": "AI is disabled. Enable it in Settings.",
     "providerUnreachable": "Could not reach the AI provider.",
-    "modelMissing": "Selected model is not available.",
     "rateLimited": "AI provider rate-limited the request.",
     "contextTooLong": "Message is too long for the model's context window."
   },
@@ -53,6 +52,7 @@
     "invalid_input": "Invalid input: {{detail}}",
     "ai": "AI error: {{detail}}",
     "ai_disabled": "AI is disabled. Enable it in Settings.",
+    "ai_model_not_ready": "AI isn't ready yet: the chat model is downloading or hasn't been downloaded. Follow its progress in the status bar.",
     "ai_data_policy": "The model {{model}} is not available under EmailOps' data policy. Choose another model in Settings → AI.",
     "ai_context_exceeded": "The request is longer than the context window the model is loaded with. Load the model with more context on the server, or lower the context window in Settings → AI.",
     "io": "File error. See the Output panel.",

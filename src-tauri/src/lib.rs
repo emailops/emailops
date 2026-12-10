@@ -389,6 +389,7 @@ macro_rules! app_commands {
             commands::ai_models::start_model_download,
             commands::ai_models::link_local_model,
             commands::ai_models::cancel_model_download,
+            commands::ai_models::get_chat_model_status,
             commands::chat::list_chat_conversations,
             commands::chat::create_chat_conversation,
             commands::chat::create_chat_conversation_with_thread,

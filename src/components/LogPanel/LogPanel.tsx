@@ -11,6 +11,7 @@ import { errorText } from '@/lib/errors';
 import { type LogLevel, type LogSource, useLogStore } from '@/stores/logStore';
 import type { AiProviderActivity, CatalogModel } from '@/types';
 import { BackgroundActivityStatus } from './BackgroundActivityStatus';
+import { ModelDownloadStatus } from './ModelDownloadStatus';
 
 /** Options matching the log panel's fixed 24-hour HH:MM:SS time format. */
 const LOG_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
@@ -263,6 +264,7 @@ export function LogPanel({ onOpenAiSettings }: { onOpenAiSettings?: () => void }
             </span>
           )}
           <BackgroundActivityStatus />
+          <ModelDownloadStatus />
         </div>
 
         <div className="flex items-center gap-2">

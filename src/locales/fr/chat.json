@@ -374,5 +374,16 @@
     "deny": "Refuser",
     "alwaysAllow": "Toujours autoriser",
     "alwaysHint": "Toujours autoriser cesse de demander pour cet outil. Vous pouvez l’annuler dans Paramètres › Outils externes."
+  },
+  "aiNotReady": {
+    "downloading": "Le chat sera prêt à la fin du téléchargement du modèle",
+    "verifying": "vérification",
+    "interrupted": "Téléchargement du modèle interrompu ({{percent}} %)",
+    "resume": "Reprendre",
+    "needsModel": "Le chat a besoin du modèle {{name}}",
+    "download": "Télécharger {{size}}",
+    "chooseAnother": "Le chat a besoin du modèle {{name}}. Choisissez-en un autre dans Paramètres → IA",
+    "chooseModel": "Choisissez un modèle de chat dans Paramètres → IA",
+    "startFailed": "Impossible de lancer le téléchargement du modèle : {{message}}"
   }
 }
