@@ -343,6 +343,14 @@ impl Texts {
                 new_messages_in: |n, account| format!("{n} neue Nachrichten in {account}"),
                 snoozed_back_many: |n| format!("{n} zurückgestellte Unterhaltungen sind wieder da"),
             },
+            Language::Zh => Texts {
+                app_name: "EmailOps",
+                no_subject: "（无主题）",
+                snoozed_back: "一个稍后提醒的会话已回来",
+                new_message_in: |account| format!("{account} 有新邮件"),
+                new_messages_in: |n, account| format!("{account} 有 {n} 封新邮件"),
+                snoozed_back_many: |n| format!("{n} 个稍后提醒的会话已回来"),
+            },
         }
     }
 }
@@ -696,6 +704,12 @@ mod tests {
         let four: Vec<_> = ["a", "b", "c", "d"].iter().map(|id| mail(id)).collect();
         let shown = plan_new_mail_notifications(&four, &NotifyPrefs::default(), &es);
         assert_eq!(shown[0].body, "4 mensajes nuevos en me@example.com");
+        let zh = AccountNotifyState {
+            language: Language::Zh,
+            ..state()
+        };
+        let shown = plan_new_mail_notifications(&four, &NotifyPrefs::default(), &zh);
+        assert_eq!(shown[0].body, "me@example.com 有 4 封新邮件");
     }
 
     #[test]

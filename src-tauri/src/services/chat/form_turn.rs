@@ -47,6 +47,7 @@ pub fn compose_fill_reply(form: &FormDef, fill: &FormFill, lang: Language) -> St
         Language::Es => format!("Falta por rellenar: {missing}."),
         Language::Fr => format!("Encore nécessaire : {missing}."),
         Language::De => format!("Noch erforderlich: {missing}."),
+        Language::Zh => format!("仍需填写：{missing}。"),
     };
     format!("{opened} {tail}")
 }
@@ -153,6 +154,7 @@ pub fn compose_empty_reply(lang: Language) -> String {
         Language::Es => "He abierto el formulario pero no he podido rellenarlo — complétalo tú.".into(),
         Language::Fr => "J'ai ouvert le formulaire mais n'ai pas pu le remplir — complétez-le.".into(),
         Language::De => "Ich habe das Formular geöffnet, konnte es aber nicht ausfüllen — bitte ergänzen.".into(),
+        Language::Zh => "我已打开表单，但未能填写，请你自行完成。".into(),
     }
 }
 
@@ -412,6 +414,25 @@ mod tests {
         assert!(reply.contains("columns"));
         assert!(reply.contains("prompt text"), "{reply}");
         assert!(!reply.contains("promptText"), "no raw key in the answer: {reply}");
+    }
+
+    #[test]
+    fn form_replies_exist_in_every_app_language() {
+        let partial = fill(json!({"name": "X"}), &["columns"]);
+        for lang in Language::ALL {
+            let empty = compose_empty_reply(lang);
+            let tail = compose_fill_reply(&LENS_CREATE, &partial, lang);
+            assert!(!empty.trim().is_empty() && !tail.trim().is_empty(), "{lang:?}");
+            if lang != Language::En {
+                assert_ne!(empty, compose_empty_reply(Language::En), "{lang:?}");
+                assert_ne!(
+                    tail,
+                    compose_fill_reply(&LENS_CREATE, &partial, Language::En),
+                    "{lang:?}"
+                );
+            }
+        }
+        assert!(compose_fill_reply(&LENS_CREATE, &partial, Language::Zh).ends_with("仍需填写：columns。"));
     }
 
     // Sync with its own runtime so the global seam lock is never held across

@@ -384,6 +384,7 @@ pub(crate) fn render_match_list(matches: &[Match], language_code: &str) -> Strin
         "es" => ("Lista completa", "correos"),
         "fr" => ("Liste complète", "e-mails"),
         "de" => ("Vollständige Liste", "E-Mails"),
+        "zh" => ("完整列表", "封邮件"),
         _ => ("Full list", "emails"),
     };
     let mut out = format!("### {heading} ({})\n\n", matches.len());
@@ -780,5 +781,13 @@ mod tests {
         let matches = vec![a_match("a")];
         assert!(render_match_list(&matches, "fr").starts_with("### Liste complète (1)"));
         assert!(render_match_list(&matches, "de").starts_with("### Vollständige Liste (1)"));
+        assert!(render_match_list(&matches, "zh").starts_with("### 完整列表 (1)"));
+        for lang in crate::services::i18n::Language::ALL.into_iter().skip(1) {
+            assert_ne!(
+                render_match_list(&matches, lang.as_code()),
+                render_match_list(&matches, "en"),
+                "{lang:?}"
+            );
+        }
     }
 }

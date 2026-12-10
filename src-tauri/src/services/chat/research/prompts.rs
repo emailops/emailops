@@ -210,6 +210,7 @@ pub(crate) fn cancelled_note(language_code: &str, read: usize, planned: usize) -
         "es" => format!("Investigación cancelada por el usuario tras leer {read} de {planned} correos."),
         "fr" => format!("Recherche annulée par l'utilisateur après la lecture de {read} e-mails sur {planned}."),
         "de" => format!("Recherche vom Benutzer abgebrochen, nachdem {read} von {planned} E-Mails gelesen wurden."),
+        "zh" => format!("研究已被用户取消，已读 {read} / {planned} 封邮件。"),
         _ => format!("Research cancelled by the user after reading {read} of {planned} emails."),
     }
 }
@@ -482,5 +483,13 @@ mod tests {
             cancelled_note("en", 0, 30),
             "Research cancelled by the user after reading 0 of 30 emails."
         );
+        assert_eq!(cancelled_note("zh", 12, 40), "研究已被用户取消，已读 12 / 40 封邮件。");
+        for lang in crate::services::i18n::Language::ALL.into_iter().skip(1) {
+            assert_ne!(
+                cancelled_note(lang.as_code(), 1, 2),
+                cancelled_note("en", 1, 2),
+                "{lang:?}"
+            );
+        }
     }
 }

@@ -2798,6 +2798,9 @@ l'expéditeur ou une plage de dates."
 geliefert). Formuliere die Frage einfacher oder grenze sie ein – nenne zum Beispiel den Absender oder \
 einen Zeitraum."
         }
+        Language::Zh => {
+            "我没能为这个请求生成回答（模型两次返回了空回复）。请换个说法，把问题问得更简单，或缩小范围，例如指明发件人或日期范围。"
+        }
     }
 }
 
@@ -7926,6 +7929,10 @@ mod tests {
         // The hint must steer the user toward a rephrase, in their language.
         assert!(empty_answer_hint(Language::Es).contains("reformular"));
         assert!(empty_answer_hint(Language::En).contains("rephras"));
+        assert!(empty_answer_hint(Language::Zh).contains("换个说法"));
+        for lang in Language::ALL.into_iter().filter(|l| *l != Language::En) {
+            assert_ne!(empty_answer_hint(lang), empty_answer_hint(Language::En), "{lang:?}");
+        }
     }
 
     /// The route only decides whether RAG sources are pre-retrieved; the tool

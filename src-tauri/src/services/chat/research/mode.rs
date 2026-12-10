@@ -72,6 +72,8 @@ pub(crate) fn list_answer(
         "es" => ("conversación", "conversaciones", "correo", "correos"),
         "fr" => ("conversation", "conversations", "e-mail", "e-mails"),
         "de" => ("Unterhaltung", "Unterhaltungen", "E-Mail", "E-Mails"),
+        // Chinese has one form; the measure word belongs to the noun.
+        "zh" => ("个会话", "个会话", "封邮件", "封邮件"),
         _ => ("conversation", "conversations", "email", "emails"),
     };
     let conversations = counted(matches.len(), conv1, convn);
@@ -87,6 +89,7 @@ pub(crate) fn list_answer(
             "es" => format!("Ninguna conversación de los {read} leídos responde a tu pregunta."),
             "fr" => format!("Aucune conversation parmi les {read} lus ne répond à votre question."),
             "de" => format!("Keine Unterhaltung unter den {read} gelesenen beantwortet deine Frage."),
+            "zh" => format!("在已读的 {read}中，没有会话能回答你的问题。"),
             _ => format!("No conversation among the {read} read answers your question."),
         }
     } else {
@@ -105,6 +108,7 @@ pub(crate) fn list_answer(
                 "{conversations} ({email_count}) {} deine Frage.",
                 pick("beantwortet", "beantworten")
             ),
+            "zh" => format!("有 {conversations}（{email_count}）回答了你的问题。"),
             _ => format!(
                 "{conversations} ({email_count}) {} your question.",
                 pick("answers", "answer")
@@ -117,6 +121,7 @@ pub(crate) fn list_answer(
             "es" => format!("Leídos {read} en {batches} lotes."),
             "fr" => format!("{read} lus en {batches} lots."),
             "de" => format!("{read} in {batches} Durchgängen gelesen."),
+            "zh" => format!("已分 {batches} 批读取 {read}。"),
             _ => format!("Read {read} in {batches} batches."),
         };
         if failed_batches > 0 {
@@ -124,6 +129,8 @@ pub(crate) fn list_answer(
                 "es" => format!(" {failed_batches} lotes no se pudieron leer."),
                 "fr" => format!(" {failed_batches} lots n'ont pas pu être lus."),
                 "de" => format!(" {failed_batches} Durchgänge konnten nicht gelesen werden."),
+                // Chinese runs sentences together, without a space.
+                "zh" => format!("{failed_batches} 批未能读取。"),
                 _ => format!(" {failed_batches} batches could not be read."),
             });
         }
@@ -197,6 +204,11 @@ mod tests {
             answer.starts_with("**1 conversation** (1 email) answers your question."),
             "{answer}"
         );
+        let answer = list_answer(ReportMode::Count, &[a_match("a", 1)], 10, 1, 0, "zh");
+        assert!(
+            answer.starts_with("有 **1 个会话**（1 封邮件）回答了你的问题。"),
+            "{answer}"
+        );
     }
 
     // Every sentence of the coded answer is written in the user's language —
@@ -221,6 +233,12 @@ mod tests {
                 "1 Unterhaltung (1 E-Mail) beantwortet deine Frage.",
                 "Keine Unterhaltung unter den 5 E-Mails gelesenen beantwortet deine Frage.",
                 "5 E-Mails in 1 Durchgängen gelesen. 2 Durchgänge konnten nicht gelesen werden.",
+            ),
+            (
+                "zh",
+                "有 1 个会话（1 封邮件）回答了你的问题。",
+                "在已读的 5 封邮件中，没有会话能回答你的问题。",
+                "已分 1 批读取 5 封邮件。2 批未能读取。",
             ),
         ];
         for (lang, found, none, read) in cases {
