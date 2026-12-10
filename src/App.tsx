@@ -73,6 +73,7 @@ import { buildFeedbackEmail, type FeedbackType } from '@/lib/feedback';
 import { appendFilterToken, filterToken } from '@/lib/filterQuery';
 import { showGpuRuntimeNotice } from '@/lib/gpuRuntimeNotice';
 import { mailboxTitle } from '@/lib/mailboxTitle';
+import { decideOnboarding, firstStep, type WizardStep, writeUndecided } from '@/lib/onboarding';
 import { restoredBodyHtml } from '@/lib/outbox';
 import { createThrottle } from '@/lib/refreshScheduling';
 import { parseRightDockContent, type RightDockContent, railButtons, rightDockMode } from '@/lib/rightDockLayout';
@@ -217,6 +218,10 @@ function AppInner() {
   // `null` = still loading the preference; we render nothing AI-conditional
   // until we know, otherwise the empty inbox flashes behind the wizard.
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean | null>(null);
+  const [wizardStep, setWizardStep] = useState<WizardStep>('account');
+  // The "AI undecided" writes of a fresh install failed: the wizard's account
+  // step blocks connecting an account until a retry succeeds.
+  const [onboardingSetupError, setOnboardingSetupError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('inbox');
   const [inboxLayout, setInboxLayout] = usePersistedPref<InboxLayout>('inbox_layout', 'split', {
     parse: (raw) => (raw === 'split' || raw === 'full-width' ? raw : null),
@@ -666,17 +671,30 @@ function AppInner() {
     refreshSharedDocsEnabled,
   ]);
 
-  // Decide whether to show the onboarding wizard. Existing users (anyone with
-  // accounts already connected) are auto-marked complete on this boot — they
-  // shouldn't see the wizard after an upgrade. Truly new installs (no pref +
-  // no accounts) get the wizard.
+  // The "AI undecided" writes of a fresh install (`writeUndecided`).
+  const prepareFreshInstall = useCallback(async () => {
+    try {
+      await writeUndecided(useAiStore.getState().setEnabled, api.setPref);
+      setOnboardingSetupError(null);
+    } catch (err) {
+      const message = errorText(err);
+      setOnboardingSetupError(message);
+      addLog('error', 'system', `Could not prepare the first-run settings: ${message}`);
+    }
+  }, [addLog]);
+
+  // Decide whether to show the onboarding wizard (`decideOnboarding`): the
+  // inbox when it was completed; the wizard where it was left when it was
+  // started; an upgrading user (accounts, no preference) is marked complete;
+  // a fresh install gets the "AI undecided" writes and the wizard from the
+  // account step.
   //
   // This must only run once per launch: if it re-fires after the wizard has
-  // started and the user has just connected their first account in step 3,
-  // it would see `accounts.length > 0` and auto-mark onboarding complete,
-  // unmounting the wizard mid-flow (and taking AccountSettingsDialog with it).
-  // Gate on `onboardingCompleted === null` so subsequent account adds during
-  // the wizard don't re-trigger the auto-decide path.
+  // started and the user has just connected their first account, it would see
+  // `accounts.length > 0` and decide again, unmounting the wizard mid-flow
+  // (and taking AccountSettingsDialog with it). Gate on
+  // `onboardingCompleted === null` so account adds during the wizard don't
+  // re-trigger it.
   useEffect(() => {
     if (accountsLoading) return;
     if (onboardingCompleted !== null) return;
@@ -685,18 +703,27 @@ function AppInner() {
       try {
         const raw = await api.getPref('onboarding_completed');
         if (cancelled) return;
-        if (raw === 'true') {
-          setOnboardingCompleted(true);
-          return;
+        switch (decideOnboarding(raw, accounts.length)) {
+          case 'done':
+            setOnboardingCompleted(true);
+            return;
+          case 'upgradeMarkDone':
+            await api.setPref('onboarding_completed', 'true');
+            if (!cancelled) setOnboardingCompleted(true);
+            return;
+          case 'resume':
+            setWizardStep(firstStep(accounts.length));
+            setOnboardingCompleted(false);
+            return;
+          case 'fresh':
+            // Written before the wizard shows, so no account is connected
+            // with AI still on.
+            await prepareFreshInstall();
+            if (cancelled) return;
+            setWizardStep('account');
+            setOnboardingCompleted(false);
+            return;
         }
-        // No pref yet. If the user already has accounts, they're an upgrading
-        // user — silently mark complete and skip the wizard.
-        if (accounts.length > 0) {
-          await api.setPref('onboarding_completed', 'true');
-          if (!cancelled) setOnboardingCompleted(true);
-          return;
-        }
-        if (!cancelled) setOnboardingCompleted(false);
       } catch (err) {
         console.error('Failed to load onboarding pref', err);
         if (!cancelled) setOnboardingCompleted(true); // fail open — never trap the user behind the wizard
@@ -705,7 +732,7 @@ function AppInner() {
     return () => {
       cancelled = true;
     };
-  }, [accountsLoading, accounts.length, onboardingCompleted]);
+  }, [accountsLoading, accounts.length, onboardingCompleted, prepareFreshInstall]);
 
   const handleOnboardingComplete = useCallback(async () => {
     try {
@@ -1649,6 +1676,9 @@ function AppInner() {
           currentLayout={inboxLayout}
           onChangeLayout={handleChangeLayout}
           onComplete={handleOnboardingComplete}
+          initialStep={wizardStep}
+          setupError={onboardingSetupError}
+          onRetrySetup={() => void prepareFreshInstall()}
         />
       )}
       <OfflineBanner />

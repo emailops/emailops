@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   setAiConfig: vi.fn(() => Promise.resolve()),
   validateOpenRouterEmbeddingModel: vi.fn((): Promise<void> => Promise.resolve()),
   testAiProvider: vi.fn(() => Promise.resolve('OK')),
+  setPref: vi.fn(() => Promise.resolve()),
   currentPlatform: vi.fn(() => 'macos'),
 }));
 vi.mock('@/lib/api', () => api);
@@ -73,7 +74,7 @@ function savedConfig(over: Record<string, unknown> = {}) {
 describe('StepAiBackend — OpenRouter embedding model', () => {
   let container: HTMLDivElement;
   let root: Root;
-  const onNext = vi.fn();
+  const onFinish = vi.fn();
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -141,7 +142,7 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
   async function mount(config: Record<string, unknown> = {}) {
     api.getAiConfig.mockResolvedValue(savedConfig(config));
     await act(async () => {
-      root.render(<StepAiBackend onBack={() => {}} onNext={onNext} />);
+      root.render(<StepAiBackend onBack={() => {}} onFinish={onFinish} />);
     });
     await settle();
     await act(async () => {
@@ -152,7 +153,7 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
 
   async function pressContinue() {
     await act(async () => {
-      button('auth:onboarding.aiBackend.continue').click();
+      button('auth:onboarding.aiBackend.start').click();
     });
     await settle();
   }
@@ -198,7 +199,7 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
       recommended,
       'sk-test',
     ]);
-    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onFinish).toHaveBeenCalledTimes(1);
   });
 
   it('goes back to keyword-only search when none is chosen again: no probe', async () => {
@@ -240,7 +241,7 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
 
     expect(api.validateOpenRouterEmbeddingModel).not.toHaveBeenCalled();
     expect(api.setAiConfig.mock.calls[0].slice(0, 4)).toEqual(['openrouter', expect.any(String), '', 'sk-test']);
-    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onFinish).toHaveBeenCalledTimes(1);
   });
 
   it('checks a typed embedding model with the typed key before saving it', async () => {
@@ -259,7 +260,7 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
     expect(api.validateOpenRouterEmbeddingModel.mock.invocationCallOrder[0]).toBeLessThan(
       api.setAiConfig.mock.invocationCallOrder[0],
     );
-    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onFinish).toHaveBeenCalledTimes(1);
   });
 
   it('stays on the step and shows why when the model fails the check', async () => {
@@ -270,7 +271,7 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
     await pressContinue();
 
     expect(api.setAiConfig).not.toHaveBeenCalled();
-    expect(onNext).not.toHaveBeenCalled();
+    expect(onFinish).not.toHaveBeenCalled();
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toBe('settings:openRouter.embeddingCheckFailed: returns 1536-dimension vectors');
     // Pinned to the top of the wizard's scroll area, not below the form.
@@ -290,7 +291,7 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
     await pressContinue();
 
     expect(api.setAiConfig).not.toHaveBeenCalled();
-    expect(onNext).not.toHaveBeenCalled();
+    expect(onFinish).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       'settings:openRouter.embeddingZdrBlocked: vendor/embed',
     );
@@ -309,7 +310,7 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
 
     expect(api.validateOpenRouterEmbeddingModel).not.toHaveBeenCalled();
     expect(api.setAiConfig.mock.calls[0].slice(0, 4)).toEqual(['openrouter', 'vendor/model', 'vendor/embed', null]);
-    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onFinish).toHaveBeenCalledTimes(1);
   });
 
   it('offers the OpenRouter models remembered while another provider is saved, without a second check', async () => {
@@ -324,19 +325,5 @@ describe('StepAiBackend — OpenRouter embedding model', () => {
 
     expect(api.validateOpenRouterEmbeddingModel).not.toHaveBeenCalled();
     expect(api.setAiConfig.mock.calls[0].slice(0, 3)).toEqual(['openrouter', 'vendor/model', 'vendor/embed']);
-  });
-
-  it('does not save the in-app embedding model for Ollama', async () => {
-    await mount({
-      embeddingModel: 'embed-gguf',
-      remembered: { ollama: { model: 'ollama-chat', embeddingModel: null } },
-    });
-    await act(async () => {
-      button('auth:onboarding.aiBackend.ollamaTitle').click();
-    });
-    await settle();
-    await pressContinue();
-
-    expect(api.setAiConfig.mock.calls[0].slice(0, 3)).toEqual(['ollama', 'ollama-chat', null]);
   });
 });

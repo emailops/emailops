@@ -1301,8 +1301,9 @@ export interface ServerSettingsInput {
   embeddingSource: 'server' | 'inapp' | 'openrouter';
   /** Tokens; 0 reads it from the server. */
   contextWindow: number;
-  /** Chunks per embeddings request, 1 to 64 (the backend refuses others). */
-  embeddingBatchSize: number;
+  /** Chunks per embeddings request, 1 to 64 (the backend refuses others);
+   *  omitted is 1, the backend default. */
+  embeddingBatchSize?: number;
   /** The remote host whose disclosure the user just confirmed. */
   disclosureAcceptedHost: string | null;
 }

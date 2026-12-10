@@ -234,7 +234,16 @@ const OVERLAYS: OverlayCase[] = [
   },
   {
     name: 'onboarding',
-    render: () => <OnboardingWizard currentLayout="split" onChangeLayout={noop} onComplete={noop} />,
+    render: () => (
+      <OnboardingWizard
+        currentLayout="split"
+        onChangeLayout={noop}
+        onComplete={noop}
+        initialStep="account"
+        setupError={null}
+        onRetrySetup={noop}
+      />
+    ),
   },
   {
     name: 'lens row drawer',

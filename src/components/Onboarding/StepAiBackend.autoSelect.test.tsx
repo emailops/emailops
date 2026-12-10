@@ -10,7 +10,7 @@
 // recommended model's id — which was never downloaded and doesn't exist on
 // disk — instead of the model the user actually has.
 //
-// The test proves the fix by asserting what Continue actually submits: the
+// The test proves the fix by asserting what Start actually submits: the
 // model that just finished, not the initial recommended default.
 
 import { act } from 'react';
@@ -139,6 +139,7 @@ vi.mock('@/lib/api', () => ({
   startModelDownload: vi.fn(() => Promise.resolve()),
   cancelModelDownload: vi.fn(() => Promise.resolve()),
   testAiProvider: vi.fn(() => Promise.resolve()),
+  setPref: vi.fn(() => Promise.resolve()),
   currentPlatform: vi.fn(() => ''),
 }));
 
@@ -174,7 +175,7 @@ describe('StepAiBackend — selecting the model that just finished', () => {
 
   it('submits the newly-linked non-recommended model on Continue, not the never-downloaded recommended default', async () => {
     await act(async () => {
-      root.render(<StepAiBackend onBack={() => {}} onNext={() => {}} />);
+      root.render(<StepAiBackend onBack={() => {}} onFinish={() => {}} />);
     });
     // Flush the mount effect's chained awaits (getAiConfig → listCatalogModels).
     await flush();
@@ -192,9 +193,9 @@ describe('StepAiBackend — selecting the model that just finished', () => {
     await flush(450);
 
     const continueButton = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent === 'auth:onboarding.aiBackend.continue',
+      (b) => b.textContent === 'auth:onboarding.aiBackend.start',
     );
-    expect(continueButton, 'Continue button must be present').toBeTruthy();
+    expect(continueButton, 'Start button must be present').toBeTruthy();
 
     await act(async () => {
       continueButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));

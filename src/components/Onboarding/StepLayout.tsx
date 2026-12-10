@@ -5,12 +5,10 @@ import type { InboxLayout } from '@/types';
 export function StepLayout({
   currentLayout,
   onChangeLayout,
-  onBack,
   onNext,
 }: {
   currentLayout: InboxLayout;
   onChangeLayout: (layout: InboxLayout) => void;
-  onBack: () => void;
   onNext: () => void;
 }) {
   const { t } = useTranslation(['auth']);
@@ -41,13 +39,8 @@ export function StepLayout({
         <ThemeChoice ariaLabel={t('auth:onboarding.layout.themeTitle')} />
       </div>
 
-      <div className="flex justify-between">
-        <button
-          onClick={onBack}
-          className="px-4 py-2 text-sm text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors"
-        >
-          {t('auth:onboarding.layout.back')}
-        </button>
+      {/* No "Back": the account step before it is done once left. */}
+      <div className="flex justify-end">
         <button onClick={onNext} className="px-5 py-2 bg-primary-600 text-white rounded text-sm hover:bg-primary-500">
           {t('auth:onboarding.layout.continue')}
         </button>

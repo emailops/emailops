@@ -36,7 +36,7 @@ afterEach(() => {
 
 async function render() {
   await act(async () => {
-    root.render(<StepLayout currentLayout="split" onChangeLayout={() => {}} onBack={() => {}} onNext={() => {}} />);
+    root.render(<StepLayout currentLayout="split" onChangeLayout={() => {}} onNext={() => {}} />);
   });
 }
 
