@@ -30,6 +30,7 @@ import type {
   ChatConversation,
   ChatDraftContext,
   ChatMessage,
+  ChatModelStatus,
   ChatStarter,
   ClassificationConfig,
   ClassificationRule,
@@ -1411,6 +1412,10 @@ export async function linkLocalModel(modelId: string, sourcePath: string): Promi
 
 export async function cancelModelDownload(modelId: string): Promise<void> {
   return invoke('cancel_model_download', { modelId });
+}
+
+export async function getChatModelStatus(): Promise<ChatModelStatus> {
+  return invoke('get_chat_model_status');
 }
 
 // ── Prompts (user-editable LLM prompt templates) ─────────────────────────

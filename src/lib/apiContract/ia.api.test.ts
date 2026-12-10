@@ -6,8 +6,10 @@ import {
   rustEnumVariants,
   rustJsonKeys,
   rustStructFields,
+  rustTaggedEnum,
   tsInterfaceFields,
   tsStringUnion,
+  tsTaggedUnion,
 } from './contract';
 
 describe('api.ts ↔ Rust: AI provider and model commands', () => {
@@ -32,6 +34,10 @@ describe('AI provider responses have the shape the frontend types declare', () =
   it('AiWorkKind is the Rust enum minus the kinds that never reach the provider', () => {
     const rust = rustEnumVariants('services/ai_activity.rs', 'AiWorkKind');
     expect(tsStringUnion('AiWorkKind')).toEqual(rust.filter((k) => k !== 'junkScoring' && k !== 'other'));
+  });
+
+  it('get_chat_model_status answers ChatModelStatus', () => {
+    expect(rustTaggedEnum('services/ai_model_status.rs', 'ChatModelStatus')).toEqual(tsTaggedUnion('ChatModelStatus'));
   });
 
   it('model lists answer AiModelInfo', () => {

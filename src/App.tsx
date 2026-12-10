@@ -50,6 +50,7 @@ import { TagBoardView } from '@/components/TagBoard/TagBoardView';
 import { TasksPanel } from '@/components/Tasks/TasksPanel';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useAttachments } from '@/hooks/useAttachments';
+import { useChatModelStatusFeed } from '@/hooks/useChatModelStatusFeed';
 import { useColumnSpace } from '@/hooks/useColumnSpace';
 import { useEmails } from '@/hooks/useEmails';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
@@ -210,6 +211,8 @@ function App() {
 function AppInner() {
   const { t } = useTranslation(['common', 'modal', 'sidebar']);
   const { enabled: aiEnabled, refresh: refreshAi } = useAiStore();
+  // Whether the chat model is downloaded, for the chat notice and status bar.
+  useChatModelStatusFeed();
   // Onboarding: shown when the `onboarding_completed` preference is missing.
   // `null` = still loading the preference; we render nothing AI-conditional
   // until we know, otherwise the empty inbox flashes behind the wizard.

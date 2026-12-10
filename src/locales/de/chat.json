@@ -374,5 +374,16 @@
     "deny": "Ablehnen",
     "alwaysAllow": "Immer erlauben",
     "alwaysHint": "Immer erlauben fragt für dieses Tool nicht mehr nach. Du kannst es in Einstellungen › Externe Tools rückgängig machen."
+  },
+  "aiNotReady": {
+    "downloading": "Der Chat ist bereit, sobald der Download des Modells abgeschlossen ist",
+    "verifying": "wird geprüft",
+    "interrupted": "Download des Modells unterbrochen ({{percent}} %)",
+    "resume": "Fortsetzen",
+    "needsModel": "Der Chat braucht das Modell {{name}}",
+    "download": "{{size}} herunterladen",
+    "chooseAnother": "Der Chat braucht das Modell {{name}}. Wähle in Einstellungen → KI ein anderes",
+    "chooseModel": "Wähle in Einstellungen → KI ein Chat-Modell",
+    "startFailed": "Der Download des Modells konnte nicht starten: {{message}}"
   }
 }

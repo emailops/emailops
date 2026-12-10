@@ -3,7 +3,7 @@
 // (`get_queue_state`), whose task labels name the process; the numbers come
 // from each process's own status API or progress event. Pure.
 
-import type { AllQueuesState } from '@/types';
+import type { AllQueuesState, ModelDownloadProgress } from '@/types';
 
 export type ActivityKind =
   | 'lensBackfill'
@@ -22,6 +22,8 @@ export interface ActivityProgress {
   /** `null` when only a remaining count is known (memory / task backfills). */
   total: number | null;
   unit?: 'items' | 'bytes' | 'remaining';
+  /** A model download whose bytes are in and whose checksum is being checked. */
+  phase?: 'verifying';
 }
 
 export interface Activity {
@@ -71,6 +73,19 @@ export function classifyTask(name: string): { kind: ActivityKind; target: string
  *  stopped by the user before an AI provider or model change. */
 export function embeddingRunEnded(status: string): boolean {
   return status === 'complete' || status === 'error' || status === 'cancelled';
+}
+
+/** The status-bar progress a `model-download-progress` event stands for;
+ *  `null` once the download has ended. */
+export function modelDownloadProgress(event: ModelDownloadProgress): ActivityProgress | null {
+  switch (event.status) {
+    case 'downloading':
+      return { current: event.downloadedBytes, total: event.totalBytes, unit: 'bytes' };
+    case 'verifying':
+      return { current: event.totalBytes, total: event.totalBytes, unit: 'bytes', phase: 'verifying' };
+    default:
+      return null;
+  }
 }
 
 /** The running expensive processes, one per process, with their progress. */

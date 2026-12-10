@@ -17,6 +17,7 @@ const RUST_SOURCES: Record<string, string> = Object.fromEntries(
         '../../../src-tauri/src/models/outbox.rs',
         '../../../src-tauri/src/ai/provider.rs',
         '../../../src-tauri/src/services/ai_activity.rs',
+        '../../../src-tauri/src/services/ai_model_status.rs',
         '../../../src-tauri/src/services/calendar/invite.rs',
         '../../../src-tauri/src/services/calendar/import.rs',
         '../../../src-tauri/src/services/calendar/respond.rs',

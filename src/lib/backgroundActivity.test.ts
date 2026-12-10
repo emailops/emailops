@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AllQueuesState, QueueStateSnapshot, TaskInfo } from '@/types';
-import { classifyTask, embeddingRunEnded, summarizeActivities } from './backgroundActivity';
+import { classifyTask, embeddingRunEnded, modelDownloadProgress, summarizeActivities } from './backgroundActivity';
 
 function queue(name: string, running: string[], pending: string[] = []): QueueStateSnapshot {
   const task = (n: string, i: number): TaskInfo => ({ id: i, name: n, startedAt: 0 });
@@ -86,5 +86,30 @@ describe('embeddingRunEnded', () => {
   it('is true for every terminal status, including a run the user stopped', () => {
     for (const status of ['complete', 'error', 'cancelled']) expect(embeddingRunEnded(status)).toBe(true);
     for (const status of ['starting', 'clearing', 'generating']) expect(embeddingRunEnded(status)).toBe(false);
+  });
+});
+
+describe('modelDownloadProgress', () => {
+  const event = (status: string) => ({ modelId: 'm', downloadedBytes: 40, totalBytes: 100, status });
+
+  it('reports the bytes of a running download', () => {
+    expect(modelDownloadProgress(event('downloading'))).toEqual({ current: 40, total: 100, unit: 'bytes' });
+  });
+
+  /** The checksum of a large model takes a while; the bar used to drop the
+   *  line and look finished while it ran. */
+  it('keeps the line while the downloaded file is checked', () => {
+    expect(modelDownloadProgress(event('verifying'))).toEqual({
+      current: 100,
+      total: 100,
+      unit: 'bytes',
+      phase: 'verifying',
+    });
+  });
+
+  it('clears the line once the download ends', () => {
+    for (const status of ['complete', 'error', 'cancelled']) {
+      expect(modelDownloadProgress(event(status)), status).toBeNull();
+    }
   });
 });

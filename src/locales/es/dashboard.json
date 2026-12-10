@@ -70,6 +70,14 @@
     "embeddings": "Generando Embeddings",
     "junk": "Puntuando correo no deseado",
     "modelDownload": "Descargando modelo",
-    "remaining": "quedan {{n}}"
+    "remaining": "quedan {{n}}",
+    "verifying": "comprobando"
+  },
+  "modelDownload": {
+    "failed": "La descarga del modelo falló",
+    "interrupted": "Descarga del modelo interrumpida ({{percent}} %)",
+    "retry": "Reintentar",
+    "resume": "Reanudar",
+    "startFailed": "No se pudo iniciar la descarga del modelo: {{message}}"
   }
 }

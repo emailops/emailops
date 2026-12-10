@@ -70,6 +70,14 @@
     "embeddings": "Embeddings werden erzeugt",
     "junk": "Spam-Bewertung",
     "modelDownload": "Modell wird heruntergeladen",
-    "remaining": "noch {{n}}"
+    "remaining": "noch {{n}}",
+    "verifying": "wird geprüft"
+  },
+  "modelDownload": {
+    "failed": "Download des Modells fehlgeschlagen",
+    "interrupted": "Download des Modells unterbrochen ({{percent}} %)",
+    "retry": "Erneut versuchen",
+    "resume": "Fortsetzen",
+    "startFailed": "Der Download des Modells konnte nicht starten: {{message}}"
   }
 }

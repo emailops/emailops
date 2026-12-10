@@ -70,6 +70,14 @@
     "embeddings": "Generating Embeddings",
     "junk": "Junk scoring",
     "modelDownload": "Downloading model",
-    "remaining": "{{n}} remaining"
+    "remaining": "{{n}} remaining",
+    "verifying": "checking"
+  },
+  "modelDownload": {
+    "failed": "Model download failed",
+    "interrupted": "Model download interrupted ({{percent}}%)",
+    "retry": "Retry",
+    "resume": "Resume",
+    "startFailed": "Could not start the model download: {{message}}"
   }
 }

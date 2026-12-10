@@ -374,5 +374,16 @@
     "deny": "Deny",
     "alwaysAllow": "Always allow",
     "alwaysHint": "Always allow stops asking for this tool. You can undo it in Settings › External tools."
+  },
+  "aiNotReady": {
+    "downloading": "The chat will be ready when the model download finishes",
+    "verifying": "checking",
+    "interrupted": "Model download interrupted ({{percent}}%)",
+    "resume": "Resume",
+    "needsModel": "The chat needs the {{name}} model",
+    "download": "Download {{size}}",
+    "chooseAnother": "The chat needs the {{name}} model. Choose another one in Settings → AI",
+    "chooseModel": "Choose a chat model in Settings → AI",
+    "startFailed": "Could not start the model download: {{message}}"
   }
 }

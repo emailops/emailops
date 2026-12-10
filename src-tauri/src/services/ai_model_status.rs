@@ -30,7 +30,7 @@ pub struct ChatModelStatusInput<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ChatModelStatus {
     /// Another provider, or no embedded runtime on this machine.
     NotApplicable,
@@ -221,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn the_frontend_reads_camel_case_fields_under_a_state_tag() {
+    fn the_frontend_reads_camel_case_fields_under_a_kind_tag() {
         let status = ChatModelStatus::NotDownloaded {
             model_id: "m".to_string(),
             display_name: "M".to_string(),
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&status).unwrap(),
             serde_json::json!({
-                "state": "notDownloaded",
+                "kind": "notDownloaded",
                 "modelId": "m",
                 "displayName": "M",
                 "partialBytes": 0,
@@ -242,7 +242,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(ChatModelStatus::NotApplicable).unwrap(),
-            serde_json::json!({ "state": "notApplicable" })
+            serde_json::json!({ "kind": "notApplicable" })
         );
     }
 

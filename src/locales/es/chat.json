@@ -374,5 +374,16 @@
     "deny": "Denegar",
     "alwaysAllow": "Permitir siempre",
     "alwaysHint": "Permitir siempre deja de preguntar por esta herramienta. Puedes deshacerlo en Ajustes › Herramientas externas."
+  },
+  "aiNotReady": {
+    "downloading": "El chat estará listo cuando termine la descarga del modelo",
+    "verifying": "comprobando",
+    "interrupted": "Descarga del modelo interrumpida ({{percent}} %)",
+    "resume": "Reanudar",
+    "needsModel": "El chat necesita el modelo {{name}}",
+    "download": "Descargar {{size}}",
+    "chooseAnother": "El chat necesita el modelo {{name}}. Elige otro en Ajustes → IA",
+    "chooseModel": "Elige un modelo de chat en Ajustes → IA",
+    "startFailed": "No se pudo iniciar la descarga del modelo: {{message}}"
   }
 }
