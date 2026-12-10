@@ -1,0 +1,24 @@
+# Chat with the UI in Simplified Chinese (`ui_language: zh`, AI output "Same as
+# UI"). The demo mail is in English, so the answer must still be Chinese: a
+# small model followed the question's language and drifted into Spanish when
+# the reply language was only named at the top of the system prompt, and a
+# Chinese draft request was refused because the draft gate matched only
+# space-separated stems.
+
+- id: zh_single_fact_answer_in_chinese
+  question: "Marisol 对订单卡在 processing 的生产问题说了什么？"
+  account: "ulises@emailopslabs.dev"
+  category: single_fact
+  tier: smoke
+  ui_language: zh
+  expected_answer_language: zh
+  expected_answer_contains_any: ["processing", "shipped", "订单"]
+
+- id: zh_new_draft_is_created
+  question: "帮我给 Marisol 写一封新邮件，确认周四的冲刺演示"
+  account: "ulises@emailopslabs.dev"
+  category: drafting
+  tier: smoke
+  ui_language: zh
+  expected_tools_called: ["generate_email_draft"]
+  expected_answer_language: zh

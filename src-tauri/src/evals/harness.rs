@@ -130,6 +130,48 @@ impl Drop for NCtxGuard {
     }
 }
 
+/// RAII guard: runs one case in a UI language. Sets `ui_language`, clears the
+/// AI output overrides so the reply follows the UI, and puts all three back
+/// on drop — the demo DB is shared, and the next case must find it as it was.
+struct UiLanguageGuard {
+    db: Arc<Database>,
+    saved: Vec<(&'static str, Option<String>)>,
+}
+
+impl UiLanguageGuard {
+    const KEYS: [&'static str; 3] = [
+        crate::services::i18n::PREF_UI_LANGUAGE,
+        crate::services::i18n::PREF_AI_OUTPUT_LANGUAGE_LEGACY,
+        crate::services::i18n::PREF_AI_OUTPUT_LANGUAGE_V2,
+    ];
+
+    fn install(db: &Arc<Database>, language: &str) -> EvalResult<Self> {
+        let mut saved = Vec::with_capacity(Self::KEYS.len());
+        for key in Self::KEYS {
+            saved.push((key, db.get_preference(key)?));
+        }
+        let guard = Self { db: db.clone(), saved };
+        db.set_preference(crate::services::i18n::PREF_UI_LANGUAGE, language)?;
+        db.delete_preference(crate::services::i18n::PREF_AI_OUTPUT_LANGUAGE_LEGACY)?;
+        db.delete_preference(crate::services::i18n::PREF_AI_OUTPUT_LANGUAGE_V2)?;
+        Ok(guard)
+    }
+}
+
+impl Drop for UiLanguageGuard {
+    fn drop(&mut self) {
+        for (key, value) in &self.saved {
+            let restored = match value {
+                Some(v) => self.db.set_preference(key, v),
+                None => self.db.delete_preference(key),
+            };
+            if let Err(e) = restored {
+                eprintln!("[eval] could not restore preference {key}: {e}");
+            }
+        }
+    }
+}
+
 /// Outcome of running one eval case end to end.
 pub struct CaseOutcome {
     pub conversation_id: String,
@@ -344,6 +386,11 @@ pub async fn run_case(db: Arc<Database>, account_id: &str, model: &str, case: &E
     //    turn cannot leave the global registry pointing at a stale clock.
     let _clock_guard = resolve_as_of(&db, account_id, &categories, case.as_of.as_ref())?.map(ClockGuard::install);
     let _n_ctx_guard = case.n_ctx.map(NCtxGuard::install);
+    let _ui_language_guard = case
+        .ui_language
+        .as_deref()
+        .map(|language| UiLanguageGuard::install(&db, language))
+        .transpose()?;
     // The case's own skills, removed again when the case ends.
     let _skills_guard =
         crate::evals::skill_fixtures::SkillFixtureGuard::install(&db, &case.skills, &case.bundled_skills)?;

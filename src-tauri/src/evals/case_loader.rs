@@ -201,6 +201,18 @@ pub struct EvalCase {
     #[serde(default)]
     pub expected_answer_contains_any: Vec<String>,
 
+    /// The UI language the case runs in (`"zh"`): `ui_language` is set and the
+    /// AI output language overrides are cleared, so the reply follows the UI,
+    /// then all three are put back. Absent: the demo DB's own preferences.
+    #[serde(default)]
+    pub ui_language: Option<String>,
+
+    /// The language the final answer must be written in. Only `"zh"` is
+    /// checked, by script (`lang_script`); the stop-word languages have their
+    /// own rubric in the shortcut eval.
+    #[serde(default)]
+    pub expected_answer_language: Option<String>,
+
     /// Case-insensitive substrings that must NOT appear in the final assistant
     /// content. Guards against failure-mode phrasings ("I couldn't access…")
     /// that a positive anchor cannot distinguish from a real answer.

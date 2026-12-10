@@ -731,6 +731,13 @@ when the answer needs the whole conversation, e.g. to summarise an exchange)\n",
         tail.push('\n');
     }
     tail.push('\n');
+    // The system prompt names the language far above; a small model follows
+    // the question's language instead unless the rule sits next to it. The
+    // tail is per turn, so the reminder costs no cached prefix; the question
+    // stays last, where the budget and the skill block expect it.
+    if !language.is_empty() {
+        tail.push_str(&format!("(Reply in {language}.)\n"));
+    }
     tail.push_str(user_question);
 
     let mut messages: Vec<(String, String)> = Vec::with_capacity(history.len() + 2);
@@ -803,14 +810,14 @@ pub(super) fn draft_call_allowed(user_question: &str, last_assistant: Option<&st
 /// it is written only when the user asks for it, never because an email does.
 pub(super) fn remember_call_allowed(user_question: &str, last_assistant: Option<&str>) -> bool {
     requested_or_confirmed(user_question, last_assistant, |text| {
-        has_intent_stem(text, REMEMBER_INTENT_STEMS)
+        has_intent_stem(text, REMEMBER_INTENT_STEMS) || has_cjk_phrase(text, REMEMBER_INTENT_ZH)
     })
 }
 
 /// Whether this turn may run `create_task`, on the same terms as `remember`.
 pub(super) fn task_call_allowed(user_question: &str, last_assistant: Option<&str>) -> bool {
     requested_or_confirmed(user_question, last_assistant, |text| {
-        has_intent_stem(text, TASK_INTENT_STEMS)
+        has_intent_stem(text, TASK_INTENT_STEMS) || has_cjk_phrase(text, TASK_INTENT_ZH)
     })
 }
 
@@ -833,7 +840,7 @@ fn requested_or_confirmed(user_question: &str, last_assistant: Option<&str>, wan
     }
     const CONFIRMATIONS: &[&str] = &[
         "si", "yes", "ok", "okay", "vale", "hazlo", "dale", "adelante", "claro", "please", "favor", "ahead", "go",
-        "yep", "sure", "oui", "ja",
+        "yep", "sure", "oui", "ja", "好", "好的", "可以", "是", "是的", "行", "请",
     ];
     let confirms = words.iter().any(|w| CONFIRMATIONS.contains(w));
     // Only treat a short confirmation as authorizing a side-effecting tool if
@@ -841,7 +848,7 @@ fn requested_or_confirmed(user_question: &str, last_assistant: Option<&str>, wan
     // plain statement/summary that happened to mention "reply" or "remember"
     // from untrusted email content).
     let assistant_offered = last_assistant
-        .filter(|text| text.contains('?') || text.contains('¿'))
+        .filter(|text| text.contains(['?', '¿', '？']))
         .is_some_and(wants);
     confirms && assistant_offered
 }
@@ -2812,7 +2819,19 @@ einen Zeitraum."
 /// blank assistant turn, or text that is ONLY tool-call markup and would strip
 /// to nothing) needs a streamed synthesis pass — to which we append an
 /// explicit "stop calling tools, answer now" instruction.
-fn plan_answer(mut final_messages: Vec<AiMessage>) -> AnswerPlan {
+/// The reply-language rule repeated after a closing or corrective
+/// instruction. Those instructions are bilingual (Spanish and English) so they
+/// land whatever the system prompt says, and read last they pulled a small
+/// model into Spanish on a Chinese turn. Empty when no language is set. Pure.
+fn reply_language_reminder(language: &str) -> String {
+    if language.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nReply in {language}.")
+    }
+}
+
+fn plan_answer(mut final_messages: Vec<AiMessage>, reply_language: &str) -> AnswerPlan {
     let is_direct = final_messages
         .last()
         .map(|m| {
@@ -2838,7 +2857,7 @@ fn plan_answer(mut final_messages: Vec<AiMessage>) -> AnswerPlan {
         };
         final_messages.push(AiMessage {
             role: "user".to_string(),
-            content: closing.to_string(),
+            content: format!("{closing}{}", reply_language_reminder(reply_language)),
             tool_calls: None,
         });
         AnswerPlan::StreamSynthesis(final_messages)
@@ -3874,7 +3893,30 @@ fn fold_for_intent_match(text: &str) -> String {
 /// phrasing under a block-list would silently save a junk draft — the failure
 /// being fixed. Pure, so the multilingual matrix is unit-testable.
 pub(super) fn wants_email_draft(prompt: &str) -> bool {
-    has_intent_stem(prompt, DRAFT_INTENT_STEMS)
+    has_intent_stem(prompt, DRAFT_INTENT_STEMS) || has_cjk_phrase(prompt, DRAFT_INTENT_ZH)
+}
+
+// Chinese writes no spaces between words, so the stems above (matched at the
+// start of a word) never see a Chinese request. These phrases are matched
+// anywhere in the text. They open the side-effect tools; they are not a
+// routing net (`docs/DECISIONS.md`, 2026-09-18).
+const DRAFT_INTENT_ZH: &[&str] = &[
+    "草稿",
+    "起草",
+    "写一封",
+    "写封",
+    "写邮件",
+    "写信",
+    "撰写",
+    "回复",
+    "回信",
+];
+const REMEMBER_INTENT_ZH: &[&str] = &["记住", "记下", "备忘"];
+const TASK_INTENT_ZH: &[&str] = &["任务", "待办", "提醒我"];
+
+/// Whether `prompt` contains one of the Chinese `phrases`. Pure.
+fn has_cjk_phrase(prompt: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|p| prompt.contains(p))
 }
 
 /// Stems of "remember this" / "save it to memory".
@@ -6357,7 +6399,7 @@ async fn run_chat_turn_inner(
             } else {
                 Some(final_messages.clone())
             };
-        match plan_answer(final_messages) {
+        match plan_answer(final_messages, ai_language.english_name()) {
             // The tool loop ended with a direct assistant text answer — reuse it
             // as-is and SKIP the re-stream. Otherwise we'd be appending the answer
             // as context and asking the model to continue, which produces empty
@@ -6419,7 +6461,10 @@ async fn run_chat_turn_inner(
                     // DirectText) — append only the corrective instruction.
                     retry_messages.push(AiMessage {
                         role: "user".to_string(),
-                        content: retry_instruction.to_string(),
+                        content: format!(
+                            "{retry_instruction}{}",
+                            reply_language_reminder(ai_language.english_name())
+                        ),
                         tool_calls: None,
                     });
                     streaming_happened = true;
@@ -7254,7 +7299,7 @@ mod tests {
             ai_msg("user", "when do we ship?"),
             ai_msg("assistant", "We ship in March [1]."),
         ];
-        match plan_answer(messages) {
+        match plan_answer(messages, "") {
             AnswerPlan::DirectText(text) => assert_eq!(text, "We ship in March [1]."),
             AnswerPlan::StreamSynthesis(_) => panic!("expected DirectText for a complete assistant answer"),
         }
@@ -7275,7 +7320,7 @@ mod tests {
             assistant,
             ai_msg("tool", "## Primary (3)\n- id=e1 …"),
         ];
-        match plan_answer(messages) {
+        match plan_answer(messages, "") {
             AnswerPlan::StreamSynthesis(out) => {
                 assert_eq!(
                     out.len(),
@@ -7317,7 +7362,7 @@ mod tests {
             assistant,
             ai_msg("tool", "## body of email 5 …"),
         ];
-        match plan_answer(messages) {
+        match plan_answer(messages, "") {
             AnswerPlan::StreamSynthesis(out) => {
                 let last = out.last().expect("synthesis carries at least the closing instruction");
                 assert_eq!(last.role, "user");
@@ -7337,7 +7382,7 @@ mod tests {
         assistant.tool_calls = Some(vec![ai_tool_call("get_email_body")]);
         let cut = super::super::budget::cut_tool_result(&"x".repeat(5_000), 2_000);
         let messages = vec![ai_msg("user", "list the sections"), assistant, ai_msg("tool", &cut)];
-        match plan_answer(messages) {
+        match plan_answer(messages, "") {
             AnswerPlan::StreamSynthesis(out) => {
                 let closing = &out.last().expect("closing instruction").content;
                 assert!(!closing.contains("all the information"), "{closing}");
@@ -7352,7 +7397,20 @@ mod tests {
         // An assistant message with only whitespace is not a real answer —
         // route it through synthesis rather than emitting an empty bubble.
         let messages = vec![ai_msg("user", "hola"), ai_msg("assistant", "   ")];
-        assert!(matches!(plan_answer(messages), AnswerPlan::StreamSynthesis(_)));
+        assert!(matches!(plan_answer(messages, ""), AnswerPlan::StreamSynthesis(_)));
+    }
+
+    #[test]
+    fn the_closing_instruction_ends_with_the_reply_language() {
+        let messages = vec![ai_msg("user", "Marisol 说了什么？"), ai_msg("tool", "## Primary (1)")];
+        match plan_answer(messages, "Simplified Chinese") {
+            AnswerPlan::StreamSynthesis(m) => {
+                let closing = &m.last().unwrap().content;
+                assert!(closing.ends_with("\n\nReply in Simplified Chinese."), "{closing}");
+            }
+            AnswerPlan::DirectText(_) => panic!("tool results need a synthesis pass"),
+        }
+        assert_eq!(reply_language_reminder(""), "");
     }
 
     /// The draft for Kwame failed with "email not found": the model copied
@@ -7916,7 +7974,7 @@ mod tests {
                 "<tool_call>{\"arguments\": {\"from\": \"x@substack.com\", \"limit\": 25}}\n</tool_call>",
             ),
         ];
-        assert!(matches!(plan_answer(messages), AnswerPlan::StreamSynthesis(_)));
+        assert!(matches!(plan_answer(messages, ""), AnswerPlan::StreamSynthesis(_)));
     }
 
     #[test]
@@ -8015,7 +8073,7 @@ mod tests {
         let mut assistant = ai_msg("assistant", "let me check");
         assistant.tool_calls = Some(vec![ai_tool_call("search_emails")]);
         let messages = vec![ai_msg("user", "?"), assistant];
-        assert!(matches!(plan_answer(messages), AnswerPlan::StreamSynthesis(_)));
+        assert!(matches!(plan_answer(messages, ""), AnswerPlan::StreamSynthesis(_)));
     }
 
     #[tokio::test]
@@ -8535,7 +8593,7 @@ mod tests {
 
         // …and that complete answer routes as DirectText — no extra synthesis
         // pass that would re-strip a leaked tool call back into emptiness.
-        match plan_answer(outcome.messages) {
+        match plan_answer(outcome.messages, "") {
             AnswerPlan::DirectText(text) => assert_eq!(text, "We ship on March 3rd."),
             AnswerPlan::StreamSynthesis(_) => panic!("expected DirectText once the loop synthesised the answer"),
         }
@@ -9147,6 +9205,24 @@ mod tests {
         assert!(!wants_email_draft("TRADÚCEME ESTE EMAIL"));
     }
 
+    // Chinese writes no spaces, so a stem at the start of a word never
+    // matches: "帮我给 Marisol 写一封新邮件" had its draft refused.
+    #[test]
+    fn chinese_requests_open_the_side_effect_tools() {
+        assert!(wants_email_draft("帮我给 Marisol 写一封新邮件，确认周四的冲刺演示"));
+        assert!(wants_email_draft("帮我起草回复"));
+        assert!(!wants_email_draft("总结一下今天的邮件"));
+        assert!(remember_call_allowed("记住 Marisol 是项目负责人", None));
+        assert!(task_call_allowed("提醒我周四前发送方案", None));
+        assert!(!task_call_allowed("Marisol 说了什么？", None));
+    }
+
+    #[test]
+    fn a_chinese_confirmation_accepts_an_offered_draft() {
+        assert!(draft_call_allowed("好的", Some("需要我帮你起草回复吗？")));
+        assert!(!draft_call_allowed("好的", Some("这是今天的摘要。")));
+    }
+
     #[test]
     fn draft_intent_ignores_substring_collisions() {
         // "borrador"/"reply" must match as words, not inside unrelated ones.
@@ -9638,10 +9714,40 @@ mod tests {
             !tail.contains("you MUST call search_emails"),
             "nag would push a search: {tail}"
         );
-        assert!(tail.trim_end().ends_with("resume el correo"));
+        assert!(tail.trim_end().ends_with("(Reply in en.)\nresume el correo"), "{tail}");
 
         let without = build_prompt_with_thread(&[], &[], "resume el correo", "en", "", tpl(), "", None, None, false);
         assert!(without.last().unwrap().1.contains("you MUST call search_emails"));
+    }
+
+    // The system prompt names the reply language once, tens of thousands of
+    // characters before the question. A small model followed the question's
+    // language instead, and a Chinese question over English mail came back in
+    // Spanish. The reminder sits right before the question.
+    #[test]
+    fn the_reply_language_is_repeated_next_to_the_question() {
+        let msgs = build_prompt_with_thread(
+            &[],
+            &[],
+            "Marisol 说了什么？",
+            "Simplified Chinese",
+            "",
+            tpl(),
+            "",
+            None,
+            None,
+            false,
+        );
+        let tail = &msgs.last().unwrap().1;
+        assert!(
+            tail.ends_with("\n(Reply in Simplified Chinese.)\nMarisol 说了什么？"),
+            "{tail}"
+        );
+        let msgs = build_prompt_with_thread(&[], &[], "hi", "", "", tpl(), "", None, None, false);
+        assert!(
+            !msgs.last().unwrap().1.contains("(Reply in"),
+            "no language, no reminder"
+        );
     }
 
     fn open_pdf(text: &str) -> Ambient {
