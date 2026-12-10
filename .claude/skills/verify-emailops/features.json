@@ -452,7 +452,9 @@
         "src/lib/toolApproval",
         "src/lib/apiContract/mcp.api.test"
       ],
-      "e2e": [],
+      "e2e": [
+        "Herramientas externas"
+      ],
       "evals": [
         "external_tool_"
       ],
