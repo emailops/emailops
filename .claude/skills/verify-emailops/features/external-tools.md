@@ -34,7 +34,8 @@ With the demo data dir and a model whose context window is 16,384 tokens or more
 
 ## Gotchas
 
-- The approval card has no e2e step yet: the sweep has no MCP server to call. It is covered by vitest and by the loop tests in `services::chat::turn::external_tool_tests`.
+- The sweep's **Herramientas externas** step serves its own loopback MCP server from the sweep process (`node:http`, one `get_weather` tool) and drives Settings only: add, **Refresh tools**, enable, the remote-host confirmation with **Cancel**, rename, **Remove**. Its servers are named `verify-*`; the step refuses to start if one is left over and removes its own whatever fails.
+- The approval card has no e2e step yet: it needs a chat turn on a model with a 16,384-token window, which the sweep does not run. It is covered by vitest and by the loop tests in `services::chat::turn::external_tool_tests`.
 - Debug builds keep the URL and token in the `mcp_dev_secrets` table, never in the keychain; a release build uses the vault.
 - A server whose URL is gone (a restored backup, another machine) shows "edit it and type its URL again".
 
@@ -47,6 +48,7 @@ With the demo data dir and a model whose context window is 16,384 tokens or more
 | approval request, denial latch, timeout, cancel | unit (`services::chat::approval::tests`) |
 | approve / deny / time out / cancel inside the tool loop, fenced result | unit (`services::chat::turn::external_tool_tests`) |
 | settings panel, host confirmation, disabled switch, error above the scroll | vitest (`McpSettings`) |
+| add a loopback server, refresh and enable its tool, remote host asks and Cancel stores nothing, rename keeps the tool, remove | e2e (sweep `Herramientas externas`, against the real app and demo DB) |
 | approval card, invisible characters written out | vitest (`ToolApprovalCard`, `toolApproval`) |
 | edit plan (blank keeps, new host drops the token and asks), edit against the test DB, always-allow grant / revoke / loss | unit (`services::mcp::tests`, `services::mcp::stored_tests`, `db::mcp::tests`) |
 | an always-allowed tool needs no approval; a pending request knows its tool | unit (`services::mcp::tool::tests`, `services::chat::approval::tests`) |

@@ -1117,17 +1117,95 @@ await step('Ajustes', 'abrir', 'el diálogo de ajustes abre con sus pestañas', 
   const t = await bodyText(); const tabs = ['Appearance', 'AI Backend & Models', 'AI Classification', 'Privacy & Security', 'Junk'].filter(x => t.includes(x));
   return ok(tabs.length >= 4, `pestañas: ${tabs.join(', ')}`, `pestañas visibles: ${tabs.join(', ')}`);
 });
-for (const tab of ['AI Backend', 'AI Classification', 'AI Search', 'AI Drafts', 'AI Translation', 'Privacy', 'Junk', 'Signatures', 'Notifications', 'Calendar', 'Appearance']) {
-  await step('Ajustes', `pestaña ${tab}`, `la pestaña ${tab} renderiza contenido`, async () => {
-    // The sidebar has a "Calendar" view button behind the modal that `button*=` would hit first. The settings
-    // dialog is portalled after the sidebar, so the last matching button in DOM order is the tab.
+// A tab whose preference the allowlist refuses ("managed by the app") or whose call the lock refuses shows the
+// error in its panel. Tabs that fall back to a default without saying so are covered by the contract test
+// `src/lib/apiContract/ajustes.api.test.ts` (every key the frontend reads or writes is on the Rust allowlist).
+// `__TAURI_INTERNALS__.invoke` is read-only, so the calls themselves cannot be watched from the page.
+for (const tab of ['AI Backend', 'AI Classification', 'AI Tasks', 'AI Memory', 'AI Lenses', 'AI Drafts', 'AI Translation', 'AI Search', 'AI Skills', 'External tools', 'EO Docs', 'Privacy', 'Data & Backups', 'Junk', 'Signatures', 'Notifications', 'Calendar', 'About', 'Appearance']) {
+  await step('Ajustes', `pestaña ${tab}`, `la pestaña ${tab} queda marcada, renderiza contenido propio y no muestra un rechazo de la lista de preferencias o del bloqueo`, async () => {
+    // The sidebar has "Calendar" and "EO Docs" view buttons behind the modal that `button*=` would hit first. The
+    // settings dialog is portalled after the sidebar, so the last matching button in DOM order is the tab.
     const hit = await js((label) => { const b = [...document.querySelectorAll('button')].filter((x) => x.textContent.includes(label)).pop(); if (!b) return false; b.click(); return true; }, tab);
     if (!hit) return `FAIL: no hay pestaña ${tab}`;
     await sleep(1200);
-    const t = (await js(() => { const d = [...document.querySelectorAll('[role="dialog"]')].pop(); return d ? d.innerText : document.body.innerText; })).replace(/\s+/g, ' ');
-    return ok(t.length > 100, t.slice(0, 100), 'contenido vacío');
+    // The panel is the dialog's column beside the tab rail; the rail alone lists every tab name.
+    const view = await js((label) => {
+      const box = document.querySelector('button[title="Close settings"]')?.closest('.theme-chrome');
+      if (!box) return null;
+      const panel = [...box.children].find((c) => c.tagName !== 'ASIDE');
+      const active = [...box.querySelectorAll('aside nav button')].find((b) => b.className.includes('border-primary-500'));
+      return { text: (panel?.innerText ?? '').replace(/\s+/g, ' '), active: active?.textContent ?? '' };
+    }, tab);
+    if (!view) return 'FAIL: el diálogo de Ajustes no está abierto';
+    const bad = [];
+    if (!view.active.includes(tab)) bad.push(`pestaña marcada: «${view.active.slice(0, 40)}»`);
+    if (view.text.length <= 100) bad.push(`panel casi vacío (${view.text.length} caracteres)`);
+    const refused = view.text.match(/[^.]*(managed by the app|Application is locked)[^.]*/);
+    if (refused) bad.push(`rechazo visible: «${refused[0].trim().slice(0, 160)}»`);
+    return ok(bad.length === 0, view.text.slice(0, 100), bad.join('; '));
   });
 }
+// ---------- Herramientas externas (Ajustes → External tools) ----------
+// A loopback MCP server in this process (JSON-RPC over HTTP POST, one `get_weather` tool) stands in for another
+// app. The step registers it, lists and enables its tool, checks that a remote host asks before anything is stored,
+// renames the server and removes it, so the demo DB ends as it started.
+await step('Herramientas externas', 'registrar, activar, renombrar y quitar', 'un servidor MCP local se registra sin aviso, sus herramientas aparecen con «Refresh tools» y se activan en mcp_tools; un host remoto pide confirmación y «Cancel» no guarda nada; renombrar conserva la herramienta activada; «Remove» lo borra', async () => {
+  const http = await import('node:http');
+  const methods = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const send = (code, obj, headers = {}) => { res.writeHead(code, { ...(obj ? { 'Content-Type': 'application/json' } : {}), ...headers }); res.end(obj ? JSON.stringify(obj) : ''); };
+      if (req.method !== 'POST') return send(200);
+      let msg; try { msg = JSON.parse(raw); } catch { return send(400, { error: 'bad json' }); }
+      methods.push(msg.method);
+      if (msg.id === undefined || msg.id === null) return send(202);
+      if (msg.method === 'initialize') return send(200, { jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'verify-fixture', version: '1' } } }, { 'Mcp-Session-Id': 'verify' });
+      if (msg.method === 'tools/list') return send(200, { jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'get_weather', description: 'Returns the current weather for a city.', inputSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] } }] } });
+      return send(200, { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'method not found' } });
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/mcp`;
+  const tid = (id) => `[data-testid="${id}"]`;
+  const fill = async (id, v) => { const el = await b.$(tid(id)); await el.waitForExist({ timeout: 5000 }); await el.click(); await el.clearValue(); await el.setValue(v); };
+  const rowsOf = () => sql("SELECT s.name, s.host, t.name AS tool, t.enabled FROM mcp_servers s LEFT JOIN mcp_tools t ON t.server_id = s.id WHERE s.name IN ('verify-fixture', 'verify-weather', 'verify-remote')");
+  try {
+    if (rowsOf().length) return `FAIL: la BD demo ya tiene un servidor verify-* de una ejecución anterior: ${JSON.stringify(rowsOf())}`;
+    await js(() => [...document.querySelectorAll('button')].filter((x) => x.textContent.includes('External tools')).pop()?.click()); await sleep(1200);
+    await fill('mcp-name', 'verify-fixture'); await fill('mcp-url', url); await click(tid('mcp-add')); await sleep(2000);
+    const askedForLoopback = await exists(tid('mcp-disclosure'));
+    const added = await exists(tid('mcp-refresh-verify-fixture'));
+    if (!added) return `FAIL: el servidor local no aparece en la lista (aviso=${askedForLoopback}, error=${await js(() => document.querySelector('[data-testid="mcp-error"]')?.innerText ?? null)})`;
+    await click(tid('mcp-refresh-verify-fixture')); await sleep(2500);
+    const toggle = tid('mcp-tool-toggle-verify-fixture-get_weather');
+    const listed = await exists(toggle);
+    if (listed) { await click(toggle); await sleep(1500); }
+    const enabled = rowsOf().find((r) => r.tool === 'get_weather')?.enabled === 1;
+    const urlInList = await js((u) => document.body.innerText.includes(u), url);
+    await fill('mcp-name', 'verify-remote'); await fill('mcp-url', 'https://mcp.example.invalid/mcp'); await click(tid('mcp-add')); await sleep(1200);
+    const askedForRemote = await exists(tid('mcp-disclosure'));
+    if (askedForRemote) { await click(tid('mcp-disclosure-cancel')); await sleep(800); }
+    const remoteStored = rowsOf().some((r) => r.name === 'verify-remote');
+    await click(tid('mcp-edit-verify-fixture')); await sleep(1000);
+    const editUrl = await js(() => document.querySelector('[data-testid="mcp-edit-url"]')?.value ?? null);
+    await fill('mcp-edit-name', 'verify-weather'); await click(tid('mcp-edit-save')); await sleep(1800);
+    const renamed = rowsOf().find((r) => r.name === 'verify-weather');
+    const uiError = await js(() => document.querySelector('[data-testid="mcp-error"]')?.innerText ?? null);
+    await shot('herramientas-externas');
+    if (await exists(tid('mcp-remove-verify-weather'))) { await click(tid('mcp-remove-verify-weather')); await sleep(1500); }
+    const left = rowsOf();
+    const good = !askedForLoopback && listed && enabled && !urlInList && askedForRemote && !remoteStored && editUrl === url
+      && renamed?.tool === 'get_weather' && renamed?.enabled === 1 && !uiError && left.length === 0 && methods.includes('tools/list');
+    return ok(good, `local sin aviso, get_weather activada, remoto con aviso y sin guardar, renombrado con la herramienta activada, quitado; el servidor recibió ${[...new Set(methods)].join(', ')}`,
+      `aviso local=${askedForLoopback}, listada=${listed}, activada=${enabled}, URL en la lista=${urlInList}, aviso remoto=${askedForRemote}, remoto guardado=${remoteStored}, URL al editar=${editUrl}, renombrado=${JSON.stringify(renamed)}, error=${uiError}, restos=${JSON.stringify(left)}, métodos=${methods.join(',')}`);
+  } finally {
+    // Never leave a fixture server registered in the demo DB, whatever failed above.
+    for (const name of ['verify-fixture', 'verify-weather']) { if (await exists(tid(`mcp-remove-${name}`))) { await click(tid(`mcp-remove-${name}`)).catch(() => {}); await sleep(800); } }
+    server.close();
+  }
+});
 // ---------- Notificaciones (Ajustes → Notifications) ----------
 await step('Notificaciones', 'los ajustes persisten', 'cambiar «Only when EmailOps is not focused», una cuenta y el contenido a «Hide content» se guarda en user_preferences y sobrevive a cerrar y reabrir Ajustes; después se dejan como estaban', async () => {
   const UNF = 'Only when EmailOps is not focused', ACC = 'Notify for ulises@fastmail.com';

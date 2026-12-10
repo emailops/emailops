@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   EmailOps through GitHub Sponsors or a one-off Mollie payment, where you
   choose the amount. The Give feedback button is now just **Feedback**, so
   the three fit on one row.
+- **Copy a thread to Markdown.** The email ⋮ menu, in the list and now also
+  on the open email's toolbar, puts the whole thread on the clipboard as
+  Markdown: subject, then one block per message with its sender, date, new
+  text and attachment names. **Copy to Markdown without names** replaces every
+  sender and recipient with their initials.
 
 ### Changed
 
@@ -56,6 +61,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Gmail refuse the whole draft, so it never appeared in Gmail's Drafts. The
   draft now goes up without that address; sending to it still fails until the
   address is complete.
+- **Switching the From account of a message no longer breaks sending.** A
+  draft saved under the first account (the prefilled Feedback message, for
+  example) stayed tied to it, and sending from the other account failed with
+  "Draft not found". The draft now moves to the account you picked.
+- **Pasted preformatted text wraps in the editor** instead of widening it.
+- **OpenAI-compatible servers.** Loading models works with a bare address such
+  as `http://localhost:1234` (the `/v1` path is tried for you), the models a
+  server lists show as buttons under the model fields, and Settings notices
+  stay in view above the scrolled panel. Mistral and Scaleway accept the
+  chat's tool calls, reasoning models classify mail without running out of
+  room, and a server that refuses `temperature` (Anthropic's) is asked again
+  without it and remembered.
+- **Chat.** The chat history is listed right after startup without reopening
+  the panel, the chat panel's picker lists the 20 most recent conversations,
+  an attachment chip in an answer opens the attachment in a viewer tab, and a
+  server error reads without a repeated "AI error:" prefix.
+- **Faster deletes and lookups on large mailboxes.** Deleting mail no longer
+  scans the whole search index for each message, and a few queries that read
+  every message of a large account use indexes now. The first launch after
+  updating realigns the search index once.
+
+### Security
+
+- **The main password is enforced by the app itself, not only by its lock
+  screen.** While EmailOps is locked, every command except unlocking is
+  refused.
+- Settings can read and change only the preferences the interface owns;
+  credentials and server addresses kept by the app are out of its reach.
+- Defense-in-depth fixes from the v0.7.0 audit: account removal and draft
+  attachments stay inside their own folders, an IMAP password is not reused
+  for a different server, chat lenses stay within the account, calendar
+  feeds and provider paging are bounded and checked, OAuth sign-in and
+  attachment previews are hardened, and email content handed to the AI is
+  framed as data.
+- lettre 0.11.26 (RUSTSEC-2026-0665 to RUSTSEC-2026-0669).
 
 ## [0.7.0] — 2026-12-04
 

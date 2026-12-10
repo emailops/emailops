@@ -984,12 +984,19 @@ mod tests {
         let sink = crate::services::events::install_for_testing();
         let logs = crate::services::logger::install_for_testing();
         let db = Arc::new(Database::new_for_testing().unwrap());
-        db.seed_test_account_with_provider("acc-1", "imap");
+        // The logger is global and tests that do not take the seam lock log
+        // lines naming "acc-1", so this run gets an account of its own.
+        let account = "acc-progress-run";
+        db.seed_test_account_with_provider(account, "imap");
         // Deleted here, filed elsewhere: removed without a provider.
-        db.insert_emails_batch(&[mail("gone-1", "inbox")]).unwrap();
+        let gone = Email {
+            account_id: account.to_string(),
+            ..mail("gone-1", "inbox")
+        };
+        db.insert_emails_batch(&[gone]).unwrap();
         db.delete_email("gone-1").unwrap();
 
-        let report = run_blocking(&db, "acc-1", DeleteForeverFolder::Trash);
+        let report = run_blocking(&db, account, DeleteForeverFolder::Trash);
 
         assert_eq!(report.removed, 1);
         let progress = sink.payloads_for(PROGRESS_EVENT);
@@ -1006,7 +1013,7 @@ mod tests {
         let lines: Vec<_> = logs
             .events()
             .into_iter()
-            .filter(|e| e.message.contains("acc-1"))
+            .filter(|e| e.message.contains(account))
             .map(|e| e.level)
             .collect();
         assert_eq!(lines, vec!["info".to_string(), "success".to_string()]);

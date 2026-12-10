@@ -1891,7 +1891,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rt = LlamaCppRuntime::new(Some(dir.path().join("qwen3.5-9b-q4_k_m.gguf")), None);
 
-        let err = rt.get_chat_model().await.err().expect("missing file must fail");
+        let err = rt.get_chat_model().await.expect_err("missing file must fail");
 
         assert!(
             matches!(&err, AppError::AiModelNotReady { model } if model == "Qwen 3.5 9B"),
@@ -1904,7 +1904,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rt = LlamaCppRuntime::new(Some(dir.path().join("my-own-model.gguf")), None);
 
-        let err = rt.get_chat_model().await.err().expect("missing file must fail");
+        let err = rt.get_chat_model().await.expect_err("missing file must fail");
 
         assert!(
             matches!(&err, AppError::AiModelNotReady { model } if model == "my-own-model"),
@@ -1916,7 +1916,7 @@ mod tests {
     async fn no_configured_chat_model_is_not_ready_without_a_name() {
         let rt = LlamaCppRuntime::new(None, None);
 
-        let err = rt.get_chat_model().await.err().expect("no model must fail");
+        let err = rt.get_chat_model().await.expect_err("no model must fail");
 
         assert!(
             matches!(&err, AppError::AiModelNotReady { model } if model.is_empty()),
