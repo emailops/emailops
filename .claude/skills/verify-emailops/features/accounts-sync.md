@@ -14,6 +14,7 @@ preferences and credentials.
 - `sync.stateRefresh` read state and removals made elsewhere reach stored mail (IMAP flags, Outlook, Gmail History API).
 - `sync.uidValidity` a changed IMAP UIDVALIDITY re-keys stored mail instead of duplicating it (V027 `folder_uid_validity`).
 - `sync.largeAttachments` Outlook attachments over the inline limit go through upload sessions.
+- `accounts.onboarding` the first-run wizard opens on the account (**Skip for now** moves on), then the inbox layout, then the AI choice and engine (see `ai.onboarding`). A fresh install writes `ai_enabled=false` and then `onboarding_completed=false` before it opens, so no AI touches the mail until the engine step ends; closing the app halfway reopens the wizard, at the layout once an account exists. If those writes fail, the account step shows the error with a retry and its provider buttons stay disabled.
 - `sidebar.starOnGitHub` the star button next to **Give feedback** asks, in a dialog, before opening the repository in the system browser.
 
 ## How to get to it (user POV)
@@ -41,5 +42,7 @@ Preconditions: baseline. The demo accounts have no credentials: every sync ends 
 | V026–V029 present in the test schema | contract (`db::schema_parity_tests`) |
 | account and system command arguments | contract (`src/lib/apiContract/cuentas.api.test.ts`) |
 | account switching | e2e (`Cuentas/*`) |
+| wizard order, resume, "AI undecided" writes, setup failure | vitest (`src/lib/onboarding.test.ts`, `OnboardingWizard.flow`, `StepAddAccount`, `StepLayout.theme`) |
+| first-run wizard in the app | e2e n/a in the sweep (the demo DB has onboarding completed); `make docs-check ARGS="--with-app"` walks it on a fresh data dir (`doc_claims.mjs`, phase `fresh`) |
 | star-on-GitHub dialog: open, visit, cancel, open failure logged | unit (`src/components/Sidebar/FeedbackMenu.test.tsx`) + e2e (`Cuentas/estrella en GitHub`) |
 | eval | n/a: no model takes part in sync or account management |
