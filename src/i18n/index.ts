@@ -17,6 +17,19 @@ import { defaultNS, FALLBACK_LANGUAGE, isSupportedLanguage, type Language, NAMES
 let initialised = false;
 
 /**
+ * The `<html lang>` value for a UI language. Chinese names its script so the
+ * WebView picks Simplified glyph forms, not the Japanese forms of shared Han
+ * characters.
+ */
+export function htmlLangFor(language: string): string {
+  return language === 'zh' ? 'zh-Hans' : language;
+}
+
+function applyHtmlLang(language: string): void {
+  document.documentElement.lang = htmlLangFor(language);
+}
+
+/**
  * Initialise i18next with the resolved UI language. Idempotent — repeat calls
  * just switch the active language. Returns the i18n instance for callers that
  * want to await the underlying init promise (mostly tests).
@@ -25,6 +38,9 @@ export async function initI18n(language: string | null | undefined): Promise<typ
   const lng: Language = isSupportedLanguage(language) ? language : FALLBACK_LANGUAGE;
 
   if (!initialised) {
+    // Every later switch (`setLanguage`, the mount reconcile) goes through
+    // `changeLanguage`, so one listener keeps `<html lang>` in step.
+    i18n.on('languageChanged', applyHtmlLang);
     await i18n.use(initReactI18next).init({
       resources,
       lng,
@@ -41,6 +57,7 @@ export async function initI18n(language: string | null | undefined): Promise<typ
       returnEmptyString: true,
     });
     initialised = true;
+    applyHtmlLang(lng);
   } else if (i18n.language !== lng) {
     await i18n.changeLanguage(lng);
   }

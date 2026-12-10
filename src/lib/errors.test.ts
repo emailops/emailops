@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { initI18n } from '../i18n';
+import { SUPPORTED_LANGUAGES } from '../i18n/resources';
 import { errorText, isAppErrorPayload, isAuthError, isDataPolicyError } from './errors';
 
 beforeAll(async () => {
@@ -85,7 +86,7 @@ describe('errorText for errors whose detail stays in the backend', () => {
   // 1.8.1), so no locale may leave an empty `{{detail}}` slot in their text.
   const INTERNAL_CODES = ['database', 'http', 'json', 'io', 'keyring'];
 
-  it.each(['en', 'es', 'fr', 'de'])('no %s template for an internal code interpolates detail', async (lng) => {
+  it.each([...SUPPORTED_LANGUAGES])('no %s template for an internal code interpolates detail', async (lng) => {
     const codes = (await import(`../locales/${lng}/errors.json`)).default.codes as Record<string, string>;
     for (const code of INTERNAL_CODES) {
       expect(codes[code], `${lng}:${code}`).toBeTruthy();

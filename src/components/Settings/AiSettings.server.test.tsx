@@ -97,7 +97,7 @@ const api = vi.hoisted(() => ({
     }),
   ),
   getAutoNCtx: vi.fn(() => Promise.resolve(8192)),
-  getPref: vi.fn(() => Promise.resolve(null)),
+  getPref: vi.fn((_key: string): Promise<string | null> => Promise.resolve(null)),
   setPref: vi.fn(() => Promise.resolve()),
   setAiConfig: vi.fn(() => Promise.resolve()),
   regenerateEmbeddings: vi.fn(() => Promise.resolve()),
@@ -224,6 +224,14 @@ describe('AiSettings — OpenAI-compatible server', () => {
     const calls = api.setAiConfig.mock.calls as unknown as unknown[][];
     return calls[calls.length - 1][7] as Record<string, unknown>;
   }
+
+  it('shows a stored Chinese AI output language instead of "Same as UI"', async () => {
+    api.getPref.mockImplementation((key: string) => Promise.resolve(key === 'ai_output_language_v2' ? 'zh' : null));
+    await mount();
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="settings:ai.outputLanguage"]');
+    expect(select?.value).toBe('zh');
+    api.getPref.mockImplementation(() => Promise.resolve(null));
+  });
 
   it('saves a server on this machine without asking anything', async () => {
     await mount();

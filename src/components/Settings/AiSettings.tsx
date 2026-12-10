@@ -2,6 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AiWorkInProgressDialog } from '@/components/shared/AiWorkInProgressDialog';
+import { isSupportedLanguage } from '@/i18n/resources';
 import { type AiChange, affectedWork, changesAnything } from '@/lib/aiProviderWork';
 import * as api from '@/lib/api';
 import { errorText, isDataPolicyError } from '@/lib/errors';
@@ -273,7 +274,7 @@ export function AiSettings() {
       // Unknown / unsupported values resolve to the "Same as UI" sentinel ("").
       try {
         const v2 = await api.getPref('ai_output_language_v2');
-        if (v2 != null && /^(en|es|fr|de)$/i.test(v2.trim())) {
+        if (v2 != null && isSupportedLanguage(v2.trim().toLowerCase())) {
           setAiOutputLanguage(v2.trim().toLowerCase());
         } else {
           const legacy = await api.getPref('ai_output_language');
