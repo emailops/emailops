@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+No unreleased changes yet.
+
+## [0.7.1] — 2026-12-11
+
 ### Added
 
+- **Simplified Chinese (中文)** is a fifth interface and AI language, building
+  on a community translation (#241). Choose it in **Settings → Appearance**;
+  the AI then answers in Chinese, and notifications, calendar replies and
+  attachment tags use it too. A Traditional Chinese system locale starts in
+  English. Search and the help guides work best in English, Spanish, French
+  and German.
 - **External tools (MCP).** The chat can call tools that other apps publish
   through an MCP server. Add a server in **Settings → External tools**, fetch
   its tools and switch on the ones the assistant may use; nothing is on by
@@ -55,7 +65,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **No classification errors while the chat model is missing.** Without the
   model, classification still applies your rules; the rest of the mail waits
   without an error per message and is classified once the download finishes.
-
 - **A Gmail draft with an unfinished address now reaches Gmail.** An address
   still being typed when the draft saved itself (such as `ana@exam`) made
   Gmail refuse the whole draft, so it never appeared in Gmail's Drafts. The
