@@ -11375,13 +11375,20 @@ Preséntalos en una tabla markdown …";
 
     /// Ollama and OpenRouter stream a round's prose before they know it ends
     /// in tool calls. The bubble must not keep that preamble in front of the
-    /// answer the next round writes. Sync with its own runtime so the global
-    /// seam lock is never held across an await point (`clippy::await_holding_lock`).
-    #[test]
-    fn prose_streamed_before_a_tool_call_is_cleared_from_the_bubble() {
-        let _seam = crate::services::events::seam_test_lock();
-        let sink = crate::services::events::install_for_testing();
+    /// answer the next round writes. The turn runs in a user context of its
+    /// own, so its events reach this test's sink only: tests that stream into
+    /// the process-global sink without `seam_test_lock` cannot write into it.
+    #[tokio::test]
+    async fn prose_streamed_before_a_tool_call_is_cleared_from_the_bubble() {
         let db = Arc::new(Database::new_for_testing().expect("test db"));
+        let sink = Arc::new(crate::services::events::VecEventSink::new());
+        let ctx = crate::runtime::ctx::UserCtx::new(
+            "user-1",
+            Arc::new(crate::runtime::core::AppCore::for_testing(Arc::clone(&db))),
+            Arc::clone(&sink) as Arc<dyn crate::services::events::EventSink>,
+            Arc::new(crate::services::logger::VecLogger::new()),
+            Arc::new(crate::services::keychain::InMemoryKeychain::new()),
+        );
         let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let registry = Arc::new(tools::ToolRegistry::with_tools(vec![Arc::new(CountingTool {
             name: "search_emails",
@@ -11397,11 +11404,9 @@ Preséntalos en una tabla markdown …";
         provider.push_chat_response("Done.");
         let mut tool_traces: Vec<ToolCallTrace> = Vec::new();
         let mut llm_calls: Vec<LlmCallTrace> = Vec::new();
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime")
-            .block_on(run_tool_loop(
+        crate::runtime::ctx::scope(
+            ctx,
+            run_tool_loop(
                 &db,
                 &registry,
                 &provider,
@@ -11420,8 +11425,9 @@ Preséntalos en una tabla markdown …";
                 &mut llm_calls,
                 &mut TurnBudget::unlimited(),
                 Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            ));
-        crate::services::events::install(Arc::new(crate::services::events::NoopEventSink));
+            ),
+        )
+        .await;
 
         // What the chat store does with each event (`chatStore.ts`).
         let bubble = sink
