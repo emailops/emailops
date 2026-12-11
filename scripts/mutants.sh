@@ -34,7 +34,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-if [[ "$ROOT" == */.claude/worktrees/* ]]; then
+# A linked worktree (git dir differs from the common one), wherever it lives.
+if [[ "$(git rev-parse --path-format=absolute --git-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]]; then
   echo "mutants: run from the main checkout; it manages its own worktrees" >&2
   exit 2
 fi
