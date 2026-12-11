@@ -41,7 +41,7 @@ varias conectadas obtienes una bandeja unificada "Todas las cuentas" además de 
 Elige cómo se distribuye el buzón — **dividido** (lista a la izquierda, mensaje a la derecha)
 o **ancho completo** (un panel cada vez). El mismo paso ofrece el tema: claro, oscuro o el que
 use el sistema. Puedes cambiar ambos cuando quieras en **Ajustes → Apariencia**, junto con el
-idioma de la interfaz (español, inglés, francés, alemán).
+idioma de la interfaz (español, inglés, francés, alemán, chino simplificado).
 
 ## IA sí o no {#ai-on-or-off}
 

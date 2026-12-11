@@ -94,6 +94,7 @@ fn lens_fill_reply(lang: Language) -> &'static str {
         Language::Es => "He configurado la lente rellenando el formulario. Puede haber errores o partes incompletas: revísalo y guárdalo para que se cree la lente.",
         Language::Fr => "J'ai configuré la lentille en remplissant le formulaire. Il peut y avoir des erreurs ou des parties incomplètes : vérifiez-le et enregistrez-le pour créer la lentille.",
         Language::De => "Ich habe die Linse eingerichtet, indem ich das Formular ausgefüllt habe. Es kann Fehler oder unvollständige Teile geben: prüfe es und speichere es, damit die Linse erstellt wird.",
+        Language::Zh => "我已填写表单来配置视图。其中可能有错误或未完成的部分：请检查后保存，视图才会创建。",
     }
 }
 

@@ -136,6 +136,9 @@ fn missing_fact_example(language: Option<&str>) -> &'static str {
     match language {
         Some("Spanish") => "[fecha]",
         Some("German") => "[Datum]",
+        // Replies name it "Chinese" (`translation::language_name_for_prompt`),
+        // new drafts "Simplified Chinese" (`Language::english_name`).
+        Some("Chinese" | "Simplified Chinese") => "[日期]",
         _ => "[date]",
     }
 }
@@ -1200,6 +1203,13 @@ fn pick_thread_context_email(db: &Database, account_id: &str, thread_id: &str, u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_fact_example_follows_the_named_language() {
+        assert_eq!(missing_fact_example(Some("Chinese")), "[日期]");
+        assert_eq!(missing_fact_example(Some("Simplified Chinese")), "[日期]");
+        assert_eq!(missing_fact_example(None), "[date]");
+    }
 
     fn make_email(id: &str, sender: &str, sender_email: &str, subject: &str, snippet: &str) -> Email {
         Email {

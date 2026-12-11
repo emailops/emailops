@@ -37,6 +37,11 @@ pub fn invitation(language: Language, sharer: &str, title: &str) -> String {
              E-Mail zwischen den Beteiligten hin und her, ohne Server dazwischen. Ohne \
              EmailOps kannst du die Kopie unten lesen, aber nicht bearbeiten."
         ),
+        Language::Zh => format!(
+            "{sharer} 在 EmailOps 的 EO Docs 中与你共享了「{title}」。\n\n\
+             在 EmailOps 中打开即可共同编辑：修改会以邮件形式在共享者之间传递，\
+             中间没有任何服务器。没有 EmailOps 时，你可以阅读下面的副本，但无法编辑。"
+        ),
     }
 }
 
@@ -59,6 +64,10 @@ pub fn update(language: Language, title: &str) -> String {
         Language::De => format!(
             "Änderungen am geteilten Dokument „{title}“, von EmailOps an alle Bearbeitenden \
              gesendet. EmailOps übernimmt sie automatisch; du kannst diese Nachricht ignorieren."
+        ),
+        Language::Zh => format!(
+            "共享文档「{title}」的修改，由 EmailOps 发送给正在编辑它的人。\
+             EmailOps 会自动应用这些修改，你可以忽略这封邮件。"
         ),
     }
 }

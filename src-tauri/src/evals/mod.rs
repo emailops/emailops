@@ -25,6 +25,7 @@ pub mod harness;
 pub mod json_report;
 pub mod judge;
 pub mod junk;
+pub mod lang_script;
 pub mod lenses;
 pub mod metrics;
 pub mod oneshot_kv;

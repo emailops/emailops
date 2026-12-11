@@ -109,9 +109,12 @@ export function formatDateTime(
  * The locale dates are written in: the UI language plus the OS region, so an
  * English UI writes `08/12/2026` on a US system and `12/08/2026` on a UK or
  * Spanish one. Without a region it is the UI language alone (`en` → US order).
+ * Chinese names its script: `zh-TW` would write weekdays and AM/PM in
+ * Traditional characters, and the app is in Simplified Chinese.
  */
 export function formattingLocale(language: string, region: string | null): string {
-  return region ? `${language}-${region}` : language;
+  const tag = language === 'zh' ? 'zh-Hans' : language;
+  return region ? `${tag}-${region}` : tag;
 }
 
 /** The email list's date column: `HH:MM` (24h) for today's mail, otherwise the

@@ -74,6 +74,7 @@ pub(crate) fn cancelled_answer(partial: &str, language_code: &str) -> String {
         "es" => "_Cancelado por el usuario._",
         "fr" => "_Annulé par l'utilisateur._",
         "de" => "_Vom Benutzer abgebrochen._",
+        "zh" => "_已被用户取消。_",
         _ => "_Cancelled by the user._",
     };
     let partial = partial.trim_end();
@@ -115,5 +116,13 @@ mod tests {
             "You have three invoices\n\n_Cancelled by the user._"
         );
         assert_eq!(cancelled_answer("  ", "es"), "_Cancelado por el usuario._");
+        assert_eq!(cancelled_answer("", "zh"), "_已被用户取消。_");
+        for lang in crate::services::i18n::Language::ALL.into_iter().skip(1) {
+            assert_ne!(
+                cancelled_answer("", lang.as_code()),
+                cancelled_answer("", "en"),
+                "{lang:?}"
+            );
+        }
     }
 }

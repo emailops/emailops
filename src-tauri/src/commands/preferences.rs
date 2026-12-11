@@ -142,12 +142,12 @@ pub(crate) fn validate_pref(key: &str, value: &str) -> Result<(), AppError> {
     if key == PREF_UI_LANGUAGE {
         if !value.is_empty() && Language::from_pref(value).is_none() {
             return Err(AppError::InvalidInput(format!(
-                "unsupported ui_language value: {value} (expected en/es/fr/de)"
+                "unsupported ui_language value: {value} (expected en/es/fr/de/zh)"
             )));
         }
     } else if key == PREF_AI_OUTPUT_LANGUAGE_V2 && !value.is_empty() && Language::from_pref(value).is_none() {
         return Err(AppError::InvalidInput(format!(
-            "unsupported ai_output_language_v2 value: {value} (expected en/es/fr/de or empty)"
+            "unsupported ai_output_language_v2 value: {value} (expected en/es/fr/de/zh or empty)"
         )));
     } else if key == "chat.n_ctx" {
         // Embedded llama.cpp context window. `0` = auto. Any other value must be
@@ -291,7 +291,7 @@ pub async fn get_system_locale() -> Result<String, AppError> {
     let raw = sys_locale::get_locale();
     let lang = raw
         .as_deref()
-        .and_then(crate::services::i18n::Language::from_pref)
+        .map(crate::services::i18n::ui_language_for_os_locale)
         .unwrap_or_default();
     Ok(lang.as_code().to_string())
 }
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn validate_pref_accepts_supported_ui_languages() {
-        for code in ["en", "es", "fr", "de"] {
+        for code in ["en", "es", "fr", "de", "zh", "zh-CN"] {
             assert!(validate_pref("ui_language", code).is_ok(), "should accept {code}");
         }
     }
@@ -385,6 +385,11 @@ mod tests {
     fn validate_pref_rejects_unsupported_ai_language() {
         let err = validate_pref("ai_output_language_v2", "Italian").unwrap_err();
         assert!(matches!(err, AppError::InvalidInput(_)));
+    }
+
+    #[test]
+    fn validate_pref_accepts_chinese_ai_language() {
+        assert!(validate_pref("ai_output_language_v2", "zh").is_ok());
     }
 
     #[test]

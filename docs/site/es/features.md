@@ -484,8 +484,9 @@ sistema. Todo ello se detalla en [Privacidad y seguridad](../privacy-security/).
 
 <!-- claim:feat-interface-1 -->
 Bandeja en vista dividida o a ancho completo, y una interfaz disponible en español, inglés,
-francés y alemán. El idioma de salida de la IA se configura aparte, así que puedes leer la
-interfaz en un idioma y que los borradores se redacten en otro.
+francés, alemán y chino simplificado. El idioma de salida de la IA se configura aparte, así que
+puedes leer la interfaz en un idioma y que los borradores se redacten en otro. Las guías de ayuda
+están en español, inglés, francés y alemán.
 
 <!-- claim:feat-interface-2 -->
 EmailOps tiene un tema claro y uno oscuro. **Ajustes → Apariencia → Tema** ofrece **Claro**,

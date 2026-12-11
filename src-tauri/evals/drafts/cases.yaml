@@ -97,6 +97,23 @@
         Un saludo,
         Bruno
 
+- id: reply_no_signature_zh
+  expect_language: zh
+  kind: reply
+  account: { email: ulises@example.com, name: Ulises Ortega }
+  thread:
+    - from_name: Lin Wei
+      from_email: lin.wei@example.net
+      subject: 下周会议时间调整
+      body: |
+        Ulises 你好，
+
+        原定周二上午十点的项目会议需要改到周四下午三点。
+        请确认你是否方便参加。
+
+        谢谢，
+        Lin Wei
+
 - id: reply_signature_off_for_replies_en
   expect_language: en
   kind: reply

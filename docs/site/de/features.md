@@ -498,8 +498,9 @@ davon steht unter [Datenschutz und Sicherheit](../privacy-security/).
 
 <!-- claim:feat-interface-1 -->
 Posteingang in geteilter Ansicht oder in voller Breite, und eine Oberfläche auf Deutsch,
-Englisch, Spanisch und Französisch. Die Ausgabesprache der KI wird separat eingestellt — Sie
-können die Oberfläche in einer Sprache lesen und Antworten in einer anderen entwerfen lassen.
+Englisch, Spanisch, Französisch und vereinfachtem Chinesisch. Die Ausgabesprache der KI wird
+separat eingestellt — Sie können die Oberfläche in einer Sprache lesen und Antworten in einer
+anderen entwerfen lassen. Die Hilfe gibt es auf Deutsch, Englisch, Spanisch und Französisch.
 
 <!-- claim:feat-interface-2 -->
 EmailOps hat ein helles und ein dunkles Farbschema. **Einstellungen → Erscheinungsbild →

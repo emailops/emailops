@@ -270,10 +270,25 @@ fn stop_word_hits(lang: &str, words: &[&str]) -> usize {
         .map_or(0, |(_, list)| words.iter().filter(|w| list.contains(w)).count())
 }
 
+/// A line of a Chinese draft needs this many letters before its script is
+/// judged: a short line can be a name or a product alone.
+const MIN_LETTERS_FOR_SCRIPT: usize = 10;
+
 /// Whether `line` reads as written in a language other than `expected`: a
-/// greeting or closing of another language, or at least two of its stop words
-/// and more of them than of `expected`'s. Pure.
+/// greeting or closing of another language, at least two of another
+/// language's stop words and more of them than of `expected`'s, or the wrong
+/// script — Chinese in a draft of another language, or a line of ten letters
+/// or more that is not Chinese in a Chinese draft. Pure.
 fn is_foreign_line(line: &str, expected: &str) -> bool {
+    use super::lang_script::{is_chinese, letter_count};
+    let chinese = is_chinese(line);
+    if expected == "zh" {
+        if !chinese && letter_count(line) >= MIN_LETTERS_FOR_SCRIPT {
+            return true;
+        }
+    } else if chinese {
+        return true;
+    }
     let lower = line.trim().to_lowercase();
     let set_phrase = SET_PHRASES
         .iter()
@@ -638,6 +653,30 @@ mod tests {
     fn the_name_must_be_a_whole_word() {
         assert!(!draft_ending("Thanks,\nAnalytics team", "Ana").signed());
         assert!(draft_ending("Thanks,\n— ana", "Ana").signed());
+    }
+
+    #[test]
+    fn an_english_closing_in_a_chinese_draft_is_foreign() {
+        let draft = "Lin 你好，\n\n周四下午三点我可以参加 EmailOps 的会议。\n\nBest regards,\nUlises";
+        assert_eq!(foreign_lines(draft, "zh"), vec!["Best regards,"]);
+    }
+
+    #[test]
+    fn an_english_sentence_in_a_chinese_draft_is_foreign() {
+        let draft = "你好，\n\nPlease confirm the new meeting time.\n\n谢谢";
+        assert_eq!(foreign_lines(draft, "zh"), vec!["Please confirm the new meeting time."]);
+    }
+
+    #[test]
+    fn a_chinese_line_in_a_spanish_draft_is_foreign() {
+        let draft = "Hola Lin,\n\n周四下午三点可以。\n\nUn saludo,";
+        assert_eq!(foreign_lines(draft, "es"), vec!["周四下午三点可以。"]);
+    }
+
+    #[test]
+    fn an_empty_line_is_never_foreign() {
+        assert!(!is_foreign_line("", "zh"));
+        assert!(!is_foreign_line("   ", "en"));
     }
 
     #[test]

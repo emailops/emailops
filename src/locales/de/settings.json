@@ -535,7 +535,7 @@
     "title": "KI-Suche",
     "description": "Embedding-Generierung und semantische Suchoptionen.",
     "regenerate": "Embeddings neu erzeugen",
-    "regenerateConfirm": "Beim Neu-Erzeugen werden bestehende Vektoren gelöscht. Fortfahren?",
+    "regenerateConfirm": "Beim Neu-Erzeugen der Embeddings werden bestehende Vektoren gelöscht. Fortfahren?",
     "selectAccount": "Wähle ein Konto, um die KI-Suche zu konfigurieren.",
     "categoriesTitle": "Embedding-Kategorien",
     "categoriesHelp": "Nur E-Mails in diesen Kategorien werden für die semantische Suche embedded. Embeddings ermöglichen natürlichsprachliche Suche über dein gesamtes Postfach und den Retrieval-Schritt im Chat. Lass nur „Primär“ ausgewählt, um den Index klein und schnell zu halten; füge weitere Kategorien hinzu, wenn die Suche Newsletter, Social oder Werbung abdecken soll.",

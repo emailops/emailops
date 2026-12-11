@@ -124,6 +124,9 @@ pub fn itip_reply_subject(response: RsvpResponse, summary: &str, language: Langu
         (Language::De, RsvpResponse::Accepted) => "Zugesagt: ",
         (Language::De, RsvpResponse::Declined) => "Abgelehnt: ",
         (Language::De, RsvpResponse::Tentative) => "Mit Vorbehalt: ",
+        (Language::Zh, RsvpResponse::Accepted) => "已接受：",
+        (Language::Zh, RsvpResponse::Declined) => "已拒绝：",
+        (Language::Zh, RsvpResponse::Tentative) => "暂定：",
     };
     let title: String = unescape_text(summary)
         .chars()
@@ -271,6 +274,9 @@ mod tests {
             (Language::De, RsvpResponse::Accepted, "Zugesagt: T"),
             (Language::De, RsvpResponse::Declined, "Abgelehnt: T"),
             (Language::De, RsvpResponse::Tentative, "Mit Vorbehalt: T"),
+            (Language::Zh, RsvpResponse::Accepted, "已接受：T"),
+            (Language::Zh, RsvpResponse::Declined, "已拒绝：T"),
+            (Language::Zh, RsvpResponse::Tentative, "暂定：T"),
             (Language::En, RsvpResponse::Declined, "Declined: T"),
             (Language::En, RsvpResponse::Tentative, "Tentative: T"),
         ];

@@ -172,7 +172,7 @@ const KIND_KEYWORDS: &[(&str, &[&str])] = &[
 /// matches the tags they type themselves. Keywords stay multilingual: a
 /// Spanish user still gets German invoices tagged.
 fn kind_label(kind: &str, language: crate::services::i18n::Language) -> &'static str {
-    use crate::services::i18n::Language::{De, En, Es, Fr};
+    use crate::services::i18n::Language::{De, En, Es, Fr, Zh};
     match (kind, language) {
         ("invoice", En) => "invoice",
         ("invoice", Es) => "factura",
@@ -194,6 +194,11 @@ fn kind_label(kind: &str, language: crate::services::i18n::Language) -> &'static
         ("contract", Es) => "contrato",
         ("contract", Fr) => "contrat",
         ("contract", De) => "vertrag",
+        ("invoice", Zh) => "发票",
+        ("receipt", Zh) => "收据",
+        ("payroll", Zh) => "工资单",
+        ("statement", Zh) => "对账单",
+        ("contract", Zh) => "合同",
         _ => "",
     }
 }
@@ -1217,6 +1222,7 @@ mod tests {
             (Language::Es, "factura"),
             (Language::Fr, "facture"),
             (Language::De, "rechnung"),
+            (Language::Zh, "发票"),
             (Language::En, "invoice"),
         ] {
             let params = SuggestionParams {
@@ -1233,7 +1239,7 @@ mod tests {
     #[test]
     fn every_kind_has_a_tag_in_every_language() {
         use crate::services::i18n::Language;
-        for language in [Language::En, Language::Es, Language::Fr, Language::De] {
+        for language in Language::ALL {
             for (kind, _) in KIND_KEYWORDS {
                 assert!(!kind_label(kind, language).is_empty(), "{kind} {language:?}");
             }

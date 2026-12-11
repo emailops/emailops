@@ -115,7 +115,7 @@ export const useAccountStore = create<AccountStore>((set) => ({
 - Backend-initiated events arrive via the Tauri `app-log` event — subscribe once at the app root and pipe into `useLogStore`.
 
 ## i18n
-- UI strings live in `src/locales/{en,es,fr,de}/*.json`. "Embeddings"/"Embedding" and "Logs" stay in English in every locale; in Spanish the reasoning-trace label `chat:reasoning.trace.tool` stays `tool:`.
+- UI strings live in `src/locales/{en,es,fr,de,zh}/*.json` (`zh` is Simplified Chinese). "Embeddings"/"Embedding" and "Logs" stay in English in every locale; in Spanish and Chinese the reasoning-trace labels `chat:reasoning.trace.tool` and `chat:reasoning.flow.kind.tool` stay `tool:` and `tool_call:`. `src/i18n/terminology.test.ts` enforces these.
 
 ## Testing
 - Component and hook tests run in vitest + jsdom, rendering with `createRoot` inside `act` (see `AiSettings.scroll.test.tsx`).

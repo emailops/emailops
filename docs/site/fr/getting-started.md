@@ -42,7 +42,7 @@ comptes » en plus des vues par compte.
 Choisissez la disposition — **divisée** (liste à gauche, message à droite) ou **pleine
 largeur** (un panneau à la fois). La même étape propose le thème : clair, sombre ou celui du
 système. Les deux sont modifiables à tout moment dans **Paramètres → Apparence**, avec la
-langue de l'interface (français, anglais, espagnol, allemand).
+langue de l'interface (français, anglais, espagnol, allemand, chinois simplifié).
 
 ## IA activée ou non {#ai-on-or-off}
 

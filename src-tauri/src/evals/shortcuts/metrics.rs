@@ -176,9 +176,30 @@ pub fn evaluate(rubric: &StructuralRubric, answer: &str) -> RubricReport {
 /// AND ≥ 3 absolute. Short answers with too little signal are treated as
 /// pass — they'd fail other rubric checks anyway.
 ///
-/// Supports the four UI languages: `"en"`, `"es"`, `"fr"`, `"de"`. Unknown
-/// language codes skip the check (treated as pass).
+/// Supports the five UI languages: `"en"`, `"es"`, `"fr"`, `"de"`, `"zh"`.
+/// Chinese is judged by script (`lang_script`), since whitespace
+/// tokenization cannot read it; for the other four, an answer that is Chinese
+/// by script fails before the stop-word count, which would otherwise pass it
+/// as too short to judge. Unknown language codes skip the check (treated as
+/// pass).
 fn language_heuristic(expected: &str, content: &str) -> RubricCheck {
+    use crate::evals::lang_script::{han_ratio, is_chinese};
+    let name = format!("language_{expected}");
+    let script = format!("han_ratio={:.2}", han_ratio(content));
+    if expected == "zh" {
+        return RubricCheck {
+            name,
+            passed: is_chinese(content),
+            detail: script,
+        };
+    }
+    if is_chinese(content) && ["en", "es", "fr", "de"].contains(&expected) {
+        return RubricCheck {
+            name,
+            passed: false,
+            detail: format!("answer is in Chinese ({script})"),
+        };
+    }
     // Tokenize on non-alphanumeric, lowercase.
     let tokens: Vec<String> = content
         .split(|c: char| !c.is_alphanumeric())
@@ -488,5 +509,14 @@ mod tests {
         let r = run("pt", "Hoje você tem três emails.");
         assert!(r.passed, "unknown language should pass-through (skip)");
         assert!(r.detail.contains("unknown expected lang"));
+    }
+
+    #[test]
+    fn chinese_is_judged_by_script() {
+        let zh = "你今天有 3 封紧急邮件，主要是 Marta 关于提案的邮件。";
+        assert!(run("zh", zh).passed);
+        assert!(!run("es", zh).passed, "a Chinese answer must not pass a Spanish case");
+        let en = "You have 3 urgent emails today from different senders.";
+        assert!(!run("zh", en).passed);
     }
 }

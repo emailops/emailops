@@ -274,16 +274,21 @@ impl EmailCategory {
     }
 }
 
-/// Localized "Sent with" lead-in for the footer. The product name "EmailOps"
-/// is a brand and is never translated.
-pub(crate) fn footer_prefix(language: Language) -> &'static str {
+/// The footer's label line, with the brand in it. The product name "EmailOps"
+/// is a brand and is never translated; it is a whole line per language
+/// because Chinese puts the verb after the brand.
+pub(crate) fn footer_label(language: Language) -> &'static str {
     match language {
-        Language::En => "Sent with",
-        Language::Es => "Enviado con",
-        Language::Fr => "Envoyé avec",
-        Language::De => "Gesendet mit",
+        Language::En => "Sent with EmailOps",
+        Language::Es => "Enviado con EmailOps",
+        Language::Fr => "Envoyé avec EmailOps",
+        Language::De => "Gesendet mit EmailOps",
+        Language::Zh => "通过 EmailOps 发送",
     }
 }
+
+/// The brand inside the footer label, which the HTML footer links.
+const FOOTER_BRAND: &str = "EmailOps";
 
 /// The URL the footer links to. `thread_clean` recognises the footer by it.
 pub(crate) const FOOTER_URL: &str = "https://getemailops.com/?utm_source=email_footer";
@@ -294,16 +299,18 @@ pub(crate) const FOOTER_URL: &str = "https://getemailops.com/?utm_source=email_f
 /// makes most email-client auto-linkers swallow the trailing `)` into the URL,
 /// producing a broken link like `https://getemailops.com)/`.
 pub fn email_footer_plain(language: Language) -> String {
-    format!("\n\n--\n{} EmailOps\n{FOOTER_URL}", footer_prefix(language))
+    format!("\n\n--\n{}\n{FOOTER_URL}", footer_label(language))
 }
 
 /// HTML footer appended to every outgoing email, in the user's UI language.
 pub fn email_footer_html(language: Language) -> String {
+    let (before, after) = footer_label(language)
+        .split_once(FOOTER_BRAND)
+        .unwrap_or((footer_label(language), ""));
     format!(
         "<br><br><hr style=\"border:none;border-top:1px solid #eee;margin:16px 0\">\
-         <p style=\"color:#888;font-size:12px;margin:0\">{} \
-         <a href=\"{FOOTER_URL}\" style=\"color:#888\">EmailOps</a></p>",
-        footer_prefix(language)
+         <p style=\"color:#888;font-size:12px;margin:0\">{before}\
+         <a href=\"{FOOTER_URL}\" style=\"color:#888\">{FOOTER_BRAND}</a>{after}</p>"
     )
 }
 
@@ -3124,6 +3131,29 @@ mod tests {
         }
         assert!(email_footer_html(Language::En).contains("Sent with <a"));
         assert!(email_footer_html(Language::Es).contains("Enviado con <a"));
+    }
+
+    #[test]
+    fn footers_of_the_first_four_languages_keep_their_exact_text() {
+        // Sent mail already carries these; `thread_clean` must keep matching them.
+        assert_eq!(
+            email_footer_plain(Language::En),
+            "\n\n--\nSent with EmailOps\nhttps://getemailops.com/?utm_source=email_footer"
+        );
+        assert_eq!(
+            email_footer_html(Language::De),
+            "<br><br><hr style=\"border:none;border-top:1px solid #eee;margin:16px 0\">\
+             <p style=\"color:#888;font-size:12px;margin:0\">Gesendet mit \
+             <a href=\"https://getemailops.com/?utm_source=email_footer\" style=\"color:#888\">EmailOps</a></p>"
+        );
+    }
+
+    #[test]
+    fn chinese_footer_puts_the_verb_after_the_linked_brand() {
+        assert!(email_footer_plain(Language::Zh).contains("\n通过 EmailOps 发送\n"));
+        assert!(email_footer_html(Language::Zh).contains(
+            "通过 <a href=\"https://getemailops.com/?utm_source=email_footer\" style=\"color:#888\">EmailOps</a> 发送</p>"
+        ));
     }
 
     #[tokio::test]

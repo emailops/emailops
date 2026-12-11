@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use crate::services::i18n::Language;
-use crate::sync::provider::{footer_prefix, FOOTER_URL};
+use crate::sync::provider::{footer_label, FOOTER_URL};
 use crate::util::html::decode_html_entities;
 
 /// Per-email ceiling. A single-message "chat about this email" shows the body
@@ -614,7 +614,7 @@ fn is_app_footer(line: &str) -> bool {
     line == FOOTER_URL
         || Language::ALL
             .iter()
-            .any(|&language| line.eq_ignore_ascii_case(&format!("{} EmailOps", footer_prefix(language))))
+            .any(|&language| line.eq_ignore_ascii_case(footer_label(language)))
 }
 
 // ── Whitespace + truncation ────────────────────────────────────────────────

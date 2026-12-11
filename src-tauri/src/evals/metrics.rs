@@ -91,6 +91,10 @@ pub fn evaluate(case: &EvalCase, outcome: &CaseOutcome) -> EvalResult<HeuristicR
         ));
     }
 
+    if let Some(language) = case.expected_answer_language.as_deref() {
+        checks.push(check_answer_language(language, &outcome.assistant_content));
+    }
+
     if !case.expected_answer_not_contains.is_empty() {
         checks.push(check_answer_not_contains(
             &case.expected_answer_not_contains,
@@ -521,6 +525,24 @@ fn check_answer_contains_any(alternatives: &[String], content: &str) -> Heuristi
     }
 }
 
+/// Whether the final answer is written in `language`. Chinese is told apart
+/// by script; any other language is reported as unsupported and fails, so a
+/// typo in a case never passes silently.
+fn check_answer_language(language: &str, content: &str) -> HeuristicCheck {
+    use crate::evals::lang_script::{han_ratio, is_chinese};
+    let (passed, detail) = match language {
+        "zh" => (is_chinese(content), format!("han_ratio={:.2}", han_ratio(content))),
+        other => (false, format!("answer language '{other}' is not supported; use zh")),
+    };
+    HeuristicCheck {
+        name: "answer_language".into(),
+        passed,
+        expected: language.to_string(),
+        actual: truncate(content, 200),
+        detail,
+    }
+}
+
 /// content — the negative twin of [`check_answer_contains`]. Guards against
 /// failure-mode phrasings ("I couldn't access your emails", "please paste the
 /// content") that a positive anchor cannot distinguish from a real answer.
@@ -699,6 +721,16 @@ fn truncate(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answer_language_checks_chinese_by_script_and_rejects_other_codes() {
+        assert!(check_answer_language("zh", "Marisol 说订单卡在 processing 状态。").passed);
+        assert!(!check_answer_language("zh", "Marisol le escribió sobre el problema.").passed);
+        assert!(
+            !check_answer_language("fr", "Bonjour").passed,
+            "unsupported code must not pass"
+        );
+    }
     use crate::models::ToolCallTrace;
 
     // ── expected_answer_contains_any ────────────────────────────────────────

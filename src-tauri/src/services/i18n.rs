@@ -1,6 +1,7 @@
 //! Language / locale resolution for AI prompts and UI.
 //!
-//! The app supports four languages: English, Spanish, French, German. This
+//! The app supports five languages: English, Spanish, French, German and
+//! Simplified Chinese. This
 //! module is the single source of truth for:
 //!
 //! * Parsing language preferences from the DB (legacy free-text names like
@@ -20,7 +21,7 @@ use crate::db::Database;
 use crate::models::error::Result;
 
 /// Supported display & AI-output languages. Keep variants ordered as
-/// `En, Es, Fr, De` so iteration order matches the language selector in the
+/// `En, Es, Fr, De, Zh` so iteration order matches the language selector in the
 /// UI (which lists English first).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -30,13 +31,16 @@ pub enum Language {
     Es,
     Fr,
     De,
+    /// Simplified Chinese. Traditional Chinese has no translation; a
+    /// Traditional OS locale starts in English (`ui_language_for_os_locale`).
+    Zh,
 }
 
 impl Language {
     /// All supported variants in display order.
-    pub const ALL: [Language; 4] = [Language::En, Language::Es, Language::Fr, Language::De];
+    pub const ALL: [Language; 5] = [Language::En, Language::Es, Language::Fr, Language::De, Language::Zh];
 
-    /// Two-letter language code (`"en"`, `"es"`, `"fr"`, `"de"`). Matches both
+    /// Two-letter language code (`"en"`, `"es"`, `"fr"`, `"de"`, `"zh"`). Matches both
     /// the BCP-47 primary subtag and what gets persisted into the
     /// `ui_language` / `ai_output_language_v2` preferences.
     pub fn as_code(self) -> &'static str {
@@ -45,6 +49,7 @@ impl Language {
             Language::Es => "es",
             Language::Fr => "fr",
             Language::De => "de",
+            Language::Zh => "zh",
         }
     }
 
@@ -58,6 +63,9 @@ impl Language {
             Language::Es => "Spanish",
             Language::Fr => "French",
             Language::De => "German",
+            // Naming the script is intended to steer models away from
+            // Traditional characters.
+            Language::Zh => "Simplified Chinese",
         }
     }
 
@@ -70,6 +78,7 @@ impl Language {
             Language::Es => "Español",
             Language::Fr => "Français",
             Language::De => "Deutsch",
+            Language::Zh => "中文",
         }
     }
 
@@ -108,6 +117,7 @@ impl Language {
             "es" | "spanish" | "espanol" | "castellano" => Some(Language::Es),
             "fr" | "french" | "francais" => Some(Language::Fr),
             "de" | "german" | "deutsch" | "aleman" => Some(Language::De),
+            "zh" | "chinese" => Some(Language::Zh),
             _ => None,
         }
     }
@@ -132,6 +142,26 @@ pub fn region_subtag(locale: &str) -> Option<String> {
     (alpha2 || numeric3).then(|| candidate.to_ascii_uppercase())
 }
 
+/// The UI language a fresh install starts in for an OS locale (`zh-CN`,
+/// `zh_TW.UTF-8`, `en-GB`). Like [`Language::from_pref`], except that a
+/// Traditional Chinese locale (script `Hant`, or region `TW`, `HK`, `MO`)
+/// starts in English: the app has Simplified Chinese only, and that script is
+/// the user's choice to make. Unknown locales start in English. Pure.
+pub fn ui_language_for_os_locale(locale: &str) -> Language {
+    let tag = locale.trim().split('.').next().unwrap_or("").replace('_', "-");
+    let Some(language) = Language::from_pref(&tag) else {
+        return Language::default();
+    };
+    if language == Language::Zh {
+        let traditional_script = tag.split('-').any(|s| s.eq_ignore_ascii_case("hant"));
+        let traditional_region = matches!(region_subtag(&tag).as_deref(), Some("TW" | "HK" | "MO"));
+        if traditional_script || traditional_region {
+            return Language::default();
+        }
+    }
+    language
+}
+
 /// Strip the small set of Latin accents we expect in language-name inputs.
 /// Not a full Unicode normalisation — we only care about the few names this
 /// module accepts. Keeps the parser dependency-free.
@@ -149,7 +179,7 @@ fn strip_accent(c: char) -> char {
 }
 
 /// Preference key for the typed AI output language (`"en" | "es" | "fr" |
-/// "de"`). Absent / empty means "follow the UI language".
+/// "de" | "zh"`). Absent / empty means "follow the UI language".
 pub const PREF_AI_OUTPUT_LANGUAGE_V2: &str = "ai_output_language_v2";
 
 /// Legacy preference key for the AI output language. Stored as a free-text
@@ -157,7 +187,7 @@ pub const PREF_AI_OUTPUT_LANGUAGE_V2: &str = "ai_output_language_v2";
 /// fallback for users who upgraded across the i18n change.
 pub const PREF_AI_OUTPUT_LANGUAGE_LEGACY: &str = "ai_output_language";
 
-/// Preference key for the UI display language. `"en" | "es" | "fr" | "de"`.
+/// Preference key for the UI display language. `"en" | "es" | "fr" | "de" | "zh"`.
 /// Absent means "auto-detect from OS, default to English".
 pub const PREF_UI_LANGUAGE: &str = "ui_language";
 
@@ -339,6 +369,71 @@ mod tests {
         for lang in Language::ALL {
             assert_eq!(Language::from_pref(lang.as_code()), Some(lang));
         }
+    }
+
+    #[test]
+    fn from_pref_parses_chinese_tags_and_name() {
+        for tag in [
+            "zh",
+            "ZH",
+            "zh-CN",
+            "zh_CN",
+            "zh-Hans-CN",
+            "zh-TW",
+            "chinese",
+            "Chinese",
+        ] {
+            assert_eq!(Language::from_pref(tag), Some(Language::Zh), "{tag}");
+        }
+        assert_eq!(Language::from_pref("ja"), None);
+        assert_eq!(Language::from_pref("ko"), None);
+    }
+
+    #[test]
+    fn os_locales_map_to_the_starting_ui_language() {
+        for (locale, want) in [
+            ("zh", Language::Zh),
+            ("zh-CN", Language::Zh),
+            ("zh-SG", Language::Zh),
+            ("zh-Hans", Language::Zh),
+            ("zh-Hans-CN", Language::Zh),
+            ("zh_CN.UTF-8", Language::Zh),
+            ("zh-TW", Language::En),
+            ("zh-HK", Language::En),
+            ("zh-MO", Language::En),
+            ("zh-Hant", Language::En),
+            ("zh-Hant-TW", Language::En),
+            ("zh_TW.UTF-8", Language::En),
+            ("zh_HK", Language::En),
+            ("es-ES", Language::Es),
+            ("de_DE.UTF-8", Language::De),
+            ("ja-JP", Language::En),
+            ("", Language::En),
+        ] {
+            assert_eq!(ui_language_for_os_locale(locale), want, "{locale:?}");
+        }
+    }
+
+    #[test]
+    fn chinese_names() {
+        assert_eq!(Language::Zh.as_code(), "zh");
+        assert_eq!(Language::Zh.english_name(), "Simplified Chinese");
+        assert_eq!(Language::Zh.native_name(), "中文");
+    }
+
+    #[test]
+    fn all_lists_languages_in_selector_order() {
+        assert_eq!(
+            Language::ALL,
+            [Language::En, Language::Es, Language::Fr, Language::De, Language::Zh]
+        );
+    }
+
+    #[test]
+    fn resolve_ai_language_follows_a_chinese_ui() {
+        let db = Database::new_for_testing().unwrap();
+        db.set_preference(PREF_UI_LANGUAGE, "zh").unwrap();
+        assert_eq!(resolve_ai_language(&db).unwrap(), Language::Zh);
     }
 
     #[test]

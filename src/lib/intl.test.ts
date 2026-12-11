@@ -105,6 +105,14 @@ describe('formattingLocale', () => {
   it('is the UI language alone when the system names no region', () => {
     expect(formattingLocale('en', null)).toBe('en');
   });
+
+  it('keeps Chinese in Simplified script whatever the region', () => {
+    // `zh-TW` would write weekdays and AM/PM in Traditional characters.
+    expect(formattingLocale('zh', 'TW')).toBe('zh-Hans-TW');
+    expect(formattingLocale('zh', 'CN')).toBe('zh-Hans-CN');
+    expect(formattingLocale('zh', null)).toBe('zh-Hans');
+    expect(formattingLocale('en', 'GB')).toBe('en-GB');
+  });
 });
 
 describe('formatReceptionTime', () => {

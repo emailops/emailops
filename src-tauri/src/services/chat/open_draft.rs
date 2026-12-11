@@ -61,6 +61,7 @@ pub(super) fn draft_too_long_reply(lang: Language) -> String {
         Language::De => {
             "Dein Entwurf ist zu lang für das aktuelle Modell. Versuche ein Modell mit größerem Kontext.".into()
         }
+        Language::Zh => "你的草稿超出了当前模型能处理的长度。请换用上下文更长的模型。".into(),
     }
 }
 
@@ -145,10 +146,7 @@ mod tests {
 
     #[test]
     fn the_too_long_reply_exists_in_every_app_language() {
-        let replies: Vec<String> = [Language::En, Language::Es, Language::Fr, Language::De]
-            .into_iter()
-            .map(draft_too_long_reply)
-            .collect();
+        let replies: Vec<String> = Language::ALL.into_iter().map(draft_too_long_reply).collect();
         assert!(replies[1].contains("demasiado largo"), "{}", replies[1]);
         for (i, reply) in replies.iter().enumerate() {
             assert!(!reply.is_empty());
