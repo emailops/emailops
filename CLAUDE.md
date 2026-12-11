@@ -41,11 +41,11 @@ When you do need to run something the Makefile does not cover, prefer extending 
 
 ## Worktrees and Shared State
 
-Agent work runs in worktrees under `.claude/worktrees/<name>`, one branch and one agent per checkout. Checkouts share more than git objects:
+Agent work runs in linked worktrees (`.claude/worktrees/<name>`, `.claude/deskhand-worktrees/<task>`), one branch and one agent per checkout. Checkouts share more than git objects:
 
 - **Demo DB.** `make cli-eval`, `make demo` and `make verify` use the checkout's `.emailops-demo-data/`; when a worktree links it to the main checkout's, every checkout shares one demo DB. `scripts/ensure_demo_db.sh` rebuilds it only when the generator or the migrations change. A branch that adds a migration upgrades the shared DB and older branches then refuse it — rebuild it with `make demo-db` from the branch you are running.
 - **Build target.** `src-tauri/target` is a symlink into `/Volumes/Build` (`scripts/build_target.sh`), and a worktree may point at main's warm target. Free space with `make clean` or `make disk-clean`; never `cargo clean` or `rm -rf` what a worktree's target points to — it may be main's cache.
-- **Fresh worktrees** lack the bundled model (`src-tauri/resources/models/*.gguf`; `cargo test` and clippy fail on the missing resource path — run `make fetch-bundled-models` or link main's) and `node_modules` (symlink main's or `npm ci`).
+- **Fresh worktrees** lack `node_modules` and the bundled model (`src-tauri/resources/models/*.gguf`; `cargo test` and clippy fail on the missing resource path). Run `make worktree-setup` first: it links main's `node_modules` when `package-lock.json` matches (else `npm ci`), clones main's GGUF and links the build target, and does nothing on a second run.
 - **`make dev` and `make verify` never share a checkout.** They share the source tree and target, and a WebDriver build rewrites the tracked `src-tauri/gen/schemas`. Run verify from a different worktree than the developer's `make dev`.
 - **Production data dir.** A dev build pointed at it applies the branch's new migrations, and the installed release then refuses the DB until a release ships them. Ask before pointing a dev build at it.
 - **Git-local state** is shared by every worktree: the stash stack (never a bare `git stash`), `.git/info/exclude`, `.git/info/private-strings` and `.claude/settings.local.json`.
