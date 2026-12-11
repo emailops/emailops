@@ -12,6 +12,17 @@ mod embedded {
     refinery::embed_migrations!("migrations");
 }
 
+/// Highest migration version embedded in this build: the schema version
+/// `Database::new` migrates a DB up to.
+pub fn latest_migration_version() -> i64 {
+    embedded::migrations::runner()
+        .get_migrations()
+        .iter()
+        .map(|m| i64::from(m.version()))
+        .max()
+        .unwrap_or(0)
+}
+
 pub mod accounts;
 pub mod attachments;
 pub mod calendar;
@@ -530,6 +541,14 @@ impl Database {
             .run(&mut *conn)
             .map_err(|e| AppError::IoError(format!("DB migration failed: {e}")))?;
         Ok(())
+    }
+
+    /// Highest migration version applied to this DB (`refinery_schema_history`),
+    /// or `None` when none is recorded.
+    pub fn applied_schema_version(&self) -> Result<Option<i64>> {
+        Ok(self
+            .reader()
+            .query_row("SELECT MAX(version) FROM refinery_schema_history", [], |r| r.get(0))?)
     }
 
     /// Returns the write connection. Use for all INSERT / UPDATE / DELETE / DDL.
@@ -2039,5 +2058,48 @@ mod schema_parity_tests {
             .unwrap();
         let sizes = db.thread_sizes(&[("acc-a", "shared-thread")]).unwrap();
         assert_eq!(sizes.get(&("acc-a".into(), "shared-thread".into())), Some(&1));
+    }
+}
+
+#[cfg(test)]
+mod schema_version_tests {
+    use super::*;
+
+    /// Highest `V<N>__*.sql` in `src-tauri/migrations/`, read from disk: an
+    /// oracle independent of refinery's embedding.
+    fn highest_migration_file() -> i64 {
+        std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations"))
+            .expect("read migrations dir")
+            .filter_map(|e| {
+                let name = e.expect("dir entry").file_name().into_string().expect("utf-8 name");
+                name.strip_prefix('V')?.split("__").next()?.parse::<i64>().ok()
+            })
+            .max()
+            .expect("at least one migration")
+    }
+
+    #[test]
+    fn latest_migration_version_is_the_highest_migration_file() {
+        assert_eq!(latest_migration_version(), highest_migration_file());
+    }
+
+    #[test]
+    fn a_fully_migrated_db_reports_the_latest_migration_as_applied() {
+        let db = Database::new_for_testing().expect("test db");
+
+        assert_eq!(
+            db.applied_schema_version().expect("read"),
+            Some(latest_migration_version())
+        );
+    }
+
+    #[test]
+    fn an_empty_migration_history_reports_no_applied_version() {
+        let db = Database::new_for_testing().expect("test db");
+        db.connection()
+            .execute("DELETE FROM refinery_schema_history", [])
+            .expect("clear history");
+
+        assert_eq!(db.applied_schema_version().expect("read"), None);
     }
 }

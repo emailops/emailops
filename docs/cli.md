@@ -317,9 +317,16 @@ make cli-run ARGS="embed --batch 200 --json"
 ```
 
 ### `doctor`
-Report environment readiness (DB, accounts, AI config). Read-only and fast —
-loads no AI model. **Start here** to confirm the CLI is pointed at a usable
-install.
+Report environment readiness (DB schema, accounts, AI config). Read-only and
+fast — loads no AI model. **Start here** to confirm the CLI is pointed at a
+usable install.
+
+`schemaVersion` is the highest migration applied to the DB and
+`latestMigration` the highest this build ships. When the DB is behind, the app
+or a write command from this build would migrate it: doctor then leaves the
+email and account counts `null`, reports `ok: false` and says why in
+`warnings`. A DB newer than the build gets a warning too, since this build's
+app and write commands refuse it.
 
 ```bash
 make cli-fast ARGS="doctor --json"

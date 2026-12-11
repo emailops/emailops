@@ -94,6 +94,13 @@ pub(crate) fn opens_read_only(command: Option<&Command>) -> bool {
     )
 }
 
+/// Whether to resolve the working account at bootstrap. `doctor` uses none,
+/// and resolving one reads `accounts` with this build's columns, which fails on
+/// a DB a migration behind before `doctor` could report that gap.
+pub(crate) fn resolves_account(command: Option<&Command>) -> bool {
+    !matches!(command, Some(Command::Doctor))
+}
+
 /// Open the DB in `data_dir`: read-only (no migrations, no file creation) for
 /// read commands, otherwise the normal migrating open.
 pub(crate) fn open_db(data_dir: PathBuf, read_only: bool) -> Result<Database> {
@@ -151,7 +158,11 @@ impl CliSession {
         // in a ChannelEventSink per turn (see `repl`).
         crate::services::events::install(Arc::new(super::output::CliEventSink::new(style)));
 
-        let account = resolve_account(&db, cli.account.as_deref())?;
+        let account = if resolves_account(cli.command.as_ref()) {
+            resolve_account(&db, cli.account.as_deref())?
+        } else {
+            None
+        };
         let model = resolve_model(&db, cli.model.clone());
 
         Ok(Self {
@@ -447,6 +458,17 @@ mod tests {
         }
         // The REPL can run any command, writes included.
         assert!(!opens_read_only(None));
+    }
+
+    // Resolving the account reads the `accounts` table with this build's
+    // columns; on a DB a migration behind, that fails before `doctor` could
+    // report the schema gap. `doctor` uses no account.
+    #[test]
+    fn only_doctor_skips_account_resolution() {
+        assert!(!resolves_account(Some(&Command::Doctor)));
+        assert!(resolves_account(Some(&Command::Stats)));
+        assert!(resolves_account(Some(&Command::Accounts { action: None })));
+        assert!(resolves_account(None));
     }
 
     // A CLI built from a newer branch ran `Database::new` — migrations

@@ -1,4 +1,4 @@
-.PHONY: eval-plan eval-research-mode eval-forms eval-lenses eval-classify bench-oneshot-kv report-oneshot bench-models bench-ab dev dev-fresh dev-trace demo demo-db demo-embed demo-es demo-db-es demo-embed-es check gates lint fmt test test-fast lint-fast check-fast clippy-fast cli cli-run cli-fast install-cli cli-demo cli-eval cli-bench build clean link-target disk-report disk-clean install hooks eval-index eval-all eval-junk bootstrap-mac build-mac verify-mac dist-mac build-cli-mac verify-cli-mac dist-cli-mac cask fetch-bundled-models bundled-skills security-audit-skill record-cassette list-cassette-accounts bootstrap-linux build-linux verify-linux dist-linux bootstrap-windows build-windows verify-windows dist-windows testvm-status testvm-linux testvm-windows testvm-start testvm-stop testvm-destroy docs-check docs-gen model-memory coverage coverage-rust coverage-ts mutants
+.PHONY: eval-plan eval-research-mode eval-forms eval-lenses eval-classify bench-oneshot-kv report-oneshot bench-models bench-ab dev dev-fresh dev-prod dev-trace demo demo-db demo-embed demo-es demo-db-es demo-embed-es check gates lint fmt test test-fast lint-fast check-fast clippy-fast cli cli-run cli-fast install-cli cli-demo cli-eval cli-bench build clean link-target worktree-setup disk-report disk-clean install hooks eval-index eval-all eval-junk bootstrap-mac build-mac verify-mac dist-mac build-cli-mac verify-cli-mac dist-cli-mac cask fetch-bundled-models bundled-skills security-audit-skill record-cassette list-cassette-accounts bootstrap-linux build-linux verify-linux dist-linux bootstrap-windows build-windows verify-windows dist-windows testvm-status testvm-linux testvm-windows testvm-start testvm-stop testvm-destroy docs-check docs-gen model-memory coverage coverage-rust coverage-ts mutants
 
 # ── Shell requirements ───────────────────────────────────────────────────────
 # Every recipe here assumes GNU make plus a POSIX shell: targets use `VAR=x cmd`
@@ -51,6 +51,10 @@ dev-fresh: fetch-bundled-models
 	@mkdir -p "$(EMAILOPS_DEV_FRESH_DIR)"
 	@echo "[dev-fresh] using throwaway data dir: $(EMAILOPS_DEV_FRESH_DIR)"
 	EMAILOPS_DATA_DIR="$(EMAILOPS_DEV_FRESH_DIR)" npm run tauri dev
+
+# Dev build on the real data dir; refused when this branch would migrate its DB (scripts/dev_prod.py)
+dev-prod:
+	python3 scripts/dev_prod.py
 
 # Development with tracing instrumentation enabled.
 # Optionally set PHOENIX_HOST=http://localhost:6006 in .env if you are routing
@@ -454,6 +458,10 @@ clean:
 # Point src-tauri/target at the Time Machine-excluded /Volumes/Build (no-op without it)
 link-target:
 	bash scripts/build_target.sh link
+
+# Prepare a fresh worktree: node_modules (main's when the lockfile matches), bundled GGUF, target link
+worktree-setup:
+	bash scripts/worktree_setup.sh
 
 # Free space and build output across every checkout on /Volumes/Build (read-only)
 disk-report:

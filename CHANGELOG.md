@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No unreleased changes yet.
+### Changed
+
+- **`emailops-cli doctor` shows the database schema version** next to the
+  newest migration the CLI ships (`schemaVersion` and `latestMigration` with
+  `--json`). When the database is older, doctor warns that a write command
+  would upgrade it and skips the email and account counts instead of failing
+  on them.
 
 ## [0.7.1] — 2026-12-11
 
