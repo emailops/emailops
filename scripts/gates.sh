@@ -22,9 +22,10 @@
 #                                    when none is installed) and runs no gate
 #
 # Frontend gates run under the Node major pinned in .nvmrc, found on PATH or
-# in nvm/fnm; without it they are skipped (and the run fails). In a
-# .claude/worktrees/ checkout, cargo reuses the main checkout's target dir
-# unless CARGO_TARGET_DIR is already set, to avoid a cold build.
+# in nvm/fnm; without it they are skipped (and the run fails). In a linked
+# worktree (its git dir differs from the common one, wherever it lives), cargo
+# reuses the main checkout's target dir unless CARGO_TARGET_DIR is already set,
+# to avoid a cold build.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -60,9 +61,11 @@ esac
 OUT="${2:-${TMPDIR:-/tmp}/emailops-gates/$(basename "$ROOT")}"
 mkdir -p "$OUT"
 
-# Worktrees: share the main checkout's build output.
-if [[ -z "${CARGO_TARGET_DIR:-}" && "$ROOT" == */.claude/worktrees/* ]]; then
-  main_root="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+# Linked worktrees: share the main checkout's build output.
+git_dir="$(git rev-parse --path-format=absolute --git-dir)"
+common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+if [[ -z "${CARGO_TARGET_DIR:-}" && "$git_dir" != "$common_dir" ]]; then
+  main_root="$(dirname "$common_dir")"
   if [[ -d "$main_root/src-tauri/target" ]]; then
     export CARGO_TARGET_DIR
     CARGO_TARGET_DIR="$(cd "$main_root/src-tauri/target" && pwd -P)"
