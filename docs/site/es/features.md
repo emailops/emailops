@@ -89,6 +89,14 @@ y destinatarios, sin el historial que ya muestra un mensaje anterior, junto con 
 originales (hasta 20 MB en total). Sale como un mensaje nuevo, así que no se une a las conversaciones que el
 destinatario ya tiene.
 
+<!-- claim:feat-copy-markdown -->
+**Copiar a Markdown**, en el menú **Más acciones** (⋮) de cada conversación, en la lista y en el
+panel de lectura, copia la conversación entera al portapapeles en Markdown para pegarla en otra
+aplicación: el asunto y el número de mensajes, y después un bloque por mensaje con su remitente, la
+fecha, el texto que aporta a la conversación y los nombres de sus adjuntos. **Copiar a Markdown sin
+nombres** sustituye a cada remitente y destinatario por sus iniciales, en los encabezados, el asunto
+y el texto.
+
 ## Organizar conversaciones {#organizing-conversations}
 
 <!-- claim:feat-organize-1 -->

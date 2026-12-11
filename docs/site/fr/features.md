@@ -95,6 +95,14 @@ avec son expéditeur, sa date et ses destinataires, sans l'historique qu'un mess
 montre déjà, ainsi que les pièces jointes d'origine (jusqu'à 20 Mo au total). Il part comme un nouveau message et ne
 rejoint donc pas les conversations existantes du destinataire.
 
+<!-- claim:feat-copy-markdown -->
+**Copier en Markdown**, dans le menu **Plus d'actions** (⋮) de chaque conversation, dans la liste et
+dans le volet de lecture, copie toute la conversation dans le presse-papiers en Markdown, à coller
+dans une autre application : l'objet et le nombre de messages, puis un bloc par message avec son
+expéditeur, sa date, le texte qu'il apporte à la conversation et le nom de ses pièces jointes.
+**Copier en Markdown sans noms** remplace chaque expéditeur et destinataire par ses initiales, dans
+les en-têtes, l'objet et le texte.
+
 ## Organiser les conversations {#organizing-conversations}
 
 <!-- claim:feat-organize-1 -->

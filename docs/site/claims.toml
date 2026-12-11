@@ -614,6 +614,14 @@ checks = [
   { manual = 'The forwarded draft itself (no recipients, every message of the thread under its own Forwarded message header, attachments up to 20 MB, sent as a new message) is not exercised; the quote shape is covered by src/components/EmailView/forward.test.ts.' },
 ]
 
+[feat-copy-markdown]
+checks = [
+  { app = true },
+  { tests = ['services::thread_reader::tests::markdown_has_a_title_a_count_and_one_block_per_message', 'services::thread_reader::tests::thread_markdown_lists_the_attachments_recorded_for_a_message', 'services::thread_reader::tests::a_messages_new_content_in_its_thread_leaves_out_what_it_quotes'], covers = ["puts the whole conversation on the clipboard as Markdown to paste into another app: the subject and the number of messages, then one block per message with its sender, date, the text it adds to the conversation and the names of its attachments."] },
+  { tests = ['services::thread_reader::tests::a_nameless_heading_carries_initials_and_no_address', 'services::thread_reader::tests::names_and_addresses_in_the_body_become_initials'], covers = ["replaces every sender and recipient with their initials, in the headings, the subject and the text."] },
+  { manual = 'The reading pane renders the same EmailActionsMenu as a row (src/components/EmailView/EmailView.tsx); the docs check opens only the row menu. The make verify sweep copies a thread from the row menu with and without names and reads the system clipboard.', covers = ["and in the reading pane"] },
+]
+
 [feat-smart-filters-1]
 checks = [
   { app = true },

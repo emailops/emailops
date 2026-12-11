@@ -605,19 +605,19 @@ async function afterWizard() {
   });
   await tab('Appearance');
   await claim('feat-interface-1', 'idiomas y diseño', {
-    covers: ['Split or full-width inbox layout, and a UI available in English, Spanish, French and German.'], proof: 'label',
+    covers: ['Split or full-width inbox layout, and a UI available in English, Spanish, French, German and Simplified Chinese.'], proof: 'label',
     how: 'Lee los idiomas que enumera la doc y comprueba que Ajustes → Appearance ofrece cada uno (con su nombre nativo) y los dos diseños. Cambiar de idioma no se prueba para no dejar la instancia en otro idioma.',
   }, async ({ doc }) => {
-    const native = { English: 'English', Spanish: 'Español', French: 'Français', German: 'Deutsch' };
+    const native = { English: 'English', Spanish: 'Español', French: 'Français', German: 'Deutsch', 'Simplified Chinese': '中文' };
     const langs = doc.match(/available in ([^.]+)\./)[1].split(/, | and /).map((l) => native[l] || l);
     const want = [...langs, 'Split view', 'Full-width list'].filter((l) => !plainTabs.includes(l));
     return ok(!want.length, `${langs.join(', ')} y los dos diseños`, `falta: ${want.join(', ')}`);
   });
   await claim('start-inbox-layout-1', 'Settings → Appearance', {
-    covers: ['Change both whenever you like in Settings → Appearance, along with the interface language (English, Spanish, French, German).'],
+    covers: ['Change both whenever you like in Settings → Appearance, along with the interface language (English, Spanish, French, German, Simplified Chinese).'],
     how: 'Abre Ajustes → Appearance y comprueba que están allí el diseño de la bandeja, el tema y «Display language» con los idiomas que enumera la doc.',
   }, async ({ doc }) => {
-    const native = { English: 'English', Spanish: 'Español', French: 'Français', German: 'Deutsch' };
+    const native = { English: 'English', Spanish: 'Español', French: 'Français', German: 'Deutsch', 'Simplified Chinese': '中文' };
     const langs = doc.match(/interface language \(([^)]+)\)/)[1].split(', ').map((l) => native[l] || l);
     const good = /Display language/.test(plainTabs) && langs.every((l) => plainTabs.includes(l)) && plainTabs.includes('Split view') && /Theme/.test(plainTabs);
     return ok(good, 'Appearance tiene diseño, tema e idioma de la interfaz', 'Appearance no tiene el diseño, el tema o el idioma de la interfaz');
@@ -695,7 +695,9 @@ async function afterWizard() {
   }, async ({ doc }) => {
     const keep = doc.number(/keeping the newest (\w+); restore/);
     const copies = await filesIn(path.join(DATA_DIR, 'local-backups'), /^local-.*\.db$/);
-    // The section lists the copies when it opens: reopen it to see the new one.
+    // The section lists the copies when it opens: close the dialog and reopen it to see the new
+    // one. Clicking its tab while it is already open keeps the list it loaded before the copy.
+    await closeSettings();
     const shown = await tab('Data & Backups');
     const state = await js(() => ({
       daily: document.querySelector('[data-testid="backup-local-daily"]')?.getAttribute('aria-checked'),

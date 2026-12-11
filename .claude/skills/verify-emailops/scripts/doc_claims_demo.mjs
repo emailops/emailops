@@ -697,6 +697,18 @@ export default (h) => async function demoCases() {
       `faltan en el menú: ${inMenu.join(', ') || '—'}; en el panel: ${inPane.join(', ') || '—'} (títulos: ${paneTitles.join(', ')}); botón «${more}»: ${moreOk}`);
   });
 
+  await claim('feat-copy-markdown', 'menú de la fila', {
+    covers: ["Copy to Markdown, in a conversation's More actions (⋮) menu in the list", 'Copy to Markdown without names'],
+    proof: 'label',
+    how: 'Abre el menú ⋮ («More actions») de una fila de la bandeja demo y comprueba que ofrece las dos entradas de copia que nombra la doc.',
+  }, async () => {
+    const [copy, more, nameless] = bold('feat-copy-markdown');
+    const missing = [copy, nameless].filter((l) => !rowMenuItems.includes(l));
+    const moreOk = await js((l) => !!document.querySelector(`[aria-label="${l}"]`), more);
+    return ok(!missing.length && moreOk, `el menú «${more}» de la fila ofrece ${copy} y ${nameless}`,
+      `faltan en el menú: ${missing.join(', ') || '—'} (menú: ${rowMenuItems.join(', ')}); botón «${more}»: ${moreOk}`);
+  });
+
   // Starred and Archive views.
   await view('All accounts');
   await sidebar('Starred');

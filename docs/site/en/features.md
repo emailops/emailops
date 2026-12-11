@@ -86,6 +86,13 @@ an earlier message already shows, together with the original attachments (up to 
 total).
 It goes out as a new message, so it does not join the recipient's existing conversations.
 
+<!-- claim:feat-copy-markdown -->
+**Copy to Markdown**, in a conversation's **More actions** (⋮) menu in the list and in the reading
+pane, puts the whole conversation on the clipboard as Markdown to paste into another app: the
+subject and the number of messages, then one block per message with its sender, date, the text it
+adds to the conversation and the names of its attachments. **Copy to Markdown without names**
+replaces every sender and recipient with their initials, in the headings, the subject and the text.
+
 ## Organizing conversations {#organizing-conversations}
 
 <!-- claim:feat-organize-1 -->

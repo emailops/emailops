@@ -93,6 +93,14 @@ Empfängern, ohne den Verlauf, den eine frühere Nachricht schon zeigt, dazu die
 Anhänge (bis zu 20 MB insgesamt). Sie wird als neue Nachricht gesendet und landet daher nicht
 in bestehenden Unterhaltungen des Empfängers.
 
+<!-- claim:feat-copy-markdown -->
+**Als Markdown kopieren** im Menü **Weitere Aktionen** (⋮) jeder Konversation, in der Liste und in
+der Leseansicht, legt die ganze Konversation als Markdown in die Zwischenablage, zum Einfügen in
+eine andere App: Betreff und Anzahl der Nachrichten, dann ein Block pro Nachricht mit Absender,
+Datum, dem Text, den sie zur Konversation beiträgt, und den Namen ihrer Anhänge. **Als Markdown ohne
+Namen kopieren** ersetzt jeden Absender und Empfänger durch seine Initialen, in den Überschriften, im
+Betreff und im Text.
+
 ## Konversationen organisieren {#organizing-conversations}
 
 <!-- claim:feat-organize-1 -->
