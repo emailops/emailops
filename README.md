@@ -6,6 +6,8 @@ Privacy-first, Local AI-native desktop email client for macOS, Windows, and Linu
 
 [Documentation](https://getemailops.com/en/docs/) · [Subscribe to the newsletter](https://getemailops.com/en/#updates)
 
+EmailOps is developed with [bahia](https://github.com/gerodp/bahia).
+
 ## Screenshots
 
 ![EmailOps chat demo — asking a question about your inbox and getting a cited answer](.github/assets/chat_demo.gif)
