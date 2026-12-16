@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every row of the Lens, not only the loaded page, and is saved with the Lens.
 - **Lenses read attached PDFs.** A Lens now reads the text of the PDFs an
   email carries that are already on this computer, so an invoice whose amount
-  is only in the attached PDF fills its amount column. Run the backfill to
-  re-read existing rows.
+  is only in the attached PDF fills its amount column. Re-extract a row
+  (**↻**) to read an existing one again.
 
 ### Fixed
 

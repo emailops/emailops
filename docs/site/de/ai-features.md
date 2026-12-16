@@ -425,7 +425,7 @@ werden unter dem Diagramm genannt, ebenso Beträge ohne Währung. **Diagramm ent
 <!-- claim:ai-lenses-6 -->
 Eine Linse liest die E-Mail und den Text der angehängten PDFs, die bereits auf diesem Computer liegen
 (heruntergeladen oder mit der E-Mail gespeichert). So füllt auch eine Rechnung, deren Betrag nur im
-angehängten PDF steht, ihre Spalten. Bestehende Zeilen übernehmen das beim nächsten **Backfill ausführen**.
+angehängten PDF steht, ihre Spalten. Eine früher extrahierte Zeile liest **↻** am Ende der Zeile erneut.
 
 ## Skills {#skills}
 

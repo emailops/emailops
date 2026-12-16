@@ -434,7 +434,7 @@ tout comme les montants sans devise. **Retirer le graphique** le supprime.
 <!-- claim:ai-lenses-6 -->
 Un filtre dynamique lit l'e-mail et le texte des PDF joints déjà présents sur cet ordinateur
 (téléchargés, ou enregistrés avec l'e-mail) : une facture dont le montant ne figure que dans le PDF
-joint remplit quand même ses colonnes. Les lignes existantes en profitent au prochain **Lancer le retraitement**.
+joint remplit quand même ses colonnes. Pour relire une ligne extraite auparavant, utilisez **↻** au bout de la ligne.
 
 ## Skills {#skills}
 
