@@ -12,12 +12,14 @@ import { useLensStore } from '@/stores/lensStore';
 import { useLogStore } from '@/stores/logStore';
 import type { LensColumn, LensRow } from '@/types';
 
+import { LensChartPanel } from './LensChartPanel';
 import { LensConfigModal } from './LensConfigModal';
 import { LensCreateChooser } from './LensCreateChooser';
 import { LensCreateModal } from './LensCreateModal';
 import { LensRowDrawer } from './LensRowDrawer';
 import { LensRunHistoryDialog } from './LensRunHistoryDialog';
 import { EmptyState, LensTable, NoRowsState } from './LensTable';
+import { DEFAULT_CHART, filterColumns } from './lensChart';
 
 interface LensesViewProps {
   /** When non-null, focus this Lens on mount. */
@@ -55,6 +57,7 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
     setCreateChooserOpen,
     columnFilters,
     setColumnFilter,
+    setLensChart,
   } = useLensStore();
 
   // A chat fill addressed to `lens.create` opens the dialog. The modal itself
@@ -70,11 +73,8 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
   // useful chronological breakdown.
   const [groupBy, setGroupBy] = useState<string | null>('quarter');
 
-  // Columns that make sense to group by (enum or string types).
-  const groupableColumns = useMemo(
-    () => (activeLens?.schema.columns ?? []).filter((c) => c.type === 'enum' || c.type === 'string'),
-    [activeLens],
-  );
+  // Columns that make sense to group by — the ones the chart can filter on.
+  const groupableColumns = useMemo(() => filterColumns(activeLens?.schema.columns ?? []), [activeLens]);
 
   // Reset group-by to the quarter default when the active lens changes —
   // schema column keys differ between lenses but "quarter" is always valid.
@@ -114,6 +114,7 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
   const isRunning = status?.state === 'running';
   const [showHistory, setShowHistory] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
+  const [editingChart, setEditingChart] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Auto-cancel a pending delete confirmation if the user switches Lenses or
@@ -126,7 +127,17 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
 
   useEffect(() => {
     setConfirmDelete(false);
+    setEditingChart(false);
   }, [activeLensId]);
+
+  const openChart = () => {
+    if (!activeLens) return;
+    setEditingChart(true);
+    if (activeLens.chart) return;
+    setLensChart(activeLens.id, DEFAULT_CHART).catch((err) => {
+      useLogStore.getState().addLog('error', 'system', `Could not add the Lens chart: ${errorText(err)}`);
+    });
+  };
 
   // Inline rename state — click the header title to enter edit mode.
   const [renaming, setRenaming] = useState(false);
@@ -252,6 +263,15 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
               )}
               <button
                 type="button"
+                onClick={openChart}
+                className="rounded border border-gray-300 whitespace-nowrap px-3 py-1 text-xs text-gray-800 hover:bg-gray-100"
+                title={t('lenses:chart.buttonTooltip')}
+                data-testid="lens-chart-button"
+              >
+                {t('lenses:chart.button')}
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowConfig(true)}
                 className="rounded border border-gray-300 whitespace-nowrap px-3 py-1 text-xs text-gray-800 hover:bg-gray-100"
                 title={t('lenses:configTooltip')}
@@ -340,6 +360,16 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
             {showExcluded ? t('lenses:showLensRows') : t('lenses:showExcludedRows')}
           </button>
         </div>
+      )}
+
+      {activeLens?.chart && !showExcluded && (
+        <LensChartPanel
+          lens={activeLens}
+          chart={activeLens.chart}
+          rows={rows}
+          editing={editingChart}
+          onEditingChange={setEditingChart}
+        />
       )}
 
       {/* Body */}

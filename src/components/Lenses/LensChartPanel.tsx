@@ -1,0 +1,161 @@
+// The bar chart above a Lens's table: fetches the bars of the Lens's saved
+// chart, draws them, and holds the chart's settings and remove button.
+//
+// The data is asked for again whenever the table's rows change (a run ended,
+// a row was excluded or edited), the chart's settings change, or the Lens's
+// columns change (a column the chart uses may be gone: the backend then
+// refuses, and the panel shows why).
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+
+import { useFormatters } from '@/hooks/useFormatters';
+import * as api from '@/lib/api';
+import { errorText, isAppErrorPayload } from '@/lib/errors';
+import { useLensStore } from '@/stores/lensStore';
+import { useLogStore } from '@/stores/logStore';
+import type { Lens, LensChart, LensChartBucket, LensRow } from '@/types';
+
+import { LensChartBars } from './LensChartBars';
+import { LensChartEditor } from './LensChartEditor';
+import { planChartBars } from './lensChart';
+
+interface LensChartPanelProps {
+  lens: Lens;
+  /** The Lens's saved chart (`lens.chart`, known to be set). */
+  chart: LensChart;
+  /** The table's rows: a new array means the Lens's rows changed. */
+  rows: LensRow[];
+  editing: boolean;
+  onEditingChange: (editing: boolean) => void;
+}
+
+export function LensChartPanel({ lens, chart, rows, editing, onEditingChange }: LensChartPanelProps) {
+  const { t } = useTranslation(['common', 'lenses']);
+  const fmt = useFormatters();
+  const setLensChart = useLensStore((s) => s.setLensChart);
+  const columns = lens.schema.columns;
+  const [buckets, setBuckets] = useState<LensChartBucket[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fetchSeq = useRef(0);
+
+  const chartKey = JSON.stringify(chart);
+  const columnsKey = JSON.stringify(columns);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: chartKey, columnsKey and rows are refetch triggers — the backend reads the saved chart and the rows itself.
+  useEffect(() => {
+    const seq = ++fetchSeq.current;
+    api
+      .getLensChartData(lens.id)
+      .then((data) => {
+        if (seq !== fetchSeq.current) return;
+        setBuckets(data);
+        setError(null);
+      })
+      .catch((err) => {
+        if (seq !== fetchSeq.current) return;
+        setBuckets(null);
+        setError(errorText(err));
+        // A chart that no longer fits the Lens's columns is shown in the panel;
+        // anything else is a failure worth the output panel too.
+        if (!(isAppErrorPayload(err) && err.code === 'invalid_input')) {
+          useLogStore.getState().addLog('error', 'system', `Lens chart failed: ${errorText(err)}`);
+        }
+      });
+  }, [lens.id, chartKey, columnsKey, rows]);
+
+  const plan = useMemo(() => planChartBars(buckets ?? [], chart.period), [buckets, chart.period]);
+  const valueColumn = columns.find((c) => c.key === chart.valueKey);
+  const filterColumn = chart.filter ? columns.find((c) => c.key === chart.filter?.key) : undefined;
+  const uniqueColumn = columns.find((c) => c.isUniqueKey);
+
+  const formatValue = (value: number) => {
+    if (chart.aggregate === 'count') return fmt.number(value);
+    if (plan.currency) {
+      return `${fmt.number(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${plan.currency}`;
+    }
+    return fmt.number(value, { maximumFractionDigits: 2 });
+  };
+
+  const title =
+    chart.aggregate === 'sum'
+      ? t(`lenses:chart.titleSum_${chart.period}`, { column: valueColumn?.label ?? chart.valueKey ?? '' })
+      : t(`lenses:chart.titleCount_${chart.period}`);
+  const filterText = chart.filter
+    ? `${filterColumn?.label ?? chart.filter.key} = ${chart.filter.values.join(', ')}`
+    : null;
+
+  const save = (next: LensChart | null) =>
+    setLensChart(lens.id, next).catch((err) => {
+      useLogStore.getState().addLog('error', 'system', `Could not save the Lens chart: ${errorText(err)}`);
+    });
+
+  const notes = [
+    plan.otherCurrencies.rows > 0 &&
+      t('lenses:chart.otherCurrencies', {
+        count: plan.otherCurrencies.rows,
+        codes: plan.otherCurrencies.codes.join(', '),
+      }),
+    plan.withoutCurrency > 0 && t('lenses:chart.withoutCurrency', { count: plan.withoutCurrency }),
+    plan.truncated && t('lenses:chart.truncated', { count: plan.bars.length }),
+    uniqueColumn && t('lenses:chart.uniqueKey', { column: uniqueColumn.label }),
+  ].filter((n): n is string => typeof n === 'string');
+
+  return (
+    <div className="border-b border-gray-200 px-5 py-3" data-testid="lens-chart-panel">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <div className="min-w-0 text-xs text-gray-700">
+          <span className="font-medium text-gray-900">{title}</span>
+          {filterText && <span className="ml-2 text-gray-500">· {filterText}</span>}
+          {buckets && plan.bars.length > 0 && (
+            <span className="ml-2 tabular-nums text-gray-500">
+              · {t('lenses:chart.total', { value: formatValue(plan.total) })}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onEditingChange(!editing)}
+            className="rounded border border-gray-300 px-2 py-0.5 text-[11px] text-gray-800 hover:bg-gray-100"
+          >
+            {editing ? t('lenses:chart.done') : t('lenses:chart.edit')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onEditingChange(false);
+              void save(null);
+            }}
+            className="rounded border border-gray-300 px-2 py-0.5 text-[11px] text-gray-800 hover:bg-gray-100"
+          >
+            {t('lenses:chart.remove')}
+          </button>
+        </div>
+      </div>
+
+      {editing && (
+        <div className="mb-3">
+          <LensChartEditor lensId={lens.id} columns={columns} chart={chart} onChange={(next) => void save(next)} />
+        </div>
+      )}
+
+      {error ? (
+        <p className="text-xs text-red-700">{t('lenses:chart.error', { error })}</p>
+      ) : buckets === null ? (
+        <p className="text-xs text-gray-500">{t('lenses:chart.loading')}</p>
+      ) : plan.bars.length === 0 ? (
+        <p className="text-xs text-gray-500">{t('lenses:chart.empty')}</p>
+      ) : (
+        <LensChartBars bars={plan.bars} period={chart.period} formatValue={formatValue} ariaLabel={title} />
+      )}
+
+      {notes.length > 0 && !error && (
+        <ul className="mt-2 space-y-0.5 text-[11px] text-gray-500">
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

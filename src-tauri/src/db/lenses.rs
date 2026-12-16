@@ -1226,16 +1226,29 @@ fn visible_rows_cte(
 
 /// Checks that `chart` can be drawn from the Lens's columns and returns the
 /// type of the summed column. A sum needs a Number or Currency column; a
-/// filter needs a column the Lens has. Run when the chart is saved and again
+/// filter needs a text or choice column the Lens has, and a value to keep. Run when the chart is saved and again
 /// when it is read, because the columns can change in between.
 fn validate_chart(schema_cols: &[(String, LensColumnType)], chart: &LensChart) -> Result<Option<LensColumnType>> {
     let column_type = |key: &str| schema_cols.iter().find(|(k, _)| k == key).map(|(_, t)| *t);
     if let Some(filter) = &chart.filter {
-        if column_type(&filter.key).is_none() {
-            return Err(AppError::InvalidInput(format!(
-                "The chart filters on the column \"{}\", which this Lens does not have",
-                filter.key
-            )));
+        match column_type(&filter.key) {
+            None => {
+                return Err(AppError::InvalidInput(format!(
+                    "The chart filters on the column \"{}\", which this Lens does not have",
+                    filter.key
+                )))
+            }
+            Some(LensColumnType::Enum | LensColumnType::String) => {}
+            Some(_) => {
+                return Err(AppError::InvalidInput(format!(
+                    "The chart can only filter on a text or choice column, not \"{}\"",
+                    filter.key
+                )))
+            }
+        }
+        if filter.values.is_empty() && !filter.include_empty {
+            // Like an Excel filter with nothing ticked, it would keep no rows.
+            return Err(AppError::InvalidInput("The chart filter has no value to keep".into()));
         }
     }
     if chart.aggregate == ChartAggregate::Count {
@@ -2075,6 +2088,13 @@ mod chart_tests {
         }
     }
 
+    fn filtered(filter: ColumnFilter) -> LensChart {
+        LensChart {
+            filter: Some(filter),
+            ..count(ChartPeriod::Month)
+        }
+    }
+
     /// Saves `chart` on the Lens and reads its data back, the way the panel does.
     fn chart_data(db: &Database, lens_id: &str, chart: &LensChart) -> Vec<LensChartBucket> {
         db.set_lens_chart(lens_id, Some(chart)).unwrap();
@@ -2254,6 +2274,16 @@ mod chart_tests {
                 ..sum("qty")
             },
             stale_filter,
+            filtered(ColumnFilter {
+                key: "qty".into(),
+                values: vec!["2".into()],
+                include_empty: false,
+            }),
+            filtered(ColumnFilter {
+                key: "kind".into(),
+                values: vec![],
+                include_empty: false,
+            }),
         ] {
             let err = db.set_lens_chart(&lens, Some(&chart)).unwrap_err();
             assert!(matches!(err, AppError::InvalidInput(_)), "{chart:?}: {err:?}");

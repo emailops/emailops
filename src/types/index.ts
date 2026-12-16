@@ -1442,6 +1442,36 @@ export interface Lens {
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
+  /** The bar chart drawn above the table; absent or null = no chart. */
+  chart?: LensChart | null;
+}
+
+/** Mirrors `models::lens::ChartAggregate`: what each bar measures. */
+export type LensChartAggregate = 'count' | 'sum';
+
+/** Mirrors `models::lens::ChartPeriod`: how long each bar is (local time; a week starts on Monday). */
+export type LensChartPeriod = 'week' | 'month' | 'year';
+
+/** Mirrors `models::lens::LensChart`, saved with the Lens. */
+export interface LensChart {
+  aggregate: LensChartAggregate;
+  /** The `number` or `currency` column a `sum` adds up. */
+  valueKey?: string | null;
+  period: LensChartPeriod;
+  /** Only rows matching this filter count. */
+  filter?: LensColumnFilter | null;
+}
+
+/** Mirrors `models::lens::LensChartBucket`: one period (and for a currency sum, one currency). */
+export interface LensChartBucket {
+  /** First day of the period in local time, `YYYY-MM-DD`. */
+  period: string;
+  /** Upper-case currency code of a currency sum; null otherwise. */
+  currency: string | null;
+  /** The row count, or the sum. */
+  value: number;
+  /** Rows behind `value`. */
+  rows: number;
 }
 
 export interface LensSummary {

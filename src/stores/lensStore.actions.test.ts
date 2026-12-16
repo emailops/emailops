@@ -35,6 +35,7 @@ const api = vi.hoisted(() => ({
   excludeLensRow: vi.fn(),
   includeLensRow: vi.fn(),
   updateLensRowOverride: vi.fn(),
+  setLensChart: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => api);
@@ -207,6 +208,36 @@ describe('lensStore list and CRUD', () => {
     api.updateLens.mockResolvedValueOnce(lens('lens-2', 'Other'));
     await useLensStore.getState().updateLens('lens-2', {} as never);
     expect(useLensStore.getState().activeLens?.name).toBe('Renamed');
+  });
+
+  it('saves a chart on the open Lens, and leaves the open Lens alone when the user moved on', async () => {
+    const chart = { aggregate: 'count', period: 'month' } as const;
+    useLensStore.setState({ activeLensId: 'lens-1', activeLens: lens('lens-1') });
+    api.setLensChart.mockResolvedValueOnce({ ...lens('lens-1'), chart });
+    await useLensStore.getState().setLensChart('lens-1', chart);
+    expect(api.setLensChart).toHaveBeenCalledWith('lens-1', chart);
+    expect(useLensStore.getState().activeLens?.chart).toEqual(chart);
+
+    api.setLensChart.mockResolvedValueOnce({ ...lens('lens-2'), chart: null });
+    await useLensStore.getState().setLensChart('lens-2', null);
+    expect(useLensStore.getState().activeLens?.id).toBe('lens-1');
+    expect(useLensStore.getState().activeLens?.chart).toEqual(chart);
+  });
+
+  it('keeps the latest chart when an earlier save answers last', async () => {
+    const first = { aggregate: 'count', period: 'week' } as const;
+    const second = { aggregate: 'count', period: 'year' } as const;
+    useLensStore.setState({ activeLensId: 'lens-1', activeLens: lens('lens-1') });
+    const slow = deferred<Lens>();
+    api.setLensChart.mockReturnValueOnce(slow.promise);
+    api.setLensChart.mockResolvedValueOnce({ ...lens('lens-1'), chart: second });
+
+    const firstSave = useLensStore.getState().setLensChart('lens-1', first);
+    await useLensStore.getState().setLensChart('lens-1', second);
+    slow.resolve({ ...lens('lens-1'), chart: first });
+    await firstSave;
+
+    expect(useLensStore.getState().activeLens?.chart).toEqual(second);
   });
 
   it('closes the Lens being deleted, and only that one', async () => {

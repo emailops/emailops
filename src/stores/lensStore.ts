@@ -28,6 +28,7 @@ import { errorText } from '@/lib/errors';
 import type {
   CreateLensInput,
   Lens,
+  LensChart,
   LensColumnFilter,
   LensRow,
   LensRunKind,
@@ -228,6 +229,8 @@ interface LensStore extends LensState {
   updateLens: (lensId: string, input: UpdateLensInput) => Promise<Lens>;
   deleteLens: (lensId: string) => Promise<void>;
   duplicateLens: (lensId: string, newName: string) => Promise<Lens>;
+  /** Saves the Lens's bar chart (`null` removes it); the open Lens picks it up. */
+  setLensChart: (lensId: string, chart: LensChart | null) => Promise<void>;
 
   // Runs
   runLens: (lensId: string, kind?: LensRunKind) => Promise<void>;
@@ -249,6 +252,7 @@ function dispatch(set: (fn: (s: LensState) => Partial<LensState>) => void, actio
 
 let selectLensSeq = 0;
 let rowsFetchSeq = 0;
+let chartSaveSeq = 0;
 
 export const useLensStore = create<LensStore>((set, get) => ({
   ...initialLensState,
@@ -370,6 +374,16 @@ export const useLensStore = create<LensStore>((set, get) => ({
     const lens = await api.duplicateLens(lensId, newName);
     await get().refreshLenses();
     return lens;
+  },
+
+  setLensChart: async (lensId, chart) => {
+    // The editor saves on every change: an earlier save that answers last
+    // must not put its chart back over the newer one.
+    const seq = ++chartSaveSeq;
+    const lens = await api.setLensChart(lensId, chart);
+    if (seq === chartSaveSeq && get().activeLensId === lensId) {
+      dispatch(set, { type: 'UPDATE_ACTIVE_LENS', lens });
+    }
   },
 
   runLens: async (lensId, kind) => {

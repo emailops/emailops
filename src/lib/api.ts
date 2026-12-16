@@ -61,6 +61,8 @@ import type {
   JunkStats,
   JunkVerdict,
   Lens,
+  LensChart,
+  LensChartBucket,
   LensColumnFilter,
   LensColumnValueCount,
   LensPreviewRow,
@@ -2519,6 +2521,16 @@ export async function listLensRunFailures(lensId: string, runId: string): Promis
  *  first), for the Excel-style column filter. */
 export async function getLensColumnValues(lensId: string, key: string): Promise<LensColumnValueCount[]> {
   return invoke('get_lens_column_values', { lensId, key });
+}
+
+/** Saves the bar chart drawn above the Lens's table; `null` removes it. */
+export async function setLensChart(lensId: string, chart: LensChart | null): Promise<Lens> {
+  return invoke('set_lens_chart', { lensId, chart });
+}
+
+/** The bars of the Lens's saved chart, over every visible row (none without a chart). */
+export async function getLensChartData(lensId: string): Promise<LensChartBucket[]> {
+  return invoke('get_lens_chart_data', { lensId });
 }
 
 export async function updateLensRowOverride(
