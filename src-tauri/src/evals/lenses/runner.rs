@@ -51,6 +51,7 @@ pub fn lens_from_template(key: &str) -> EvalResult<Lens> {
         sort_order: 0,
         created_at: 0,
         updated_at: 0,
+        chart: None,
     })
 }
 

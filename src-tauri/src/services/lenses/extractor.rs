@@ -1143,6 +1143,7 @@ mod tests {
             sort_order: 1,
             created_at: 0,
             updated_at: 0,
+            chart: None,
         };
 
         let result = extract_email(&db, provider, &lens, "email1", None)
@@ -1205,6 +1206,7 @@ mod tests {
             sort_order: 1,
             created_at: 0,
             updated_at: 0,
+            chart: None,
         };
         (db, lens)
     }

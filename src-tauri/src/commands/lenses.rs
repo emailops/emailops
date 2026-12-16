@@ -8,9 +8,9 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::models::error::{AppError, Result};
 use crate::models::lens::{
-    ColumnFilter, ColumnValueCount, CreateLensInput, Lens, LensRowsPage, LensRunFailure, LensRunHandle,
-    LensRunHistoryEntry, LensRunKind, LensSchema, LensScope, LensStatus, LensSummary, PreviewRow, ScopeSample,
-    SortSpec, UpdateLensInput,
+    ColumnFilter, ColumnValueCount, CreateLensInput, Lens, LensChart, LensChartBucket, LensRowsPage, LensRunFailure,
+    LensRunHandle, LensRunHistoryEntry, LensRunKind, LensSchema, LensScope, LensStatus, LensSummary, PreviewRow,
+    ScopeSample, SortSpec, UpdateLensInput,
 };
 use crate::models::AppLogEvent;
 use crate::services::ai::AiService;
@@ -87,20 +87,7 @@ pub async fn delete_lens(state: State<'_, AppState>, lens_id: String) -> Result<
 
 #[tauri::command]
 pub async fn duplicate_lens(state: State<'_, AppState>, lens_id: String, new_name: String) -> Result<Lens> {
-    let existing = state.db.get_lens(&lens_id)?;
-    let input = CreateLensInput {
-        name: new_name,
-        icon: existing.icon,
-        // A duplicate is always a custom Lens — clear the template link.
-        template_key: None,
-        account_id: existing.account_id,
-        scope: existing.scope,
-        schema: existing.schema,
-        prompt_text: existing.prompt_text,
-        model_provider: existing.model_provider,
-        model_name: existing.model_name,
-    };
-    state.db.create_lens(&input)
+    state.db.duplicate_lens(&lens_id, &new_name)
 }
 
 // ── Templates ──────────────────────────────────────────────────────────────
@@ -133,6 +120,20 @@ pub async fn create_lens_from_template(
     let lens = state.db.create_lens(&input)?;
     emit_log(&app, "info", &format!("Lens '{}' created from template", lens.name));
     Ok(lens)
+}
+
+// ── Chart ──────────────────────────────────────────────────────────────────
+
+/// Saves the bar chart drawn above the Lens's table; `None` removes it.
+#[tauri::command]
+pub async fn set_lens_chart(state: State<'_, AppState>, lens_id: String, chart: Option<LensChart>) -> Result<Lens> {
+    state.db.set_lens_chart(&lens_id, chart.as_ref())
+}
+
+/// The bars of the Lens's saved chart, over every visible row.
+#[tauri::command]
+pub async fn get_lens_chart_data(state: State<'_, AppState>, lens_id: String) -> Result<Vec<LensChartBucket>> {
+    state.db.get_lens_chart_data(&lens_id)
 }
 
 // ── Rows ───────────────────────────────────────────────────────────────────
@@ -429,6 +430,7 @@ pub async fn preview_lens_extraction(
         sort_order: 0,
         created_at: 0,
         updated_at: 0,
+        chart: None,
     };
 
     let mut out = Vec::with_capacity(picks.len());
