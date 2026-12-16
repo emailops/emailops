@@ -15,7 +15,15 @@
     "src-tauri/src/db/lenses.rs::a_saved_chart_comes_back_with_the_lens_and_can_be_removed": "Comprueba que el gráfico guardado vuelve con la Lente y que se puede quitar.",
     "src-tauri/src/db/lenses.rs::saving_a_chart_on_an_unknown_lens_is_not_found": "Comprueba que guardar un gráfico en una Lente inexistente da «no encontrado».",
     "src-tauri/src/db/lenses.rs::a_duplicate_keeps_the_chart_and_drops_the_template_link": "Comprueba que duplicar una Lente copia su gráfico y no su vínculo con la plantilla.",
-    "src-tauri/src/db/lenses.rs::editing_a_lens_keeps_its_chart": "Comprueba que editar la Lente (nombre, columnas) no borra su gráfico."
+    "src-tauri/src/db/lenses.rs::editing_a_lens_keeps_its_chart": "Comprueba que editar la Lente (nombre, columnas) no borra su gráfico.",
+    "src-tauri/src/services/lenses/extractor.rs::without_attachments_the_text_is_the_body": "Comprueba que, sin adjuntos, la lente lee el cuerpo tal cual.",
+    "src-tauri/src/services/lenses/extractor.rs::a_short_body_leaves_the_rest_of_the_budget_to_the_pdf": "Comprueba que un cuerpo corto deja el resto del presupuesto de caracteres al PDF adjunto.",
+    "src-tauri/src/services/lenses/extractor.rs::a_long_body_and_a_long_pdf_split_the_budget": "Comprueba que un cuerpo y un PDF largos se reparten el presupuesto a partes iguales.",
+    "src-tauri/src/services/lenses/extractor.rs::each_attachment_is_headed_by_its_file_name_after_the_body": "Comprueba que el texto de cada adjunto va tras el cuerpo con una línea que nombra el fichero.",
+    "src-tauri/src/services/lenses/extractor.rs::a_lens_reads_the_text_of_a_pdf_the_email_carries": "Comprueba que la lente envía al modelo el texto de un PDF guardado con el correo (IMAP).",
+    "src-tauri/src/services/lenses/extractor.rs::a_lens_reads_a_pdf_downloaded_to_the_data_dir": "Comprueba que la lente lee el texto de un PDF descargado en la carpeta de datos.",
+    "src-tauri/src/services/lenses/extractor.rs::a_pdf_that_cannot_be_read_leaves_the_body_to_the_lens": "Comprueba que un PDF ilegible se omite y la lente sigue leyendo el cuerpo.",
+    "src-tauri/src/evals/lenses/metrics.rs::a_number_matches_the_amount_of_a_currency_cell": "Comprueba que en el eval de lentes un número esperado se compara con el importe de una celda de moneda."
   },
   "vitest": {
     "src/components/Lenses/lensChart.test.ts::draws every month between the first and the last with rows, empty months at zero": "Comprueba que el gráfico dibuja todos los meses entre el primero y el último con filas, los vacíos a cero.",

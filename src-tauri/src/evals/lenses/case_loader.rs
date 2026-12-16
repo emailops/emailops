@@ -30,7 +30,8 @@ pub struct LensCase {
 
     /// Expected value per column. A string matches case-insensitively on
     /// substring (a summary need not match prose exactly); `null` means the
-    /// column must come back empty; a bool or number matches exactly.
+    /// column must come back empty; a bool or number matches exactly (a
+    /// number checks the amount of a currency column).
     /// Columns not listed are not checked.
     #[serde(default)]
     pub expect: BTreeMap<String, serde_yaml::Value>,
@@ -61,6 +62,16 @@ pub struct CaseEmail {
     pub from_email: String,
     pub subject: String,
     pub body: String,
+    /// PDFs the email carries, each a one-page document showing `lines`.
+    #[serde(default)]
+    pub pdf_attachments: Vec<CasePdf>,
+}
+
+/// A synthetic PDF attachment, built when the case runs.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CasePdf {
+    pub filename: String,
+    pub lines: Vec<String>,
 }
 
 /// Load every `*.yaml` under `dir`, sorted by file name for stable report

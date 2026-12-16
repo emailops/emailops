@@ -416,6 +416,11 @@ importes en una moneda distinta de la principal se dejan fuera y se indican bajo
 igual que los importes sin moneda.
 **Quitar gráfico** lo elimina.
 
+<!-- claim:ai-lenses-6 -->
+Una lente lee el correo y el texto de los PDF adjuntos que ya están en este ordenador (descargados,
+o guardados con el correo), así que una factura cuyo importe solo está en el PDF adjunto también
+rellena sus columnas. Las filas existentes lo recogen en el siguiente **Ejecutar reproceso**.
+
 ## Skills {#skills}
 
 <!-- claim:ai-skills-1 -->

@@ -56,13 +56,13 @@ pub(crate) fn tidy_whitespace(raw: &str) -> String {
     out
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
+/// Hand-built PDFs for tests and the eval harness, which need a real PDF
+/// without a fixture file.
+#[cfg(any(test, feature = "eval"))]
+pub mod fixture {
     /// A one-page PDF whose page shows `lines` in Helvetica, one per line.
     /// Built by hand (offsets included) so the tests need no fixture file.
-    pub(crate) fn pdf_with_lines(lines: &[&str]) -> Vec<u8> {
+    pub fn pdf_with_lines(lines: &[&str]) -> Vec<u8> {
         let mut content = String::from("BT /F1 12 Tf 72 720 Td 14 TL\n");
         for line in lines {
             let escaped = line.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)");
@@ -73,7 +73,7 @@ pub(crate) mod tests {
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
-/Resources << /Font << /F1 5 0 R >> >> >>"
+    /Resources << /Font << /F1 5 0 R >> >> >>"
                 .to_string(),
             format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
@@ -98,6 +98,12 @@ pub(crate) mod tests {
         );
         pdf
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::pdf_with_lines;
+    use super::*;
 
     #[test]
     fn extracts_the_text_of_each_line() {

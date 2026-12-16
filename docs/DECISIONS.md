@@ -5474,3 +5474,17 @@ would duplicate the visible-rows rule). Storing the chart in `user_preferences` 
 column filters (not saved, change on every click). A chart library (new dependency for one
 series). Counting every email under a unique key (double counts invoices with reminders).
 
+## 2026-12-16 — Lenses read the PDFs an email carries
+
+**Decision:** The Lens extractor reads the text of each PDF attached to the email that this
+machine already holds (the downloaded file, or the bytes stored in the row for IMAP), after the
+body and under an `[Attachment: <name>]` line, inside the same untrusted-email frame. The body
+and the PDFs share the existing `lenses.max_body_chars` budget fairly: each part gets an equal
+share and a short part leaves the rest to the others, each keeping its head. A PDF without
+readable text is skipped and the body is still read.
+**Context:** Billing emails often only say "your invoice is attached"; the amount, number and dates
+are in the PDF, so a required amount column came back empty on every row.
+**Rejected:** Fetching attachments from the provider during extraction (one request per email on a
+backfill, and it fails offline). A separate budget for attachments (a bigger prompt on small
+context windows). A per-Lens switch (no case yet where reading the invoice hurts). Word documents
+(not asked for yet; `docx_text` can be added the same way).

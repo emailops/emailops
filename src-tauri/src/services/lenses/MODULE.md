@@ -5,7 +5,7 @@
 AI-extracted, schema-typed tabular views over a user's mailbox — "Lenses".
 
 - **scope.rs** — pure planner: `LensScope → Vec<email_id>` SQL evaluation. No I/O beyond a DB read. All tests in this file are unit tests against an in-memory DB.
-- **extractor.rs** — thin executor: takes a `Lens` + list of email IDs → calls AI provider → writes `lens_rows` to DB
+- **extractor.rs** — thin executor: takes a `Lens` + list of email IDs → calls AI provider → writes `lens_rows` to DB. The model reads the body plus the text of the email's PDFs held locally (`extraction_text` shares `lenses.max_body_chars` between them); it never fetches an attachment from the provider
 - **runner.rs** — orchestrates a full lens run: scope evaluation → batch extraction → status updates → abort handling
 - **templates.rs** — built-in lens templates (invoice tracker, contact summary, etc.)
 - **mod.rs** — public surface

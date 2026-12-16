@@ -605,6 +605,28 @@ pub fn plan_retroactive_apply(
 
 // --- Attachment processing during sync ---
 
+/// The bytes of an attachment this machine already holds: the downloaded
+/// file, else the bytes stored in the row (IMAP). `None` when only the
+/// provider has them.
+pub(crate) fn local_meta_bytes(db: &Database, meta: &crate::models::EmailAttachmentMeta) -> Result<Option<Vec<u8>>> {
+    if let (Some(file_path), Some(data_dir)) = (meta.file_path.as_deref(), db.db_path().parent()) {
+        // A downloaded file the user has since deleted is not an error: the
+        // other sources still have it.
+        match safe_attachment_path(data_dir, file_path) {
+            Ok(path) => {
+                return std::fs::read(&path)
+                    .map(Some)
+                    .map_err(|e| AppError::IoError(format!("Failed to read attachment {}: {e}", path.display())))
+            }
+            Err(AppError::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    db.get_attachment_inline_data(&meta.email_id, &meta.filename)?
+        .map(|inline| decode_inline_base64(&inline))
+        .transpose()
+}
+
 /// The bytes of a recorded attachment, cheapest source first: the file it was
 /// downloaded to (inside the data dir, next to the database), the copy stored
 /// inline with its row (IMAP, small Gmail parts, the copy kept of a sent
@@ -615,20 +637,8 @@ pub async fn fetch_meta_bytes(
     meta: &crate::models::EmailAttachmentMeta,
     app: Option<AppHandle>,
 ) -> Result<Vec<u8>> {
-    if let (Some(file_path), Some(data_dir)) = (meta.file_path.as_deref(), db.db_path().parent()) {
-        // A downloaded file the user has since deleted is not an error: the
-        // other sources still have it.
-        match safe_attachment_path(data_dir, file_path) {
-            Ok(path) => {
-                return std::fs::read(&path)
-                    .map_err(|e| AppError::IoError(format!("Failed to read attachment {}: {e}", path.display())))
-            }
-            Err(AppError::NotFound(_)) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    if let Some(inline) = db.get_attachment_inline_data(&meta.email_id, &meta.filename)? {
-        return decode_inline_base64(&inline);
+    if let Some(bytes) = local_meta_bytes(db, meta)? {
+        return Ok(bytes);
     }
     let account = db
         .get_account(&meta.account_id)?

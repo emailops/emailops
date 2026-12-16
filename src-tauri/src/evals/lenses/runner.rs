@@ -78,9 +78,35 @@ fn case_email(case: &LensCase, account_id: &str) -> Email {
         is_sent: false,
         is_starred: false,
         size_bytes: None,
-        has_attachments: None,
+        has_attachments: Some(!case.email.pdf_attachments.is_empty()),
         headers: None,
     }
+}
+
+/// Store the case's PDFs on `email`, their bytes in the row as IMAP keeps
+/// them, so the extractor reads them without a provider.
+fn attach_pdfs(db: &Database, case: &LensCase, email: &Email) -> EvalResult<()> {
+    use base64::Engine;
+    let metas: Vec<_> = case
+        .email
+        .pdf_attachments
+        .iter()
+        .map(|pdf| {
+            let lines: Vec<&str> = pdf.lines.iter().map(String::as_str).collect();
+            let bytes = crate::services::pdf_text::fixture::pdf_with_lines(&lines);
+            (
+                email.id.clone(),
+                email.account_id.clone(),
+                format!("INLINE::{}", pdf.filename),
+                pdf.filename.clone(),
+                "application/pdf".to_string(),
+                bytes.len() as i64,
+                Some(base64::engine::general_purpose::STANDARD.encode(&bytes)),
+            )
+        })
+        .collect();
+    db.insert_email_attachment_metas_batch(&metas)?;
+    Ok(())
 }
 
 /// The email as the extractor receives it, for the report's "question" block.
@@ -188,6 +214,7 @@ pub async fn run(cfg: LensRunnerConfig) -> EvalResult<JsonRunReport> {
         }
         let email = case_email(case, &account_id);
         db.insert_email(&email)?;
+        attach_pdfs(&db, case, &email)?;
 
         let in_scope = scope::evaluate(&db, &lens.scope)?.contains(&email.id);
         let started = Instant::now();

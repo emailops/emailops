@@ -422,6 +422,11 @@ bestimmten Wert hat. Es umfasst alle Zeilen der Linse, nicht nur die in der Tabe
 wird mit der Linse gespeichert. Beträge in einer anderen als der Hauptwährung bleiben außen vor und
 werden unter dem Diagramm genannt, ebenso Beträge ohne Währung. **Diagramm entfernen** entfernt es.
 
+<!-- claim:ai-lenses-6 -->
+Eine Linse liest die E-Mail und den Text der angehängten PDFs, die bereits auf diesem Computer liegen
+(heruntergeladen oder mit der E-Mail gespeichert). So füllt auch eine Rechnung, deren Betrag nur im
+angehängten PDF steht, ihre Spalten. Bestehende Zeilen übernehmen das beim nächsten **Backfill ausführen**.
+
 ## Skills {#skills}
 
 <!-- claim:ai-skills-1 -->

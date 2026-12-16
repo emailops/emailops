@@ -49,7 +49,8 @@ fn value_matches(expected: &serde_yaml::Value, actual: &serde_json::Value) -> bo
             .as_str()
             .is_some_and(|got| got.to_lowercase().contains(&want.to_lowercase())),
         Y::Bool(want) => actual.as_bool() == Some(*want),
-        Y::Number(want) => match (want.as_f64(), actual.as_f64()) {
+        // A currency cell is `{amount, currency}`: a number checks its amount.
+        Y::Number(want) => match (want.as_f64(), actual.get("amount").unwrap_or(actual).as_f64()) {
             (Some(w), Some(a)) => (w - a).abs() < 1e-9,
             _ => false,
         },
@@ -221,6 +222,15 @@ mod tests {
         let c = case("  summary: presupuesto\n", None);
         let row = json!({"summary": "Piden un Presupuesto para la auditoría"});
         assert!(evaluate(&c, Some(&row), true).passed);
+    }
+
+    #[test]
+    fn a_number_matches_the_amount_of_a_currency_cell() {
+        let c = case("  amount: 1250\n", None);
+        let row = json!({"amount": {"amount": 1250.0, "currency": "EUR"}});
+        assert!(evaluate(&c, Some(&row), true).passed);
+        let r = evaluate(&c, Some(&json!({"amount": {"amount": 125.0, "currency": "EUR"}})), true);
+        assert_eq!(failed(&r), vec!["amount"]);
     }
 
     #[test]

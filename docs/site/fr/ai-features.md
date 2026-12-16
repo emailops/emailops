@@ -431,6 +431,11 @@ dans le tableau, et il est enregistré avec lui. Les montants dans une autre dev
 sont laissés de côté et indiqués sous le graphique,
 tout comme les montants sans devise. **Retirer le graphique** le supprime.
 
+<!-- claim:ai-lenses-6 -->
+Un filtre dynamique lit l'e-mail et le texte des PDF joints déjà présents sur cet ordinateur
+(téléchargés, ou enregistrés avec l'e-mail) : une facture dont le montant ne figure que dans le PDF
+joint remplit quand même ses colonnes. Les lignes existantes en profitent au prochain **Lancer le retraitement**.
+
 ## Skills {#skills}
 
 <!-- claim:ai-skills-1 -->

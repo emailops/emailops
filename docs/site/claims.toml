@@ -1456,6 +1456,13 @@ checks = [
   { manual = 'The Chart button, the bars and the notes under them (other currencies, no currency) are covered by src/components/Lenses/LensChartPanel.test.tsx, LensChartEditor.test.tsx and lensChart.test.ts (vitest); no docClaim case drives them yet.', covers = ['**Chart** draws a bar chart above the table'] },
 ]
 
+[ai-lenses-6]
+checks = [
+  { tests = ['services::lenses::extractor::tests::a_lens_reads_the_text_of_a_pdf_the_email_carries', 'services::lenses::extractor::tests::a_lens_reads_a_pdf_downloaded_to_the_data_dir'], covers = ['A Lens reads the email and the text of the PDFs attached to it that are already on this computer (downloaded, or stored with the email)'] },
+  { tests = ['services::lenses::extractor::tests::a_short_body_leaves_the_rest_of_the_budget_to_the_pdf'], covers = ['so an invoice whose amount is only in the attached PDF still fills its columns.'] },
+  { manual = 'Backfill re-extraction is the existing Run backfill path (claim ai-lenses-4); the eval case invoice_amount_only_in_the_attached_pdf (make eval-lenses) checks the amount end to end.', covers = ['Existing rows pick this up on the next **Run backfill**.'] },
+]
+
 [ai-skills-1]
 checks = [
   { tests = ['services::skills::tests::parses_name_description_and_body', 'services::skills::tests::rejects_a_name_that_does_not_match_its_folder'], covers = ["a short header with a name (the folder's name) and a description of what it does and when to use it, then the instructions in Markdown"] },

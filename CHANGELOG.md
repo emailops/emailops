@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number or currency column, optionally only the rows where a text or choice
   column has one value (for example, monthly spend on new invoices). It covers
   every row of the Lens, not only the loaded page, and is saved with the Lens.
+- **Lenses read attached PDFs.** A Lens now reads the text of the PDFs an
+  email carries that are already on this computer, so an invoice whose amount
+  is only in the attached PDF fills its amount column. Run the backfill to
+  re-read existing rows.
 
 ### Fixed
 

@@ -396,6 +396,11 @@ rows loaded in the table, and is saved with the Lens. Amounts in another currenc
 are left out and named below the chart, and so are amounts without a currency.
 **Remove chart** takes it away.
 
+<!-- claim:ai-lenses-6 -->
+A Lens reads the email and the text of the PDFs attached to it that are already on this computer
+(downloaded, or stored with the email), so an invoice whose amount is only in the attached PDF still
+fills its columns. Existing rows pick this up on the next **Run backfill**.
+
 ## Skills {#skills}
 
 <!-- claim:ai-skills-1 -->
