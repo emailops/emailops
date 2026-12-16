@@ -23,7 +23,8 @@
     "src-tauri/src/services/lenses/extractor.rs::a_lens_reads_the_text_of_a_pdf_the_email_carries": "Comprueba que la lente envía al modelo el texto de un PDF guardado con el correo (IMAP).",
     "src-tauri/src/services/lenses/extractor.rs::a_lens_reads_a_pdf_downloaded_to_the_data_dir": "Comprueba que la lente lee el texto de un PDF descargado en la carpeta de datos.",
     "src-tauri/src/services/lenses/extractor.rs::a_pdf_that_cannot_be_read_leaves_the_body_to_the_lens": "Comprueba que un PDF ilegible se omite y la lente sigue leyendo el cuerpo.",
-    "src-tauri/src/evals/lenses/metrics.rs::a_number_matches_the_amount_of_a_currency_cell": "Comprueba que en el eval de lentes un número esperado se compara con el importe de una celda de moneda."
+    "src-tauri/src/evals/lenses/metrics.rs::a_number_matches_the_amount_of_a_currency_cell": "Comprueba que en el eval de lentes un número esperado se compara con el importe de una celda de moneda.",
+    "src-tauri/src/services/attachments.rs::local_meta_bytes_reads_the_copy_an_attachment_rule_saved": "Comprueba que un adjunto guardado por una regla de adjuntos cuenta como disponible en local, así que la lente lee ese PDF."
   },
   "vitest": {
     "src/components/Lenses/lensChart.test.ts::draws every month between the first and the last with rows, empty months at zero": "Comprueba que el gráfico dibuja todos los meses entre el primero y el último con filas, los vacíos a cero.",

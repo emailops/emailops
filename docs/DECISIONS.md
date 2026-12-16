@@ -5477,7 +5477,8 @@ series). Counting every email under a unique key (double counts invoices with re
 ## 2026-12-16 — Lenses read the PDFs an email carries
 
 **Decision:** The Lens extractor reads the text of each PDF attached to the email that this
-machine already holds (the downloaded file, or the bytes stored in the row for IMAP), after the
+machine already holds (the downloaded file, the bytes stored in the row for IMAP, or the copy an
+attachment rule saved for the same email and file name), after the
 body and under an `[Attachment: <name>]` line, inside the same untrusted-email frame. The body
 and the PDFs share the existing `lenses.max_body_chars` budget fairly: each part gets an equal
 share and a short part leaves the rest to the others, each keeping its head. A PDF without

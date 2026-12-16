@@ -1458,7 +1458,7 @@ checks = [
 
 [ai-lenses-6]
 checks = [
-  { tests = ['services::lenses::extractor::tests::a_lens_reads_the_text_of_a_pdf_the_email_carries', 'services::lenses::extractor::tests::a_lens_reads_a_pdf_downloaded_to_the_data_dir'], covers = ['A Lens reads the email and the text of the PDFs attached to it that are already on this computer (downloaded, or stored with the email)'] },
+  { tests = ['services::lenses::extractor::tests::a_lens_reads_the_text_of_a_pdf_the_email_carries', 'services::lenses::extractor::tests::a_lens_reads_a_pdf_downloaded_to_the_data_dir', 'services::attachments::tests::local_meta_bytes_reads_the_copy_an_attachment_rule_saved'], covers = ['A Lens reads the email and the text of the PDFs attached to it that are already on this computer (downloaded, stored with the email, or saved by an attachment rule)'] },
   { tests = ['services::lenses::extractor::tests::a_short_body_leaves_the_rest_of_the_budget_to_the_pdf'], covers = ['so an invoice whose amount is only in the attached PDF still fills its columns.'] },
   { manual = 'The ↻ button is the existing per-row re-extract (reextract_lens_row, LensTable.tsx); a backfill skips rows that are current and not failed (completed_or_excluded_lens_email_ids). The eval case invoice_amount_only_in_the_attached_pdf (make eval-lenses) checks the amount end to end.', covers = ['To read a row extracted earlier again, use **↻** at the end of the row.'] },
 ]

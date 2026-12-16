@@ -418,7 +418,7 @@ igual que los importes sin moneda.
 
 <!-- claim:ai-lenses-6 -->
 Una lente lee el correo y el texto de los PDF adjuntos que ya están en este ordenador (descargados,
-o guardados con el correo), así que una factura cuyo importe solo está en el PDF adjunto también
+guardados con el correo o por una regla de adjuntos), así que una factura cuyo importe solo está en el PDF adjunto también
 rellena sus columnas. Para volver a leer una fila extraída antes, usa **↻** al final de la fila.
 
 ## Skills {#skills}

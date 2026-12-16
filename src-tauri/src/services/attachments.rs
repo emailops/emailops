@@ -606,25 +606,37 @@ pub fn plan_retroactive_apply(
 // --- Attachment processing during sync ---
 
 /// The bytes of an attachment this machine already holds: the downloaded
-/// file, else the bytes stored in the row (IMAP). `None` when only the
+/// file, else the bytes stored in the row (IMAP), else the copy an attachment
+/// rule saved for the same email under the same name. `None` when only the
 /// provider has them.
 pub(crate) fn local_meta_bytes(db: &Database, meta: &crate::models::EmailAttachmentMeta) -> Result<Option<Vec<u8>>> {
-    if let (Some(file_path), Some(data_dir)) = (meta.file_path.as_deref(), db.db_path().parent()) {
-        // A downloaded file the user has since deleted is not an error: the
-        // other sources still have it.
-        match safe_attachment_path(data_dir, file_path) {
-            Ok(path) => {
-                return std::fs::read(&path)
-                    .map(Some)
-                    .map_err(|e| AppError::IoError(format!("Failed to read attachment {}: {e}", path.display())))
-            }
-            Err(AppError::NotFound(_)) => {}
-            Err(e) => return Err(e),
-        }
+    if let Some(bytes) = read_local_file(db, meta.file_path.as_deref())? {
+        return Ok(Some(bytes));
     }
-    db.get_attachment_inline_data(&meta.email_id, &meta.filename)?
-        .map(|inline| decode_inline_base64(&inline))
-        .transpose()
+    if let Some(inline) = db.get_attachment_inline_data(&meta.email_id, &meta.filename)? {
+        return decode_inline_base64(&inline).map(Some);
+    }
+    let saved = db
+        .get_attachments_for_email(&meta.email_id)?
+        .into_iter()
+        .find(|a| a.filename == meta.filename);
+    read_local_file(db, saved.as_ref().map(|a| a.file_path.as_str()))
+}
+
+/// The bytes of `file_path` under the data dir. `None` without a path or
+/// when the file is gone: a downloaded file the user has since deleted is
+/// not an error, the other sources may still have it.
+fn read_local_file(db: &Database, file_path: Option<&str>) -> Result<Option<Vec<u8>>> {
+    let (Some(file_path), Some(data_dir)) = (file_path, db.db_path().parent()) else {
+        return Ok(None);
+    };
+    match safe_attachment_path(data_dir, file_path) {
+        Ok(path) => std::fs::read(&path)
+            .map(Some)
+            .map_err(|e| AppError::IoError(format!("Failed to read attachment {}: {e}", path.display()))),
+        Err(AppError::NotFound(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The bytes of a recorded attachment, cheapest source first: the file it was
@@ -2052,6 +2064,56 @@ pub(crate) mod tests {
         let bytes = fetch_meta_bytes(&db, &meta, None).await.expect("bytes from the row");
 
         assert_eq!(bytes, payload);
+    }
+
+    /// An attachment rule saves its copy in `attachments`, not in the
+    /// email's attachment row: that copy counts as held locally, so a Lens
+    /// reads it instead of skipping the PDF.
+    #[tokio::test]
+    async fn local_meta_bytes_reads_the_copy_an_attachment_rule_saved() {
+        let tmp = tempfile::tempdir().expect("tmp dir");
+        let db = Arc::new(Database::new(tmp.path().to_path_buf()).expect("db"));
+        make_account(&db, "acc1", "gmail", "me@example.com");
+        let email = make_email("acc1", "msg-1", "billing@cloud.example", "Your invoice");
+        db.insert_email(&email).expect("insert email");
+        db.insert_email_attachment_meta(&email.id, "acc1", "att-1", "invoice.pdf", "application/pdf", 9)
+            .expect("insert meta");
+        let rule = create_rule(
+            &db,
+            "acc1",
+            "Invoices",
+            Some("billing@cloud.example"),
+            None,
+            None,
+            vec![],
+            false,
+        )
+        .expect("create rule");
+        std::fs::create_dir_all(tmp.path().join("attachments")).expect("mkdir");
+        std::fs::write(tmp.path().join("attachments/invoice.pdf"), b"%PDF-1.4 x").expect("write");
+        db.insert_attachment(&Attachment {
+            id: "saved-1".into(),
+            account_id: "acc1".into(),
+            email_id: email.id.clone(),
+            rule_id: rule.id.clone(),
+            rule_name: None,
+            gmail_attachment_id: "att-1".into(),
+            filename: "invoice.pdf".into(),
+            mime_type: "application/pdf".into(),
+            file_size: 10,
+            file_path: "attachments/invoice.pdf".into(),
+            tags: vec![],
+            sender_email: "billing@cloud.example".into(),
+            subject: "Your invoice".into(),
+            email_timestamp: 0,
+            created_at: 0,
+        })
+        .expect("insert saved copy");
+        let meta = db.get_email_attachment_metas(&email.id).expect("metas").remove(0);
+
+        let bytes = local_meta_bytes(&db, &meta).expect("read");
+
+        assert_eq!(bytes.as_deref(), Some(&b"%PDF-1.4 x"[..]));
     }
 
     /// End-to-end: `process_attachments_for_email` persists an inline
