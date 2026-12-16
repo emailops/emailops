@@ -49,13 +49,14 @@ export function LensChartBars({ bars, period, formatValue, ariaLabel }: LensChar
           <div
             key={b.period}
             data-testid="lens-chart-bar"
-            className="flex h-full min-w-0 flex-1 items-end"
+            className="flex h-full min-w-0 flex-1 items-end justify-center"
             title={`${label(b.period)}: ${formatValue(b.value)}`}
             onMouseEnter={() => setHovered(i)}
           >
             {b.value > 0 && max > 0 && (
               <div
-                className={`w-full rounded-t ${hovered === i ? 'bg-blue-600' : 'bg-blue-500'}`}
+                // Capped so a chart with few periods keeps thin bars.
+                className={`w-full max-w-10 rounded-t ${hovered === i ? 'bg-blue-600' : 'bg-blue-500'}`}
                 // At least 1% so a small non-zero value stays visible next to a large one.
                 style={{ height: `${Math.max(1, (b.value / max) * 100)}%` }}
               />
@@ -65,7 +66,7 @@ export function LensChartBars({ bars, period, formatValue, ariaLabel }: LensChar
       </div>
       <div className="mt-1 flex gap-0.5 text-[10px] text-gray-500">
         {bars.map((b, i) => (
-          <div key={b.period} className="min-w-0 flex-1 overflow-visible whitespace-nowrap">
+          <div key={b.period} className="min-w-0 flex-1 overflow-visible whitespace-nowrap text-center">
             {i % labelEvery === 0 ? label(b.period) : ''}
           </div>
         ))}
