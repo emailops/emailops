@@ -388,6 +388,14 @@ three most recent ones, before you save. Changing the columns or the prompt mark
 rows as out of date, and the next **Run backfill** extracts them again, keeping the values you
 edited by hand. Long values are cut to three lines in the table; **more** shows the rest.
 
+<!-- claim:ai-lenses-5 -->
+**Chart** draws a bar chart above the table: one bar per week, month or year (month by default, in
+your local time), counting the rows or adding up a number or currency column, optionally only the
+rows where a text or choice column has one value. It covers every row of the Lens, not only the
+rows loaded in the table, and is saved with the Lens. Amounts in another currency than the main one
+are left out and named below the chart, and so are amounts without a currency.
+**Remove chart** takes it away.
+
 ## Skills {#skills}
 
 <!-- claim:ai-skills-1 -->

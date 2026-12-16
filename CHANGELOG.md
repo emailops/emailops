@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Lens charts.** **Chart** in a Lens's header draws a bar chart above the
+  table: one bar per week, month or year, counting the rows or adding up a
+  number or currency column, optionally only the rows where a text or choice
+  column has one value (for example, monthly spend on new invoices). It covers
+  every row of the Lens, not only the loaded page, and is saved with the Lens.
+
+### Fixed
+
+- **A Lens column filter read a cell emptied by hand as its extracted value.**
+  Filtering a column by its values now matches what the table shows: a cell
+  you cleared counts as empty.
+
 ### Changed
 
 - **`emailops-cli doctor` shows the database schema version** next to the

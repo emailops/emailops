@@ -422,6 +422,15 @@ les colonnes ou le prompt marque les lignes extraites comme périmées, et le pr
 extrait à nouveau en conservant les valeurs modifiées à la main. Les valeurs longues sont coupées
 à trois lignes dans le tableau ; **plus** affiche la suite.
 
+<!-- claim:ai-lenses-5 -->
+**Graphique** trace un graphique en barres au-dessus du tableau : une barre par semaine, mois ou
+année (mois par défaut, à votre heure locale), qui compte les lignes ou additionne une colonne de
+nombre ou de devise, éventuellement seulement pour les lignes où une colonne de texte ou de choix a
+une valeur donnée. Il couvre toutes les lignes du filtre dynamique, pas seulement celles chargées
+dans le tableau, et il est enregistré avec lui. Les montants dans une autre devise que la principale
+sont laissés de côté et indiqués sous le graphique,
+tout comme les montants sans devise. **Retirer le graphique** le supprime.
+
 ## Skills {#skills}
 
 <!-- claim:ai-skills-1 -->

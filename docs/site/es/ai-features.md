@@ -407,6 +407,15 @@ marca las filas extraídas como desactualizadas, y el siguiente **Ejecutar repro
 conservando los valores que editaste a mano. Los valores largos se recortan a tres líneas en la
 tabla; **más** muestra el resto.
 
+<!-- claim:ai-lenses-5 -->
+**Gráfico** dibuja un gráfico de barras encima de la tabla: una barra por semana, mes o año (mes
+por defecto, en tu hora local), que cuenta las filas o suma una columna de número o moneda,
+opcionalmente solo de las filas en las que una columna de texto u opciones tiene un valor. Abarca
+todas las filas de la lente, no solo las cargadas en la tabla, y se guarda con la lente. Los
+importes en una moneda distinta de la principal se dejan fuera y se indican bajo el gráfico,
+igual que los importes sin moneda.
+**Quitar gráfico** lo elimina.
+
 ## Skills {#skills}
 
 <!-- claim:ai-skills-1 -->

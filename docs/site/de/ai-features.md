@@ -414,6 +414,14 @@ gerade bearbeiteten Filter zutreffen, und die drei neuesten davon. Wer die Spalt
 und behält die von Hand bearbeiteten Werte. Lange Werte werden in der Tabelle auf drei Zeilen
 gekürzt; **mehr** zeigt den Rest.
 
+<!-- claim:ai-lenses-5 -->
+**Diagramm** zeichnet ein Balkendiagramm über der Tabelle: ein Balken pro Woche, Monat oder Jahr
+(standardmäßig Monat, in Ihrer Ortszeit), der die Zeilen zählt oder eine Zahlen- oder
+Währungsspalte summiert, wahlweise nur für Zeilen, in denen eine Text- oder Auswahlspalte einen
+bestimmten Wert hat. Es umfasst alle Zeilen der Linse, nicht nur die in der Tabelle geladenen, und
+wird mit der Linse gespeichert. Beträge in einer anderen als der Hauptwährung bleiben außen vor und
+werden unter dem Diagramm genannt, ebenso Beträge ohne Währung. **Diagramm entfernen** entfernt es.
+
 ## Skills {#skills}
 
 <!-- claim:ai-skills-1 -->

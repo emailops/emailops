@@ -7,6 +7,7 @@ the OS quarantine mark, and opening one whose type can run code asks first.
 ## Sub-features
 
 - `lens.create` / `lens.run` create from a template or from the chat, backfill, incremental extraction after each sync; one failing Lens does not stop the others.
+- `lens.chart` **Chart** in the Lens header adds a bar chart above the table (rows per month by default; sum of a number/currency column, week/month/year, one "column = value" filter); it survives a restart, follows exclusions and hand edits, and **Remove chart** drops it.
 - `tasks.list` extracted tasks with status.
 - `attachments.rules` rules collect files by sender / subject / filename, with suggestions.
 - `attachments.open` a stored file opens with the OS default app; a program, script, installer, shortcut or web page is refused until confirmed (`DangerousAttachmentDialog`).
@@ -45,6 +46,7 @@ Preconditions: baseline. The demo email *Corrected Larkspur Freight renewal quot
 | a Word attachment opens in the app, sanitized and paper-white; .doc/.docm still go to the OS | vitest (`lib/docxPreview`, `Attachments/DocxViewer`, `EmailView/EmailAttachments.view`, `EmailView/AttachmentTabView.render`) |
 | the chat reads an open Word document | unit (`services::docx_text`, `services::chat::open_document`) + chat eval (`demo_open_docx_table_fact`, `demo_open_docx_budget_es`) |
 | the chat's Lens tools leave out a row of deleted mail | unit (`db::lenses`) + eval (`lens_rows_leave_out_trashed_mail` in `retrieval_exclusions.yaml`) |
+| Lens chart: local-period buckets, sums with hand edits, currencies apart, filter, unique key, validation, saved with the Lens | unit on an in-memory DB (`db::lenses::chart_tests`) + vitest (`Lenses/lensChart`, `Lenses/LensChartPanel`, `Lenses/LensChartEditor`, `lensStore.actions`) |
 | Lens CRUD and runs | integration (`*lens*`, `backfill_*` — the latter are counted under Accounts by their name) |
 | attachment and Lens command arguments (`confirmed` included) | contract (`src/lib/apiContract/lenses.api.test.ts`) |
 | All accounts: scope, disabled accounts, tie order, tag filter and chips, select-all ids, download summary, account prefix, quarantine of every copy | unit (`services::attachments` `all_enabled_scope_*`, `paging_*`, `tag_filter_*`, `tags_are_unioned_*`, `attachment_ids_*`, `bulk_download_*`) |

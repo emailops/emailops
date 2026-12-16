@@ -253,9 +253,9 @@ impl Database {
 
     /// A copy of the Lens under `new_name`: same scope, columns, prompt, model
     /// and chart, no rows. A duplicate is always a custom Lens, so the
-    /// template link is cleared. The chart is written after the copy is
-    /// created; it was valid for the same columns, so that write only fails
-    /// on a database error, which is returned.
+    /// template link is cleared. The chart is copied as saved, without a new
+    /// check: the copy has the same columns, so a chart the original can no
+    /// longer draw is reported the same way on both.
     pub fn duplicate_lens(&self, lens_id: &str, new_name: &str) -> Result<Lens> {
         let existing = self.get_lens(lens_id)?;
         let copy = self.create_lens(&CreateLensInput {
@@ -269,10 +269,14 @@ impl Database {
             model_provider: existing.model_provider,
             model_name: existing.model_name,
         })?;
-        match existing.chart {
-            Some(chart) => self.set_lens_chart(&copy.id, Some(&chart)),
-            None => Ok(copy),
+        if existing.chart.is_none() {
+            return Ok(copy);
         }
+        self.connection().execute(
+            "UPDATE lenses SET chart_json = (SELECT chart_json FROM lenses WHERE id = ?1) WHERE id = ?2",
+            params![lens_id, copy.id],
+        )?;
+        self.get_lens(&copy.id)
     }
 
     pub fn delete_lens(&self, lens_id: &str) -> Result<()> {
@@ -349,11 +353,7 @@ impl Database {
             .optional()?;
         Ok(
             match schema_json.and_then(|s| serde_json::from_str::<crate::models::lens::LensSchema>(&s).ok()) {
-                Some(schema) => {
-                    let ukey = schema.columns.iter().find(|c| c.is_unique_key).map(|c| c.key.clone());
-                    let cols = schema.columns.into_iter().map(|c| (c.key, c.column_type)).collect();
-                    (ukey, cols)
-                }
+                Some(schema) => schema_cols(schema),
                 None => (None, Vec::new()),
             },
         )
@@ -509,24 +509,30 @@ impl Database {
     /// and returns the Lens. A chart that cannot be drawn from the Lens's
     /// columns is refused (see [`validate_chart`]).
     pub fn set_lens_chart(&self, lens_id: &str, chart: Option<&LensChart>) -> Result<Lens> {
-        // An unknown Lens is NotFound before any check of the chart.
-        self.get_lens(lens_id)?;
-        let (_, schema_cols) = self.lens_schema_cols(lens_id)?;
+        // Read the columns and write on one connection, so an edit of the
+        // columns cannot slip in between the check and the write.
+        let conn = self.connection();
+        let schema_json: String = conn
+            .query_row(
+                "SELECT schema_json FROM lenses WHERE id = ?1",
+                params![lens_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound(format!("Lens {lens_id} not found")))?;
         let chart_json = match chart {
             Some(chart) => {
-                validate_chart(&schema_cols, chart)?;
+                let schema: crate::models::lens::LensSchema = serde_json::from_str(&schema_json)?;
+                validate_chart(&schema_cols(schema).1, chart)?;
                 Some(serde_json::to_string(chart)?)
             }
             None => None,
         };
-        let updated = self.connection().execute(
+        conn.execute(
             "UPDATE lenses SET chart_json = ?1 WHERE id = ?2",
             params![chart_json, lens_id],
         )?;
-        if updated == 0 {
-            // Deleted between the read above and this write.
-            return Err(AppError::NotFound(format!("Lens {lens_id} not found")));
-        }
+        drop(conn);
         self.get_lens(lens_id)
     }
 
@@ -536,10 +542,11 @@ impl Database {
     /// are absent. No saved chart → empty. A chart whose columns left the
     /// schema since it was saved is `InvalidInput`, never silently widened.
     pub fn get_lens_chart_data(&self, lens_id: &str) -> Result<Vec<LensChartBucket>> {
-        let Some(chart) = self.get_lens(lens_id)?.chart else {
+        let lens = self.get_lens(lens_id)?;
+        let Some(chart) = lens.chart else {
             return Ok(Vec::new());
         };
-        let (unique_key, schema_cols) = self.lens_schema_cols(lens_id)?;
+        let (unique_key, schema_cols) = schema_cols(lens.schema);
         let value_type = validate_chart(&schema_cols, &chart)?;
 
         let period = match chart.period {
@@ -551,11 +558,7 @@ impl Database {
         let (value, currency) = match (chart.aggregate, chart.value_key.as_deref(), value_type) {
             (ChartAggregate::Sum, Some(key), Some(col_type)) => {
                 let currency = if col_type == LensColumnType::Currency {
-                    let key = key_literal(key);
-                    format!(
-                        "UPPER(NULLIF(TRIM(COALESCE(r.overrides_json -> {key} ->> 'currency', \
-                                                    r.extracted_json -> {key} ->> 'currency')), ''))"
-                    )
+                    format!("UPPER(NULLIF(TRIM({} ->> 'currency'), ''))", effective_cell_sql(key))
                 } else {
                     "NULL".to_string()
                 };
@@ -1124,6 +1127,13 @@ fn merge_json(target: &mut serde_json::Value, patch: &serde_json::Value) {
     }
 }
 
+/// The unique-key column and every column's key and type.
+fn schema_cols(schema: crate::models::lens::LensSchema) -> LensSchemaCols {
+    let ukey = schema.columns.iter().find(|c| c.is_unique_key).map(|c| c.key.clone());
+    let cols = schema.columns.into_iter().map(|c| (c.key, c.column_type)).collect();
+    (ukey, cols)
+}
+
 /// A Lens column key as a SQL string literal. Keys are free text typed by the
 /// user, so they are never spliced raw: quotes are doubled (SQLite literals
 /// have no other escapes) and the literal is used with `->`/`->>`, which read
@@ -1132,23 +1142,32 @@ fn key_literal(key: &str) -> String {
     format!("'{}'", key.replace('\'', "''"))
 }
 
-/// The value a column shows in the table, as text: a hand edit
-/// (`overrides_json`) wins over the extracted value.
-fn effective_value_sql(key: &str) -> String {
+/// The cell a column shows in the table, as JSON: a hand edit
+/// (`overrides_json`) wins over the extracted value, also when it emptied the
+/// cell (`->` gives the text `null` for a JSON null, and SQL `NULL` only for
+/// an absent key), as [`merge_json`] does for the table.
+fn effective_cell_sql(key: &str) -> String {
     let key = key_literal(key);
-    format!("CAST(COALESCE(r.overrides_json ->> {key}, r.extracted_json ->> {key}) AS TEXT)")
+    format!(
+        "(CASE WHEN r.overrides_json -> {key} IS NOT NULL THEN r.overrides_json -> {key} \
+         ELSE r.extracted_json -> {key} END)"
+    )
+}
+
+/// The value a column shows in the table, as text (`NULL` when empty).
+fn effective_value_sql(key: &str) -> String {
+    format!("CAST({} ->> '$' AS TEXT)", effective_cell_sql(key))
 }
 
 /// The value a Number or Currency column shows, as a number (a Currency's
-/// `amount`): a hand edit wins over the extracted value, and an empty cell is
-/// `NULL`. Sorting and chart sums read the same number.
+/// `amount`); an empty cell is `NULL`. Sorting and chart sums read the same
+/// number.
 fn numeric_value_sql(key: &str, col_type: LensColumnType) -> String {
-    let key = key_literal(key);
     let field = match col_type {
-        LensColumnType::Currency => format!("-> {key} ->> 'amount'"),
-        _ => format!("->> {key}"),
+        LensColumnType::Currency => "'amount'",
+        _ => "'$'",
     };
-    format!("CAST(NULLIF(COALESCE(r.overrides_json {field}, r.extracted_json {field}), '') AS REAL)")
+    format!("CAST(NULLIF({} ->> {field}, '') AS REAL)", effective_cell_sql(key))
 }
 
 /// `WITH visible AS (…)`: the rows a Lens shows, with the columns of
@@ -2004,8 +2023,9 @@ mod chart_tests {
         ChartAggregate, ChartPeriod, ColumnFilter, LensChart, LensChartBucket, LensColumn, LensColumnType,
     };
 
-    // Noon UTC on a weekday: the same calendar day in every time zone, so the
-    // local-time grouping cannot move a row to another week, month or year.
+    // Noon UTC, at least a day away from the edge of its week, month and year:
+    // from UTC-12 to UTC+11 the local-time grouping keeps every row in the
+    // same week, month and year.
     const JAN_15: i64 = 1_768_478_400; // Thu 2026-01-15
     const MAR_18: i64 = 1_773_835_200; // Wed 2026-03-18
     const MAR_20: i64 = 1_774_008_000; // Fri 2026-03-20
@@ -2170,6 +2190,94 @@ mod chart_tests {
     }
 
     #[test]
+    fn a_cell_emptied_by_hand_or_left_blank_adds_nothing() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "kept", MAR_18, serde_json::json!({"qty": 2}));
+        seed(&db, &lens, "cleared", MAR_18, serde_json::json!({"qty": 3}));
+        seed(&db, &lens, "blank", MAR_18, serde_json::json!({"qty": ""}));
+        // The table shows a cell emptied by hand as empty, not the extracted 3.
+        db.set_lens_row_override(&lens, "cleared", &serde_json::json!({"qty": null}))
+            .unwrap();
+
+        let data = chart_data(&db, &lens, &sum("qty"));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 2.0, 1)]);
+    }
+
+    #[test]
+    fn amounts_without_a_currency_are_a_bucket_of_their_own() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(
+            &db,
+            &lens,
+            "named",
+            MAR_18,
+            serde_json::json!({"amount": {"amount": 4, "currency": "EUR"}}),
+        );
+        seed(
+            &db,
+            &lens,
+            "blank",
+            MAR_18,
+            serde_json::json!({"amount": {"amount": 1, "currency": " "}}),
+        );
+        seed(
+            &db,
+            &lens,
+            "missing",
+            MAR_18,
+            serde_json::json!({"amount": {"amount": 2}}),
+        );
+
+        let data = chart_data(&db, &lens, &sum("amount"));
+
+        assert_eq!(
+            data,
+            vec![
+                bucket("2026-03-01", None, 3.0, 2),
+                bucket("2026-03-01", Some("EUR"), 4.0, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_chart_counts_more_rows_than_the_table_loads() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        for i in 0..1_005 {
+            seed(&db, &lens, &format!("e{i}"), MAR_18, serde_json::json!({}));
+        }
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Month));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1_005.0, 1_005)]);
+    }
+
+    #[test]
+    fn the_filter_reads_a_value_emptied_by_hand_as_empty() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({"kind": "invoice"}));
+        seed(&db, &lens, "b", MAR_18, serde_json::json!({"kind": "invoice"}));
+        db.set_lens_row_override(&lens, "b", &serde_json::json!({"kind": null}))
+            .unwrap();
+
+        let data = chart_data(
+            &db,
+            &lens,
+            &filtered(ColumnFilter {
+                key: "kind".into(),
+                values: vec!["invoice".into()],
+                include_empty: false,
+            }),
+        );
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
+    }
+
+    #[test]
     fn a_currency_sum_keeps_each_currency_apart() {
         let db = Database::new_for_testing().expect("test db");
         let lens = lens(&db);
@@ -2246,7 +2354,7 @@ mod chart_tests {
         seed(&db, &lens, "kept", MAR_18, serde_json::json!({}));
         seed(&db, &lens, "excluded", MAR_18, serde_json::json!({}));
         seed(&db, &lens, "deleted", MAR_18, serde_json::json!({}));
-        seed_with_status(&db, &lens, "failed", MAR_18, serde_json::json!({}), "error");
+        seed_with_status(&db, &lens, "failed", MAR_18, serde_json::json!({}), "failed");
         db.add_lens_exclusion(&lens, "excluded").unwrap();
         db.delete_email("deleted").unwrap();
 
@@ -2382,6 +2490,29 @@ mod chart_tests {
         assert_eq!(copy.chart, Some(sum("amount")));
         assert_eq!(copy.schema.columns.len(), 4);
         assert_eq!(copy.template_key, None, "a duplicate is a custom Lens");
+    }
+
+    #[test]
+    fn a_duplicate_keeps_a_chart_whose_column_left_the_schema() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        db.set_lens_chart(&lens, Some(&sum("qty"))).unwrap();
+        let mut schema = db.get_lens(&lens).unwrap().schema;
+        schema.columns.retain(|c| c.key != "qty");
+        db.update_lens(
+            &lens,
+            &crate::models::lens::UpdateLensInput {
+                schema: Some(schema),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let lenses_before = db.list_lenses().unwrap().len();
+
+        let copy = db.duplicate_lens(&lens, "Copy").expect("duplicate");
+
+        assert_eq!(copy.chart, Some(sum("qty")));
+        assert_eq!(db.list_lenses().unwrap().len(), lenses_before + 1);
     }
 
     #[test]

@@ -37,6 +37,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import * as api from '@/lib/api';
+import { useLogStore } from '@/stores/logStore';
 import type { Lens, LensChart, LensChartBucket, LensRow } from '@/types';
 import { LensChartPanel } from './LensChartPanel';
 
@@ -155,6 +156,17 @@ describe('LensChartPanel', () => {
     await render(lens({ aggregate: 'sum', valueKey: 'amount', period: 'month' }));
     expect(bars()).toHaveLength(0);
     expect(container.textContent).toContain('which this Lens does not have');
+  });
+
+  it('logs a save the backend refused', async () => {
+    const addLog = vi.spyOn(useLogStore.getState(), 'addLog');
+    vi.mocked(api.setLensChart).mockRejectedValue({ code: 'database', message: 'disk full' });
+    await render(lens(COUNT));
+    const remove = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === 'lenses:chart.remove',
+    ) as HTMLButtonElement;
+    await act(async () => remove.click());
+    expect(addLog).toHaveBeenCalledWith('error', 'system', expect.stringContaining('disk full'));
   });
 
   it('removes the chart', async () => {

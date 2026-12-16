@@ -315,15 +315,18 @@ export const useLensStore = create<LensStore>((set, get) => ({
     const id = get().activeLensId;
     if (!id) return;
     const seq = ++rowsFetchSeq;
+    const chartSeq = chartSaveSeq;
     const { sort, columnFilters, showExcluded } = get();
     try {
-      const [lens, page] = await Promise.all([
+      const [fetched, page] = await Promise.all([
         api.getLens(id),
         showExcluded
           ? api.getExcludedLensRows(id)
           : api.getLensRows(id, { sort: sort ?? undefined, filters: columnFilters }),
       ]);
       if (seq !== rowsFetchSeq || get().activeLensId !== id) return;
+      // A chart saved after this read began is newer than the one read.
+      const lens = chartSeq === chartSaveSeq ? fetched : { ...fetched, chart: get().activeLens?.chart };
       dispatch(set, { type: 'UPDATE_ACTIVE_LENS', lens });
       dispatch(set, { type: 'SET_ROWS', rows: page.rows, total: page.total });
     } catch (err) {

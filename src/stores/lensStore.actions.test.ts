@@ -224,6 +224,22 @@ describe('lensStore list and CRUD', () => {
     expect(useLensStore.getState().activeLens?.chart).toEqual(chart);
   });
 
+  it('keeps a chart saved while a refresh of the open Lens was in flight', async () => {
+    const saved = { aggregate: 'sum', valueKey: 'amount', period: 'month' } as const;
+    useLensStore.setState({ activeLensId: 'lens-1', activeLens: lens('lens-1') });
+    const staleLens = deferred<Lens>();
+    api.getLens.mockReturnValueOnce(staleLens.promise);
+    api.getLensRows.mockResolvedValueOnce({ rows: [], total: 0 });
+    api.setLensChart.mockResolvedValueOnce({ ...lens('lens-1'), chart: saved });
+
+    const refresh = useLensStore.getState().refreshActiveRows();
+    await useLensStore.getState().setLensChart('lens-1', saved);
+    staleLens.resolve({ ...lens('lens-1'), chart: null });
+    await refresh;
+
+    expect(useLensStore.getState().activeLens?.chart).toEqual(saved);
+  });
+
   it('keeps the latest chart when an earlier save answers last', async () => {
     const first = { aggregate: 'count', period: 'week' } as const;
     const second = { aggregate: 'count', period: 'year' } as const;
