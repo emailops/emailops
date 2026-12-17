@@ -85,6 +85,7 @@ import {
   isEmailListView,
   planAccountSwitchView,
   planViewChange,
+  showsReadingPane,
   viewModeToMailbox,
 } from '@/lib/viewNavigation';
 import {
@@ -915,7 +916,7 @@ function AppInner() {
   }, []);
   const listView = isEmailListView(viewMode);
   const conversationShown =
-    (listView || viewMode === 'tagboard') && (activeTab ? activeTab.type === 'thread' : selectedEmail !== null);
+    showsReadingPane(viewMode) && (activeTab ? activeTab.type === 'thread' : selectedEmail !== null);
   useGlobalShortcuts({
     listView,
     layout: inboxLayout,
@@ -1517,14 +1518,18 @@ function AppInner() {
   // Expand from a Lens: the inbox's own reader takes the open email. The
   // inbox filters reset as on any switch to the inbox, but unlike the sidebar
   // switch the email stays open, also in the full-width layout.
+  const navigateToEmail = useEmailStore((s) => s.navigateToEmail);
+  // The email may live in another account, folder or category than the inbox
+  // last shown (a Lens spans them): open the list it is in, as the
+  // Attachments view does.
   const handleExpandToInbox = useCallback(() => {
+    if (!selectedEmail) return;
     clearSearchQuery();
     clearActiveFilter();
-    setSelectedCategories(new Set<EmailCategory>(['primary']));
     setViewMode('inbox');
-  }, [clearSearchQuery, clearActiveFilter, setSelectedCategories]);
+    void navigateToEmail(selectedEmail.accountId, selectedEmail.id);
+  }, [selectedEmail, clearSearchQuery, clearActiveFilter, navigateToEmail]);
 
-  const navigateToEmail = useEmailStore((s) => s.navigateToEmail);
   const handleViewAttachmentEmail = useCallback(
     async (accountId: string, emailId: string) => {
       // The email lives in the attachment's own account, which in "All

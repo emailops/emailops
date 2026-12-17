@@ -4,6 +4,7 @@ import {
   isEmailListView,
   planAccountSwitchView,
   planViewChange,
+  showsReadingPane,
   viewModeToMailbox,
 } from './viewNavigation';
 
@@ -34,6 +35,22 @@ describe('isEmailListView', () => {
     expect(isEmailListView('chat')).toBe(false);
     expect(isEmailListView('dashboard')).toBe(false);
     expect(isEmailListView('drafts')).toBe(false);
+  });
+});
+
+describe('showsReadingPane', () => {
+  it('is true for the mail lists and the views that open an email beside them', () => {
+    expect(['inbox', 'sent', 'folder:Work', 'tagboard', 'lenses'].map((m) => showsReadingPane(m as never))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it('is false for views without a reading pane', () => {
+    expect(showsReadingPane('chat' as never)).toBe(false);
   });
 });
 
