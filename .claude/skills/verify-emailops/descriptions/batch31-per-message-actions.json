@@ -3,7 +3,13 @@
     "src-tauri/src/services/tasks/mod.rs::deleting_one_message_of_several_logs_it_but_leaves_the_thread_open": "Borrar uno de varios mensajes registra el evento pero no da la conversación por resuelta.",
     "src-tauri/src/services/tasks/mod.rs::deleting_the_last_message_resolves_the_thread": "Borrar el último mensaje vivo da la conversación por resuelta.",
     "src-tauri/src/services/tasks/mod.rs::a_thread_left_only_in_the_trash_is_resolved": "Si lo que queda está en la Papelera, la conversación queda resuelta.",
-    "src-tauri/src/services/tasks/mod.rs::a_message_re_keyed_by_the_delete_still_resolves_its_thread": "Aunque IMAP cambie el id al mover a la Papelera, los ids leídos antes resuelven la conversación."
+    "src-tauri/src/services/tasks/mod.rs::a_message_re_keyed_by_the_delete_still_resolves_its_thread": "Aunque IMAP cambie el id al mover a la Papelera, los ids leídos antes resuelven la conversación.",
+    "src-tauri/src/services/thread_reader.rs::a_messages_text_keeps_what_it_quotes": "El texto de un mensaje para reenviarlo conserva la cita del mensaje anterior.",
+    "src-tauri/src/services/thread_reader.rs::a_messages_text_leaves_out_its_stylesheet": "El texto de un mensaje HTML para reenviarlo no incluye su hoja de estilos.",
+    "src-tauri/src/services/thread_reader.rs::a_plain_text_messages_text_keeps_bracketed_addresses": "El texto de un mensaje en texto plano conserva las direcciones escritas entre < >.",
+    "src-tauri/src/services/emails/thread_actions.rs::a_copy_of_a_message_already_in_trash_is_one_to_delete_alone_locally": "Una copia de un mensaje que ya está en la Papelera se borra solo en local, para no borrarlo para siempre en Proton Mail Bridge.",
+    "src-tauri/src/services/emails/thread_actions.rs::a_message_whose_copies_are_not_in_trash_goes_there": "Un mensaje cuyas copias no están en la Papelera sí se mueve a ella.",
+    "src-tauri/src/services/emails/thread_actions.rs::a_message_without_message_id_has_no_copies": "Un mensaje sin Message-ID no se trata como copia de ningún otro."
   },
   "vitest": {
     "src/components/EmailView/composerSession.test.ts::opens a closed composer as asked, without the toggle flag": "Con el panel cerrado, pedir Responder lo abre en ese modo, alcance y mensaje.",
@@ -91,6 +97,18 @@
     "src/components/EmailView/EmailView.messageActions.test.tsx::opens a chat draft on the message it was written for": "Un borrador del chat se abre sobre el mensaje para el que se escribió.",
     "src/components/EmailView/EmailView.messageActions.test.tsx::deletes the conversation when it is the only message": "Eliminar el único mensaje elimina la conversación.",
     "src/components/EmailView/EmailView.messageActions.test.tsx::deletes only that message when others stay": "Eliminar un mensaje con otros en la conversación borra solo ese.",
-    "src/components/EmailView/EmailView.messageActions.test.tsx::hides a message waiting out its undo window": "Un mensaje pendiente de borrar no se muestra."
+    "src/components/EmailView/EmailView.messageActions.test.tsx::hides a message waiting out its undo window": "Un mensaje pendiente de borrar no se muestra.",
+    "src/components/EmailView/ReplyCompose.retarget.test.tsx::readdresses a draft restored onto another message, and moves the draft there": "Un borrador guardado como respuesta a un mensaje y reabierto en otro toma los destinatarios del nuevo y se guarda ligado a él.",
+    "src/components/EmailView/ReplyCompose.retarget.test.tsx::saves the new recipients when a saved draft switches to Reply all on the same message": "Pasar un borrador ya guardado de Responder a Responder a todos en el mismo mensaje guarda los destinatarios nuevos.",
+    "src/components/EmailView/ReplyCompose.retarget.test.tsx::names the sender of the message it answers": "La línea de alcance nombra al remitente del mensaje al que se responde.",
+    "src/components/EmailView/ReplyCompose.retarget.test.tsx::counts who a Reply all of the conversation reaches, after an edit too": "Responder a todos la conversación cuenta los destinatarios que hay en pantalla, también tras quitar uno.",
+    "src/components/EmailView/ReplyCompose.retarget.test.tsx::counts the messages a conversation forward opened with, when one leaves the thread": "Reenviar la conversación sigue contando los mensajes con los que se abrió aunque uno salga del hilo.",
+    "src/components/EmailView/EmailView.messageActions.test.tsx::stays on the message it forwards": "Un reenvío de un mensaje sigue sobre ese mensaje, sin aviso de respuesta, aunque se borre del hilo.",
+    "src/components/EmailView/EmailView.messageActions.test.tsx::reads the thread Reply-To before telling how a draft was written": "Al reabrir un borrador espera a conocer los Reply-To del hilo para saber si era Responder o Responder a todos.",
+    "src/components/EmailView/composerSession.test.ts::keeps a forward on the message it carries once that message is gone": "Un reenvío conserva como destino el mensaje que lleva aunque ya no esté en el hilo.",
+    "src/components/EmailView/composerSession.test.ts::does not keep a reply on a message that is gone": "Una respuesta cuyo mensaje desaparece pasa al último y lo avisa; solo el reenvío conserva su mensaje.",
+    "src/stores/emailStore.messageDelete.test.ts::keeps a deleted message hidden when an Undo of the conversation brings old rows back": "Deshacer el borrado de la conversación no devuelve el mensaje que ya se había borrado por separado.",
+    "src/stores/emailStore.messageDelete.test.ts::keeps a deleted message hidden when the conversation cannot be read again": "Si no se puede releer la conversación tras borrar un mensaje, este sigue oculto.",
+    "src/stores/emailStore.messageDelete.test.ts::clears the selection when no message of the conversation is left": "Si tras borrar un mensaje la conversación queda vacía, no se deja seleccionado el mensaje borrado."
   }
 }

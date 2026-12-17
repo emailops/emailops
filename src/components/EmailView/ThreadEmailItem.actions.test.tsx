@@ -6,7 +6,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key),
+    i18n: { language: 'en' },
+  }),
 }));
 vi.mock('@/lib/api', () => ({ getEmailBody: vi.fn(async () => '') }));
 vi.mock('./AiMarkupBanner', () => ({ AiMarkupBanner: () => null }));
@@ -94,8 +97,13 @@ describe('the buttons of one message', () => {
 
   it('name the message they answer', async () => {
     await mount(message(), true);
-    expect(replyButton()?.getAttribute('aria-label')).toBe('inbox:messageActions.replyAria');
-    expect(menuButton()?.getAttribute('aria-label')).toBe('inbox:messageActions.moreAria');
+    const reply = replyButton()?.getAttribute('aria-label') ?? '';
+    const more = menuButton()?.getAttribute('aria-label') ?? '';
+    expect(reply).toMatch(/^inbox:messageActions\.replyAria /);
+    expect(reply).toContain('"sender":"Bob"');
+    expect(reply).toContain('"date":');
+    expect(more).toMatch(/^inbox:messageActions\.moreAria /);
+    expect(more).toContain('"sender":"Bob"');
   });
 
   it('Reply answers this message without folding it', async () => {

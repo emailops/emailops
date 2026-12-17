@@ -113,8 +113,6 @@ export function MessageActionsMenu({ emailId, canDelete, label, onAction }: Mess
       {open &&
         pos &&
         createPortal(
-          // biome-ignore lint/a11y/noStaticElementInteractions: only stops clicks from reaching the message header
-          // biome-ignore lint/a11y/useKeyWithClickEvents: as above; the buttons inside handle the keyboard
           <div
             ref={listRef}
             onClick={(e) => e.stopPropagation()}

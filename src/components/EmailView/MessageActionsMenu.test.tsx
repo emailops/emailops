@@ -33,8 +33,6 @@ afterEach(() => {
 function render(canDelete = true) {
   act(() => {
     root.render(
-      // biome-ignore lint/a11y/noStaticElementInteractions: stands in for the message header the menu sits in
-      // biome-ignore lint/a11y/useKeyWithClickEvents: as above
       <div onClick={onParentClick}>
         <MessageActionsMenu emailId="m2" canDelete={canDelete} label="More actions" onAction={onAction} />
       </div>,
