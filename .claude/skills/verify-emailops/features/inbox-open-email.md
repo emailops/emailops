@@ -63,9 +63,12 @@ Preconditions: baseline. T4 = the first demo thread with at least 3 messages fro
 4. Delete a middle message → it leaves the thread at once and a toast *Message deleted · Undo* appears; **Undo** brings it back. Without Undo the demo's credential-less account refuses after the window: toast *Could not delete the message: …*, the message comes back.
 5. Narrow pane → with the right dock open (reading pane 180 px) the Reply buttons are icon only and nothing is clipped.
 
-Not yet driven live: the sweep has no `Inbox` step for these yet; the first live run fills in the selectors and the evidence path.
+Live run 17/12/2026 (task-292): steps 1–5 passed on *Re: Production bug: orders stuck in 'processing'* (3 messages, nothing folded behind *Show N more*; expand the two older ones by clicking their rows inside the reading pane, not every `div.border-b.cursor-pointer`, which also matches list rows). Delete → *Message deleted · Undo*, Undo brought it back and no refusal followed; left alone, the window closed into *Could not delete the message: Authentication required — please sign in again.* with the message back. Step 5 was checked by setting the message's `@container` to 300 px (`style.width`): the Reply label goes (`display: none`), the icon stays inside. Evidence in `src-tauri/reports/verify/20261217-124322/`. The sweep has no `Inbox` step for these yet.
 
 ## Gotchas
+
+- The message ⋮ closes on any scroll (capture listener), including a scroll of the thread caused by a refresh: in the 17/12 run one `wd click` on an item after `wd click` on ⋮ found the menu closed. Open it and click the item with `wd js` calls back to back.
+- The 6-second undo window is shorter than a few `wd` round trips: click Undo in the call right after Delete.
 
 - Rows are thread rows: a thread with replies shows only its latest message's subject (`Re: …`); match on sender + a subject fragment, not on the exact original subject.
 - The reading pane's exit is **Back** (`button=Back`, title "Back to inbox"), not a Close button; "Close chat panel" belongs to the chat panel.
