@@ -306,11 +306,16 @@ pub async fn delete_email(
     email_id: String,
 ) -> Result<(), AppError> {
     services::ownership::email_in_account(&state.db, &account_id, &email_id)?;
+    // Read before the delete: an IMAP delete re-keys the row into Trash.
+    let thread_id = state
+        .db
+        .get_email(&email_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Email {email_id} not found")))?
+        .thread_id;
     // Memory is logged only once the delete actually succeeded (including at
-    // the provider). `on_archived` reads the row by id, which a soft delete
-    // leaves in place, so running it afterwards still resolves thread/account.
+    // the provider).
     services::emails::delete_email(&state.db, &email_id, Some(app)).await?;
-    services::tasks::on_archived(&state.db, &email_id);
+    services::tasks::on_message_deleted(&state.db, &account_id, &thread_id, &email_id);
     Ok(())
 }
 
