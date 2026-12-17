@@ -186,6 +186,26 @@ pub fn copies_deleted_locally(messages: &[Email]) -> Vec<String> {
     local
 }
 
+/// Pure: whether `email` is a copy (same Message-ID) of a message already in
+/// Trash. Deleting it on its own then stays local: moving it to a Trash that
+/// already holds it deletes the message for good on Proton Mail Bridge
+/// ([`copies_deleted_locally`], issue #277).
+pub fn has_copy_in_trash(email: &Email, messages: &[Email]) -> bool {
+    let header = |m: &Email| {
+        m.message_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(str::to_owned)
+    };
+    let Some(h) = header(email) else {
+        return false;
+    };
+    messages
+        .iter()
+        .any(|c| c.id != email.id && c.mailbox == "trash" && header(c).as_deref() == Some(h.as_str()))
+}
+
 fn in_spam_or_trash(m: &Email) -> bool {
     m.mailbox == "spam" || m.mailbox == "trash"
 }
@@ -735,6 +755,38 @@ mod tests {
             with(message("SENT::7", 1, "sent"), |m| m.message_id = header()),
         ];
         assert_eq!(copies_deleted_locally(&thread), ids(&["a", "SENT::7"]));
+    }
+
+    #[test]
+    fn a_copy_of_a_message_already_in_trash_is_one_to_delete_alone_locally() {
+        let header = || Some("<self@example.com>".to_string());
+        let sent = with(message("SENT::7", 1, "sent"), |m| m.message_id = header());
+        let thread = [
+            with(message("TRASH::3", 1, "trash"), |m| m.message_id = header()),
+            sent.clone(),
+        ];
+        assert!(has_copy_in_trash(&sent, &thread));
+    }
+
+    #[test]
+    fn a_message_whose_copies_are_not_in_trash_goes_there() {
+        let header = || Some("<self@example.com>".to_string());
+        let sent = with(message("SENT::7", 1, "sent"), |m| m.message_id = header());
+        let thread = [
+            with(message("a", 1, "inbox"), |m| m.message_id = header()),
+            sent.clone(),
+        ];
+        assert!(!has_copy_in_trash(&sent, &thread));
+    }
+
+    #[test]
+    fn a_message_without_message_id_has_no_copies() {
+        let lone = with(message("b", 1, "inbox"), |m| m.message_id = None);
+        let thread = [
+            with(message("TRASH::3", 1, "trash"), |m| m.message_id = None),
+            lone.clone(),
+        ];
+        assert!(!has_copy_in_trash(&lone, &thread));
     }
 
     // ── executor ──────────────────────────────────────────────────────────
