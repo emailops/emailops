@@ -19,15 +19,32 @@ import { getThreadViewItems } from '@/lib/threadCollapse';
 import { buildOccurrenceSlots, getThreadSearchMatches, stepMatchIndex } from '@/lib/threadSearch';
 import { beginLeave, finishLeave } from '@/stores/autoAdvanceStore';
 import { useConversationViewStore } from '@/stores/conversationViewStore';
-import { isSnoozed, isThreadStarred, isThreadUnread, threadRefOf, useEmailStore } from '@/stores/emailStore';
+import {
+  isSnoozed,
+  isThreadStarred,
+  isThreadUnread,
+  threadRefOf,
+  useEmailStore,
+  withoutPendingMessages,
+} from '@/stores/emailStore';
 import { useLogStore } from '@/stores/logStore';
 import { useOutboxStore } from '@/stores/outboxStore';
 import { useShortcutStore } from '@/stores/shortcutStore';
 import { useTagStore } from '@/stores/tagStore';
 import type { Account, Draft, Email, EmailAttachmentMeta } from '@/types';
 import { AttachmentLightbox } from './AttachmentLightbox';
+import {
+  type ComposerRequest,
+  type ComposerScope,
+  type ComposerSession,
+  isOnlyMessage,
+  planComposerOpen,
+  resolveComposerTarget,
+  targetForRestoredDraft,
+} from './composerSession';
 import { forwardQuote, loadForwardTexts } from './forward';
-import { ReplyCompose } from './ReplyCompose';
+import type { MessageAction } from './MessageActionsMenu';
+import { inferDraftAddressing, ReplyCompose } from './ReplyCompose';
 import { ThreadEmailItem } from './ThreadEmailItem';
 
 /** Date + time, because a forwarded header that says only the day loses the
@@ -112,7 +129,7 @@ export function shouldConsumePendingChatDraft(
 const EMPTY_TAGS: readonly string[] = Object.freeze([]);
 
 export function EmailView({
-  threadEmails,
+  threadEmails: threadEmailsProp,
   isLoading,
   onClose,
   accounts,
@@ -126,6 +143,14 @@ export function EmailView({
   const { t } = useTranslation(['inbox', 'compose', 'common']);
   const fmt = useFormatters();
   const hint = useShortcutHint();
+  // A message deleted on its own leaves the conversation at once and comes
+  // back if the delete is undone or refused (emailStore.deleteThreadMessage).
+  const pendingMessageRemovals = useEmailStore((s) => s.pendingMessageRemovals);
+  const deleteThreadMessage = useEmailStore((s) => s.deleteThreadMessage);
+  const threadEmails = useMemo(
+    () => withoutPendingMessages(threadEmailsProp, pendingMessageRemovals),
+    [threadEmailsProp, pendingMessageRemovals],
+  );
   const [expandedEmails, setExpandedEmails] = useState<Set<string>>(new Set());
   const [threadExpanded, setThreadExpanded] = useState(false);
   const [lightboxMeta, setLightboxMeta] = useState<EmailAttachmentMeta | null>(null);
@@ -156,8 +181,9 @@ export function EmailView({
   const [threadSearchQuery, setThreadSearchQuery] = useState('');
   const [threadMatchIdx, setThreadMatchIdx] = useState(0);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
-  const [isReplyOpen, setIsReplyOpen] = useState(false);
-  const [replyMode, setReplyMode] = useState<'reply' | 'reply-all' | 'forward'>('reply');
+  // The reply panel and the message it answers (composerSession.ts); null
+  // while it is closed.
+  const [composer, setComposer] = useState<ComposerSession | null>(null);
   // Attachments carried over from the message being forwarded, loaded on demand
   // — a forward that drops the boarding pass is worse than useless.
   const [forwardAttachments, setForwardAttachments] = useState<EmailAttachment[]>(EMPTY_ATTACHMENTS);
@@ -166,6 +192,9 @@ export function EmailView({
   // reply panel is for takes a new id, and whatever the old forward still has
   // on its way is dropped: it must not land in another thread or composer.
   const forwardLoadRef = useRef(0);
+  // The message the open forward carries: it stays its target even once it
+  // leaves the thread.
+  const [forwardedEmail, setForwardedEmail] = useState<Email | null>(null);
   const dropForward = useCallback(() => {
     forwardLoadRef.current += 1;
     setForwardAttachments(EMPTY_ATTACHMENTS);
@@ -289,21 +318,17 @@ export function EmailView({
     }
   };
 
-  // AI Draft always opens in reply-all so the suggested body lands in a
-  // compose with every thread participant prefilled. The draft replaces what
-  // the composer holds when it arrives; `instructions` steers the reply.
-  const requestAiDraft = async (instructions?: string) => {
-    const target = threadEmails[threadEmails.length - 1];
-    if (!target) return;
-    // A reply already open keeps who it is addressed to, and its text until
-    // the draft arrives. A forward's body is someone else's message: the
-    // reply it turns into starts empty.
-    if (!isReplyOpen || replyMode === 'forward') {
-      setReplyMode('reply-all');
-      setReplyBody('');
-    }
-    dropForward();
-    setIsReplyOpen(true);
+  /** A reply the AI is still writing belongs to the panel as it was asked:
+   *  once the panel answers another message, or closes, it is dropped. */
+  const cancelAiDraft = () => {
+    clearDraftTimeout();
+    setIsGeneratingDraft(false);
+    draftTrackerRef.current.cancel();
+  };
+
+  // A draft for the message the reply answers, from the panel's AI bar; it
+  // replaces what the panel holds when it arrives. `instructions` steers it.
+  const requestAiDraft = async (target: Email, instructions?: string) => {
     await requestReplyAi(instructions ? 'AI draft with instructions' : 'AI draft', () =>
       api.generateDraft(target.accountId, target.id, instructions || null),
     );
@@ -311,9 +336,8 @@ export function EmailView({
 
   // Polish the reply's own text (`draft`, signature left out) as the
   // instructions say; the result replaces it.
-  const requestAiPolish = async (instructions: string, draft: string) => {
-    const target = threadEmails[threadEmails.length - 1];
-    if (!target || !draft.trim()) return;
+  const requestAiPolish = async (target: Email, instructions: string, draft: string) => {
+    if (!draft.trim()) return;
     await requestReplyAi('AI polish', () => api.polishDraft(target.accountId, 'reply', draft, instructions || null));
   };
 
@@ -336,8 +360,10 @@ export function EmailView({
   // on the latest email) rather than on every refresh of these values.
   const threadEmailsRef = useRef(threadEmails);
   threadEmailsRef.current = threadEmails;
-  const isReplyOpenRef = useRef(isReplyOpen);
-  isReplyOpenRef.current = isReplyOpen;
+  const composerRef = useRef(composer);
+  composerRef.current = composer;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
   const isThread = threadEmails.length > 1;
 
   // Settings → Appearance → Conversation view. The own-first layout only
@@ -357,17 +383,25 @@ export function EmailView({
   // Where a reply to each message goes when it names a Reply-To. Read once
   // per thread; until it arrives (or if it fails) replies go to the senders.
   const [threadReplyTo, setThreadReplyTo] = useState<Record<string, string[]>>({});
+  // The read in flight, so restoring a saved draft can wait for it: a draft
+  // answering a Reply-To is told apart only once it is known.
+  const threadReplyToLoad = useRef<Promise<Record<string, string[]>>>(Promise.resolve({}));
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per thread, keyed on threadKey
   useEffect(() => {
     setThreadReplyTo({});
+    threadReplyToLoad.current = Promise.resolve({});
     if (!latestEmailForEffect) return;
     let current = true;
-    api
+    threadReplyToLoad.current = api
       .getThreadReplyTo(latestEmailForEffect.accountId, latestEmailForEffect.threadId)
       .then((map) => {
         if (current) setThreadReplyTo(map);
+        return map;
       })
-      .catch((err) => addLog('error', 'sync', `Could not read the thread's Reply-To addresses: ${errorText(err)}`));
+      .catch((err) => {
+        addLog('error', 'sync', `Could not read the thread's Reply-To addresses: ${errorText(err)}`);
+        return {};
+      });
     return () => {
       current = false;
     };
@@ -451,7 +485,7 @@ export function EmailView({
   useEffect(() => {
     dropForward();
     if (!threadKey) {
-      setIsReplyOpen(false);
+      setComposer(null);
       setReplyBody('');
       setDraftSources([]);
       setIsGeneratingDraft(false);
@@ -460,7 +494,7 @@ export function EmailView({
       return;
     }
 
-    setIsReplyOpen(false);
+    setComposer(null);
     setReplyBody('');
     setThreadDraft(null);
     setChatDraftId(undefined);
@@ -490,11 +524,11 @@ export function EmailView({
       )
     )
       return;
-    setReplyMode('reply');
     const draft = pendingChatDraft!;
+    // On the message the chat wrote it for.
+    setComposer({ mode: 'reply', scope: 'message', targetId: draft.emailId });
     setReplyBody((existing) => prependDraftBody(draft.body, existing));
     setChatDraftId(draft.draftId);
-    setIsReplyOpen(true);
     setDraftSources([]);
     setIsGeneratingDraft(false);
     setDraftError(null);
@@ -526,17 +560,18 @@ export function EmailView({
   }, [paneCommand]);
 
   // A reply the user started and left is saved as a draft of this thread:
-  // opening the thread again brings it back in the reply panel. Runs after
-  // the reset above; a reply already opened meanwhile (e.g. a chat draft) wins.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once per thread, keyed on its latest email
+  // opening the thread again brings it back in the reply panel, on the
+  // message it answers. Runs after the reset above; a reply already opened
+  // meanwhile (e.g. a chat draft) wins. Once per conversation: deleting its
+  // latest message, or undoing that, must not run it again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per thread, keyed on threadKey
   useEffect(() => {
     const emails = threadEmailsRef.current;
     const latest = emails[emails.length - 1];
     if (!latest) return;
     let cancelled = false;
-    api
-      .listDrafts(latest.accountId)
-      .then((drafts) => {
+    Promise.all([api.listDrafts(latest.accountId), threadReplyToLoad.current])
+      .then(([drafts, replyTo]) => {
         if (cancelled) return;
         const draft = findThreadReplyDraft(
           drafts,
@@ -544,17 +579,29 @@ export function EmailView({
         );
         if (!draft) return;
         setThreadDraft(draft);
-        if (isReplyOpenRef.current) return;
-        setReplyMode('reply');
+        if (composerRef.current) return;
+        const targetId = targetForRestoredDraft(draft.emailId, emails);
+        const target = emails.find((e) => e.id === targetId);
+        if (!target) return;
+        // Reopened as it was written: Reply, or Reply all of the message or
+        // of the conversation. Recipients that match none open as a Reply
+        // and keep what they are (ReplyCompose names it a draft).
+        const addressing = inferDraftAddressing(
+          draft,
+          target,
+          emails,
+          accountsRef.current.map((a) => a.email.toLowerCase()),
+          replyTo,
+        ) ?? { mode: 'reply', scope: 'message' };
+        setComposer({ ...addressing, targetId: target.id });
         setReplyBody('');
         dropForward();
-        setIsReplyOpen(true);
       })
       .catch((err) => addLog('error', 'sync', `Could not load this thread's reply draft: ${errorText(err)}`));
     return () => {
       cancelled = true;
     };
-  }, [latestEmailId, addLog, dropForward]);
+  }, [threadKey, addLog, dropForward]);
 
   if (threadEmails.length === 0 && !isLoading) {
     return (
@@ -588,24 +635,75 @@ export function EmailView({
 
   const latestEmail = latestEmailForEffect!;
 
-  const openReply = (mode: 'reply' | 'reply-all', toggle: boolean) => {
-    setReplyMode(mode);
-    setReplyBody('');
-    dropForward();
-    setIsReplyOpen((value) => (toggle ? !value : true));
+  // The message the panel answers; the latest when it is not in the thread
+  // any more (deleted, or gone after a sync), and the panel says so.
+  const resolved = composer ? resolveComposerTarget(composer, threadEmails, forwardedEmail) : null;
+  const target = resolved?.target ?? latestEmail;
+
+  /** Put the panel on a new session (or close it). A reply the AI is still
+   *  writing for the old one is dropped. */
+  const moveComposer = (next: ComposerSession | null) => {
+    if (next === composer) return;
+    cancelAiDraft();
+    setComposer(next);
   };
-  const openForward = async () => {
-    // Already forwarding: its files are in, or on their way.
-    if (isReplyOpen && replyMode === 'forward') return;
+
+  /** Reply or Reply all, from the toolbar, a shortcut or a message's own
+   *  buttons. The text stays when the panel moves between messages or
+   *  modes; it starts empty when the panel opens, or stops being a forward. */
+  const openComposer = (request: ComposerRequest) => {
+    const next = planComposerOpen(composer, request);
+    if (next === composer) return;
+    if (!composer || composer.mode === 'forward') setReplyBody('');
+    dropForward();
+    moveComposer(next);
+  };
+  const latestRequest = (mode: 'reply' | 'reply-all', toggle: boolean): ComposerRequest => ({
+    mode,
+    scope: mode === 'reply' ? 'message' : 'thread',
+    targetId: latestEmail.id,
+    toggle,
+  });
+
+  // The toolbar's AI Draft writes a reply to the latest message. A reply
+  // already open keeps who it is addressed to, and its text until the draft
+  // arrives; otherwise (closed, or a forward, whose body is someone else's
+  // message) it opens as Reply all of the conversation, empty.
+  const onHeaderAiDraft = async () => {
+    if (!composer || composer.mode === 'forward') {
+      setReplyBody('');
+      moveComposer({ mode: 'reply-all', scope: 'thread', targetId: latestEmail.id });
+    } else if (composer.targetId !== latestEmail.id) {
+      moveComposer({ ...composer, targetId: latestEmail.id });
+    }
+    dropForward();
+    await requestAiDraft(latestEmail);
+  };
+
+  /** Forward the whole conversation, or one message (`scope: 'message'`). */
+  const openForward = async (scope: ComposerScope, forwarded: Email) => {
+    const request: ComposerRequest = { mode: 'forward', scope, targetId: forwarded.id, toggle: false };
+    // Already forwarding this: its files are in, or on their way.
+    if (composer && planComposerOpen(composer, request) === composer) return;
     dropForward();
     const loadId = forwardLoadRef.current;
-    const messages = await loadForwardTexts(
-      threadEmails,
-      () => api.getThreadNewContent(latestEmail.accountId, latestEmail.threadId),
-      (err) => addLog('error', 'sync', `Could not load the original messages to forward: ${err}`),
-    );
+    const onError = (err: unknown) =>
+      addLog('error', 'sync', `Could not load the original messages to forward: ${err}`);
+    const messages =
+      scope === 'thread'
+        ? await loadForwardTexts(
+            threadEmails,
+            () => api.getThreadNewContent(latestEmail.accountId, latestEmail.threadId),
+            onError,
+          )
+        : await loadForwardTexts(
+            [forwarded],
+            async () => [{ emailId: forwarded.id, text: await api.getEmailText(forwarded.accountId, forwarded.id) }],
+            onError,
+          );
     if (forwardLoadRef.current !== loadId) return;
-    setReplyMode('forward');
+    setForwardedEmail(forwarded);
+    moveComposer({ mode: 'forward', scope, targetId: forwarded.id });
     setReplyBody(
       forwardQuote(
         messages,
@@ -620,8 +718,7 @@ export function EmailView({
         (ts) => fmt.date(ts, EMAIL_DATE_OPTIONS),
       ),
     );
-    setIsReplyOpen(true);
-    void loadForwardAttachments(loadId);
+    void loadForwardAttachments(loadId, scope === 'thread' ? threadEmails : [forwarded]);
   };
   const thread = [threadRefOf(latestEmail)];
   const inInbox = threadEmails.some((e) => e.mailbox === 'inbox');
@@ -642,16 +739,35 @@ export function EmailView({
   // Leaves at once; the provider call waits out the undo window and a
   // refusal brings the thread back (emailStore.deleteThreads).
   const deleteThread = () => leave(() => void deleteThreads(thread));
+  /** The actions of one message (its Reply button and ⋮ menu). */
+  const onMessageAction = (email: Email, action: MessageAction) => {
+    switch (action) {
+      case 'reply':
+        openComposer({ mode: 'reply', scope: 'message', targetId: email.id, toggle: false });
+        return;
+      case 'replyAll':
+        openComposer({ mode: 'reply-all', scope: 'message', targetId: email.id, toggle: false });
+        return;
+      case 'forward':
+        void openForward('message', email);
+        return;
+      case 'delete':
+        // The conversation's only message: deleting it deletes the conversation.
+        if (isOnlyMessage(email, threadEmails)) deleteThread();
+        else void deleteThreadMessage(email);
+        return;
+    }
+  };
   runPaneCommandRef.current = (command) => {
     switch (command) {
       case 'reply':
-        openReply('reply', false);
+        openComposer(latestRequest('reply', false));
         return;
       case 'replyAll':
-        openReply('reply-all', false);
+        openComposer(latestRequest('reply-all', false));
         return;
       case 'forward':
-        void openForward();
+        void openForward('thread', latestEmail);
         return;
       case 'archive':
         if (inInbox) archive();
@@ -674,22 +790,22 @@ export function EmailView({
     }
   };
 
-  /** Pull the thread's attachments in so the forward carries them — every
-   *  message's, since the forward carries every message.
+  /** Pull the forwarded messages' attachments in so the forward carries
+   *  them — every message's, for a forward of the whole conversation.
    *
    *  Runs after the compose panel is already open: the user can start typing
    *  while a large PDF is still being encoded, but Send waits, as a forward
    *  that goes out without its files cannot be taken back. A failure here
    *  degrades to "forward without attachments" plus a log line rather than
    *  blocking the send. */
-  const loadForwardAttachments = async (loadId: number) => {
+  const loadForwardAttachments = async (loadId: number, emails: Email[]) => {
     const isCurrent = () => forwardLoadRef.current === loadId;
     setForwardFilesLoading(true);
     try {
       const carried: EmailAttachment[] = [];
       const skipped: string[] = [];
       let bytes = 0;
-      for (const email of threadEmails) {
+      for (const email of emails) {
         const metas = await api.getEmailAttachmentMetas(email.accountId, email.id);
         for (const meta of metas) {
           if (!isCurrent()) return;
@@ -757,7 +873,7 @@ export function EmailView({
         key={email.id}
         email={email}
         isExpanded={isExpanded}
-        isLast={pinnedOpen}
+        pinnedOpen={pinnedOpen}
         isFocused={isFocused}
         isSearchMatch={isSearchMatch}
         highlightQuery={threadSearchActive ? threadSearchQuery : searchQuery}
@@ -765,6 +881,7 @@ export function EmailView({
         onSearchMatches={threadSearchActive ? handleSearchMatches : undefined}
         onToggle={() => toggleEmailExpanded(email.id)}
         onOpenAttachment={handleOpenAttachment}
+        onMessageAction={onMessageAction}
       />
     );
   };
@@ -807,23 +924,23 @@ export function EmailView({
           )}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
             <button
-              onClick={() => openReply('reply', true)}
+              onClick={() => openComposer(latestRequest('reply', true))}
               className="px-3 py-1 bg-primary-600 text-white text-sm font-medium rounded hover:bg-primary-700 transition-colors"
               title={hint(t('compose:reply'), 'compose.reply')}
             >
               {t('compose:reply')}
             </button>
             <button
-              onClick={() => openReply('reply-all', true)}
+              onClick={() => openComposer(latestRequest('reply-all', true))}
               className="px-3 py-1 bg-primary-500 text-white text-sm font-medium rounded hover:bg-primary-600 transition-colors"
-              title={hint(t('compose:replyAll'), 'compose.replyAll')}
+              title={hint(t('inbox:emailView.replyAllThreadTitle'), 'compose.replyAll')}
             >
               {t('inbox:emailView.replyAll')}
             </button>
             <button
-              onClick={() => void openForward()}
+              onClick={() => void openForward('thread', latestEmail)}
               className="flex items-center gap-1.5 px-3 py-1 bg-gray-100 text-gray-700 text-sm font-medium rounded border border-gray-300 hover:bg-gray-200 transition-colors"
-              title={hint(t('compose:forward'), 'compose.forward')}
+              title={hint(t('inbox:emailView.forwardThreadTitle'), 'compose.forward')}
             >
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 5l7 7-7 7M4 5l7 7-7 7" />
@@ -832,7 +949,7 @@ export function EmailView({
             </button>
             {aiDraftsEnabled && (
               <button
-                onClick={() => void requestAiDraft()}
+                onClick={() => void onHeaderAiDraft()}
                 disabled={isGeneratingDraft}
                 className="flex items-center gap-1.5 px-3 py-1 bg-purple-600 text-white text-sm font-medium rounded hover:bg-purple-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 title={t('inbox:emailView.aiDraftTitle')}
@@ -982,34 +1099,40 @@ export function EmailView({
             )}
           </div>
         </div>
-        {isReplyOpen && (
+        {composer && (
           <div className="min-h-0 overflow-y-auto">
             <ReplyCompose
-              // Recipients are worked out on mount, and a forward has none of the reply's.
-              key={replyMode === 'forward' ? 'forward' : 'reply'}
-              email={latestEmail}
+              // A reply moves between messages and modes keeping its text; a
+              // forward has none of the reply's recipients, and each forward
+              // carries its own messages.
+              key={composer.mode === 'forward' ? `forward:${composer.scope}:${composer.targetId}` : 'reply'}
+              email={target}
               threadEmails={threadEmails}
               accounts={accounts}
-              defaultAccountId={activeAccountId || latestEmail.accountId}
-              mode={replyMode}
+              defaultAccountId={activeAccountId || target.accountId}
+              mode={composer.mode}
+              scope={composer.scope}
+              targetMissing={resolved?.missing ?? false}
               replyTo={threadReplyTo}
-              restoredDraft={replyMode === 'forward' ? null : threadDraft}
-              adoptDraftId={replyMode === 'forward' ? undefined : chatDraftId}
+              restoredDraft={composer.mode === 'forward' ? null : threadDraft}
+              adoptDraftId={composer.mode === 'forward' ? undefined : chatDraftId}
               // A forward's draft is a new message, not this thread's reply.
-              onDraftSaved={replyMode === 'forward' ? undefined : setThreadDraft}
+              onDraftSaved={composer.mode === 'forward' ? undefined : setThreadDraft}
               initialBody={replyBody}
               initialAttachments={forwardAttachments}
               attachmentsLoading={forwardFilesLoading}
               isLoadingDraft={isGeneratingDraft}
               draftSources={draftSources}
               draftError={draftError}
-              onGenerateDraft={aiDraftsEnabled ? (instructions) => void requestAiDraft(instructions) : undefined}
+              onGenerateDraft={
+                aiDraftsEnabled ? (instructions) => void requestAiDraft(target, instructions) : undefined
+              }
               onPolishDraft={
-                aiDraftsEnabled ? (instructions, draft) => void requestAiPolish(instructions, draft) : undefined
+                aiDraftsEnabled ? (instructions, draft) => void requestAiPolish(target, instructions, draft) : undefined
               }
               onCancel={() => {
                 dropForward();
-                setIsReplyOpen(false);
+                setComposer(null);
                 setThreadDraft(null);
                 setReplyBody('');
                 setDraftSources([]);
@@ -1031,13 +1154,13 @@ export function EmailView({
                 scheduleAt,
                 draftId,
               }) => {
-                const isForward = replyMode === 'forward';
+                const isForward = composer.mode === 'forward';
                 // A forward is a NEW message, not a reply: it must not carry
                 // In-Reply-To/References, or the recipient's client files it
                 // into a conversation they were never part of.
                 const message: OutgoingMessage = {
                   accountId: fromAccountId,
-                  replyToEmailId: isForward ? null : latestEmail.id,
+                  replyToEmailId: isForward ? null : target.id,
                   to: toEmails,
                   cc: ccEmails,
                   bcc: bccEmails,
@@ -1051,7 +1174,7 @@ export function EmailView({
                 const closeReply = () => {
                   setThreadDraft(null);
                   dropForward();
-                  setIsReplyOpen(false);
+                  setComposer(null);
                 };
                 const outbox = useOutboxStore.getState();
                 if (scheduleAt) {
@@ -1084,7 +1207,7 @@ export function EmailView({
                       );
                     } else {
                       await api.sendReply(
-                        latestEmail.id,
+                        target.id,
                         replyText,
                         fromAccountId,
                         toEmails,
@@ -1100,7 +1223,7 @@ export function EmailView({
                     // refresh below would find and reopen it.
                     if (draftId) {
                       await api
-                        .deleteDraft(draftId, latestEmail.accountId)
+                        .deleteDraft(draftId, target.accountId)
                         .catch((err) =>
                           addLog('error', 'sync', `Could not delete the sent reply's draft: ${errorText(err)}`),
                         );
@@ -1108,7 +1231,7 @@ export function EmailView({
                     // The backend inserted the optimistic Sent row before the send
                     // command returned (and already enqueued the follow-up account
                     // sync) — refetching the thread shows the reply instantly.
-                    await refreshThread(latestEmail.accountId, latestEmail.threadId);
+                    await refreshThread(target.accountId, target.threadId);
                     bumpSentRefresh();
                     addLog('success', 'sync', `${isForward ? 'Forwarded' : 'Reply sent'} to ${toEmails.join(', ')}`);
                   },

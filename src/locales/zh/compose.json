@@ -206,5 +206,16 @@
     "failed": "无法添加「{{name}}」为附件：{{error}}"
   },
   "removeAttachment": "移除 {{name}}",
-  "draftFilesNotSaved": "无法保存包含附件的草稿，因此没有发送任何内容。请重试。"
+  "draftFilesNotSaved": "无法保存包含附件的草稿，因此没有发送任何内容。请重试。",
+  "scope": {
+    "reply": "正在回复 {{sender}} · {{date}}",
+    "replyAllMessage": "正在回复 {{sender}} 这封邮件的所有人 · {{date}}",
+    "replyAllThread_one": "正在回复对话中的所有人（{{count}} 人）",
+    "replyAllThread_other": "正在回复对话中的所有人（{{count}} 人）",
+    "forwardMessage": "正在转发 {{sender}} 的邮件 · {{date}}",
+    "forwardThread_one": "正在转发对话（{{count}} 封邮件）",
+    "forwardThread_other": "正在转发对话（{{count}} 封邮件）",
+    "draft": "回复 {{sender}} 的草稿 · {{date}}",
+    "targetGone": "你回复的邮件已不存在；改为回复最新一封。"
+  }
 }

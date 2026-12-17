@@ -134,17 +134,32 @@ pub fn on_archived(db: &Arc<Database>, email_id: &str) {
     let Ok(Some(email)) = db.get_email(email_id) else {
         return;
     };
-    let now = chrono::Utc::now().timestamp();
-    if let Err(e) = db.log_interaction_event(
-        &email.account_id,
-        "archive",
-        Some(email_id),
-        Some(&email.thread_id),
-        None,
-    ) {
+    log_archive_event(db, &email.account_id, &email.thread_id, email_id);
+    mark_resolved(db, &email.account_id, &email.thread_id);
+}
+
+/// One message of a conversation was deleted on its own. Logged like an
+/// archive; the conversation only counts as resolved once nothing of it is
+/// left outside the Trash. Takes the ids read before the delete: an IMAP
+/// delete re-keys the row, so `email_id` may no longer exist.
+pub fn on_message_deleted(db: &Arc<Database>, account_id: &str, thread_id: &str, email_id: &str) {
+    log_archive_event(db, account_id, thread_id, email_id);
+    match db.get_thread(account_id, thread_id) {
+        Ok(rows) if rows.iter().all(|e| e.mailbox == "trash") => mark_resolved(db, account_id, thread_id),
+        Ok(_) => {}
+        Err(e) => crate::services::logger::log("error", "tasks", format!("get_thread(delete) failed: {e}")),
+    }
+}
+
+fn log_archive_event(db: &Arc<Database>, account_id: &str, thread_id: &str, email_id: &str) {
+    if let Err(e) = db.log_interaction_event(account_id, "archive", Some(email_id), Some(thread_id), None) {
         crate::services::logger::log("error", "tasks", format!("log_interaction_event(archive) failed: {e}"));
     }
-    if let Err(e) = db.touch_thread_state(&email.account_id, &email.thread_id, Some("resolved"), None, now) {
+}
+
+fn mark_resolved(db: &Arc<Database>, account_id: &str, thread_id: &str) {
+    let now = chrono::Utc::now().timestamp();
+    if let Err(e) = db.touch_thread_state(account_id, thread_id, Some("resolved"), None, now) {
         crate::services::logger::log("error", "tasks", format!("touch_thread_state(archive) failed: {e}"));
     }
 }
@@ -322,5 +337,67 @@ mod tests {
         assert_eq!(state.awaiting, "user");
         let events = db.recent_interaction_events("a1", 10).unwrap();
         assert_eq!(events[0].kind, "read");
+    }
+
+    fn awaiting(db: &Database, thread: &str) -> Option<String> {
+        db.get_thread_state("a1", thread).unwrap().map(|s| s.awaiting)
+    }
+
+    #[test]
+    fn deleting_one_message_of_several_logs_it_but_leaves_the_thread_open() {
+        let db = Arc::new(Database::new_for_testing().unwrap());
+        insert_email(&db, "e1", "a1", "t1", "x@example.test");
+        insert_email(&db, "e2", "a1", "t1", "y@example.test");
+        db.delete_email("e1").unwrap();
+
+        on_message_deleted(&db, "a1", "t1", "e1");
+
+        assert_ne!(awaiting(&db, "t1").as_deref(), Some("resolved"));
+        let events = db.recent_interaction_events("a1", 10).unwrap();
+        assert_eq!(events[0].kind, "archive");
+        assert_eq!(events[0].email_id.as_deref(), Some("e1"));
+    }
+
+    #[test]
+    fn deleting_the_last_message_resolves_the_thread() {
+        let db = Arc::new(Database::new_for_testing().unwrap());
+        insert_email(&db, "e1", "a1", "t1", "x@example.test");
+        db.delete_email("e1").unwrap();
+
+        on_message_deleted(&db, "a1", "t1", "e1");
+
+        assert_eq!(awaiting(&db, "t1").as_deref(), Some("resolved"));
+    }
+
+    #[test]
+    fn a_thread_left_only_in_the_trash_is_resolved() {
+        let db = Arc::new(Database::new_for_testing().unwrap());
+        insert_email(&db, "e1", "a1", "t1", "x@example.test");
+        insert_email(&db, "e2", "a1", "t1", "y@example.test");
+        db.connection()
+            .execute("UPDATE emails SET mailbox = 'trash' WHERE id = 'e2'", [])
+            .unwrap();
+        db.delete_email("e1").unwrap();
+
+        on_message_deleted(&db, "a1", "t1", "e1");
+
+        assert_eq!(awaiting(&db, "t1").as_deref(), Some("resolved"));
+    }
+
+    #[test]
+    fn a_message_re_keyed_by_the_delete_still_resolves_its_thread() {
+        // IMAP moves the message to Trash under a new id; the ids read before
+        // the delete are what identify the conversation.
+        let db = Arc::new(Database::new_for_testing().unwrap());
+        // After the delete only the re-keyed row exists; "e1" is gone.
+        insert_email(&db, "TRASH::9", "a1", "t1", "x@example.test");
+        db.connection()
+            .execute("UPDATE emails SET mailbox = 'trash' WHERE id = 'TRASH::9'", [])
+            .unwrap();
+        db.delete_email("TRASH::9").unwrap();
+
+        on_message_deleted(&db, "a1", "t1", "e1");
+
+        assert_eq!(awaiting(&db, "t1").as_deref(), Some("resolved"));
     }
 }

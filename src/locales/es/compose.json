@@ -206,5 +206,16 @@
     "failed": "«{{name}}» no se ha podido adjuntar: {{error}}"
   },
   "removeAttachment": "Quitar {{name}}",
-  "draftFilesNotSaved": "No se ha podido guardar el borrador con los archivos adjuntos, así que no se ha enviado nada. Inténtalo de nuevo."
+  "draftFilesNotSaved": "No se ha podido guardar el borrador con los archivos adjuntos, así que no se ha enviado nada. Inténtalo de nuevo.",
+  "scope": {
+    "reply": "Respondiendo a {{sender}} · {{date}}",
+    "replyAllMessage": "Respondiendo a todos en el mensaje de {{sender}} · {{date}}",
+    "replyAllThread_one": "Respondiendo a todos en la conversación ({{count}} persona)",
+    "replyAllThread_other": "Respondiendo a todos en la conversación ({{count}} personas)",
+    "forwardMessage": "Reenviando el mensaje de {{sender}} · {{date}}",
+    "forwardThread_one": "Reenviando la conversación ({{count}} mensaje)",
+    "forwardThread_other": "Reenviando la conversación ({{count}} mensajes)",
+    "draft": "Borrador de respuesta a {{sender}} · {{date}}",
+    "targetGone": "El mensaje al que respondías ya no está; respondiendo al último."
+  }
 }

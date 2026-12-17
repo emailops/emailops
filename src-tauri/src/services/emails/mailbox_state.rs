@@ -54,6 +54,11 @@ pub async fn mark_as_read(db: &Arc<Database>, email_id: &str, app: Option<AppHan
 /// cannot be reached aborts the delete: dropping the row locally would leave
 /// the message in the account with nothing left to retry the removal.
 pub async fn delete_email(db: &Arc<Database>, email_id: &str, app: Option<AppHandle>) -> Result<()> {
+    let email = load_email(db, email_id)?;
+    let on_imap = db.get_account(&email.account_id)?.is_some_and(|a| a.provider == "imap");
+    if on_imap && super::has_copy_in_trash(&email, &db.get_thread(&email.account_id, &email.thread_id)?) {
+        return delete_email_with_provider(db, email_id, None).await;
+    }
     let provider = write_provider(db, email_id, app).await?;
     delete_email_with_provider(db, email_id, provider.as_deref()).await
 }

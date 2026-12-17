@@ -166,7 +166,9 @@
     "backLabel": "Back",
     "messageCount_one": "{{count}} msg",
     "messageCount_other": "{{count}} msgs",
-    "messageCount_many": "{{count}} msgs"
+    "messageCount_many": "{{count}} msgs",
+    "replyAllThreadTitle": "Reply all: everyone in the conversation",
+    "forwardThreadTitle": "Forward the whole conversation"
   },
   "compose": {
     "open": "Compose",
@@ -273,7 +275,8 @@
       "notSpam_one": "Could not move {{count}} conversation out of spam: {{detail}}",
       "notSpam_other": "Could not move {{count}} conversations out of spam: {{detail}}",
       "delete_one": "Could not delete {{count}} conversation: {{detail}}",
-      "delete_other": "Could not delete {{count}} conversations: {{detail}}"
+      "delete_other": "Could not delete {{count}} conversations: {{detail}}",
+      "deleteMessage": "Could not delete the message: {{detail}}"
     }
   },
   "undo": {
@@ -282,13 +285,15 @@
       "archive_one": "Archived {{count}} conversation",
       "archive_other": "Archived {{count}} conversations",
       "delete_one": "Deleted {{count}} conversation",
-      "delete_other": "Deleted {{count}} conversations"
+      "delete_other": "Deleted {{count}} conversations",
+      "deleteMessage": "Message deleted"
     },
     "undone": {
       "archive_one": "Archive of {{count}} conversation undone",
       "archive_other": "Archive of {{count}} conversations undone",
       "delete_one": "Delete of {{count}} conversation undone",
-      "delete_other": "Delete of {{count}} conversations undone"
+      "delete_other": "Delete of {{count}} conversations undone",
+      "deleteMessage": "Message delete undone"
     }
   },
   "bulk": {
@@ -425,5 +430,10 @@
     "startFailed": "Could not start deleting forever: {{detail}}",
     "countFailed": "Could not count the messages: {{detail}}",
     "cancelFailed": "Could not cancel: {{detail}}"
+  },
+  "messageActions": {
+    "replyAria": "Reply to {{sender}}, {{date}}",
+    "moreAria": "More actions for the message from {{sender}}, {{date}}",
+    "delete": "Delete"
   }
 }

@@ -65,6 +65,11 @@ renombrarlas, borrarlas y arrastrar mensajes entre ellas desde la propia app.
 reenvío se puede editar antes de enviarlo, y la respuesta sigue en su conversación. Todos los
 compositores tienen **Cc** y **Cco**: las copias ocultas llegan sin que el resto de
 destinatarios las vea, y un mensaje puede ir solo en Cc o en Cco.
+Cada mensaje desplegado de una conversación tiene su propio botón **Responder** y un menú ⋮ con
+**Responder**, **Responder a todos**, **Reenviar** y **Eliminar**, así que se puede contestar a
+cualquier mensaje, no solo al último. **Responder a todos** en un mensaje conserva el Para y el
+Cc de ese mensaje; **Responder a todos** de la barra escribe a todos los de la conversación.
+Una línea sobre la respuesta indica a qué mensaje contesta.
 
 <!-- claim:compose-drafts-keep-files -->
 Lo que escribes se guarda como borrador mientras escribes, con los archivos adjuntos, así que
@@ -86,7 +91,8 @@ programas de correo.
 borrador se abre sin destinatarios y lleva la conversación entera, del mensaje más antiguo al
 más reciente: cada mensaje bajo su propia cabecera *Mensaje reenviado* con su remitente, fecha
 y destinatarios, sin el historial que ya muestra un mensaje anterior, junto con los adjuntos
-originales (hasta 20 MB en total). Sale como un mensaje nuevo, así que no se une a las conversaciones que el
+originales (hasta 20 MB en total). **Reenviar** en el menú ⋮ de un mensaje lleva solo ese
+mensaje y sus adjuntos. Sale como un mensaje nuevo, así que no se une a las conversaciones que el
 destinatario ya tiene.
 
 <!-- claim:feat-copy-markdown -->
@@ -129,7 +135,8 @@ tienen además **Mover a carpeta**.
 Archivar o eliminar quita las conversaciones de la lista al momento y muestra un aviso con
 **Deshacer** durante 6 segundos. Tu proveedor de correo solo se entera cuando pasan esos segundos
 (o antes, si archivas o eliminas otra cosa o abres otra vista), así que Deshacer simplemente las
-devuelve.
+devuelve. **Eliminar** en el menú ⋮ de un mensaje funciona igual para ese mensaje solo; eliminar
+el único mensaje de una conversación elimina la conversación.
 
 <!-- claim:feat-organize-undo-window -->
 **Ajustes → Apariencia → Deshacer al archivar o eliminar** fija esa espera: desactivado, 6, 10, 20

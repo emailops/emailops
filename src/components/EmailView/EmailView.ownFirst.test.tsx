@@ -22,13 +22,13 @@ vi.mock('./ThreadEmailItem', () => ({
   ThreadEmailItem: ({
     email,
     isExpanded,
-    isLast,
+    pinnedOpen,
     isFocused,
     isSearchMatch,
   }: {
     email: Email;
     isExpanded: boolean;
-    isLast: boolean;
+    pinnedOpen: boolean;
     isFocused?: boolean;
     isSearchMatch?: boolean;
   }) => (
@@ -36,7 +36,7 @@ vi.mock('./ThreadEmailItem', () => ({
       data-testid="thread-email"
       data-id={email.id}
       data-expanded={String(isExpanded)}
-      data-collapsible={String(!isLast)}
+      data-collapsible={String(!pinnedOpen)}
       data-focused={String(!!isFocused)}
       data-search-match={String(!!isSearchMatch)}
     />

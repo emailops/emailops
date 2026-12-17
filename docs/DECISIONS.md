@@ -5503,3 +5503,36 @@ are in the PDF, so a required amount column came back empty on every row.
 backfill, and it fails offline). A separate budget for attachments (a bigger prompt on small
 context windows). A per-Lens switch (no case yet where reading the invoice hurts). Word documents
 (not asked for yet; `docx_text` can be added the same way).
+
+## 2026-12-17 — Per-message actions in the thread view
+
+**Decision:** Every open message of a conversation has its own **Reply** button (always
+visible) and a ⋮ menu with Reply, Reply all, Forward and Delete; folded messages have none,
+and the toolbar and shortcuts still act on the latest message. There is still one reply panel
+per conversation, at the top of the reading pane, now aimed at one message (its *target*) with a
+line that says which: recipients, In-Reply-To, the saved draft and the panel's AI bar follow the
+target, the toolbar's AI Draft writes for the latest, a chat draft opens on the message it names,
+and a saved draft reopens on the message it answers, in the mode its recipients match. Moving
+the panel to another message or mode keeps its text; recipients follow unless the user edited
+them. Reply all on a message keeps that message's To and Cc (D1), extending the 2026-11-11
+entry, which left this out; the toolbar's Reply all still writes to the whole conversation.
+Forward on a message carries that message and its attachments only (D2). Deleting a message
+shares the conversations' undo queue and window (D3); the message is hidden from the
+conversation while the window runs and the list row updates when the delete is committed (D8);
+deleting a conversation's only message deletes the conversation. A toolbar Reply or Reply all
+closes the panel only when it is already in that mode on that target; Forward never closes it.
+After a message delete, the backend marks the thread resolved only when no message is left
+outside the Trash (before, any delete resolved it).
+**Context:** A request to answer, forward or delete any message of a thread, not only the
+latest, as Gmail does. Designed and reviewed with the EGM flow.
+**Rejected:**
+- *The composer under the message it answers, as in Gmail* (Alt-1): it would also move the reply
+  to the latest, the AI draft and draft restore; more than was asked.
+- *Reply all on a message reaching everyone in the conversation* (Alt-2): it reaches people who
+  joined later, and is not what Gmail does.
+- *Forwarding the conversation up to the chosen message* (Alt-3): it sends messages the user did
+  not choose.
+- *Removing the message from the store and putting it back on undo* (Alt-10): it needs filtering
+  in seven places, rebuilding the row and race guards; filtering on read avoids all of it.
+- *Storing the reply mode in the draft* (Alt-12): a schema change, when inferring it from the
+  recipients is enough.

@@ -185,8 +185,8 @@ describe('mergeThreadRefresh', () => {
 });
 
 describe('removeEmailFromSlices', () => {
-  // Shared by deleteEmail and moveEmail: both make the email vanish from its
-  // current view (inbox list, thread view, open thread tabs, selection).
+  // Used by moveEmail: the email vanishes from its current view (inbox list,
+  // thread view, open thread tabs, selection).
   function slices(selectedId: string | null) {
     const emails = [makeEmail('a'), makeEmail('b')];
     return {

@@ -166,7 +166,9 @@
     "backLabel": "Zurück",
     "messageCount_one": "{{count}} Nachricht",
     "messageCount_other": "{{count}} Nachrichten",
-    "messageCount_many": "{{count}} Nachrichten"
+    "messageCount_many": "{{count}} Nachrichten",
+    "replyAllThreadTitle": "Allen antworten: alle in der Unterhaltung",
+    "forwardThreadTitle": "Ganze Unterhaltung weiterleiten"
   },
   "compose": {
     "open": "Verfassen",
@@ -273,7 +275,8 @@
       "notSpam_one": "{{count}} Unterhaltung konnte nicht aus dem Spam verschoben werden: {{detail}}",
       "notSpam_other": "{{count}} Unterhaltungen konnten nicht aus dem Spam verschoben werden: {{detail}}",
       "delete_one": "{{count}} Unterhaltung konnte nicht gelöscht werden: {{detail}}",
-      "delete_other": "{{count}} Unterhaltungen konnten nicht gelöscht werden: {{detail}}"
+      "delete_other": "{{count}} Unterhaltungen konnten nicht gelöscht werden: {{detail}}",
+      "deleteMessage": "Die Nachricht konnte nicht gelöscht werden: {{detail}}"
     }
   },
   "undo": {
@@ -282,13 +285,15 @@
       "archive_one": "{{count}} Unterhaltung archiviert",
       "archive_other": "{{count}} Unterhaltungen archiviert",
       "delete_one": "{{count}} Unterhaltung gelöscht",
-      "delete_other": "{{count}} Unterhaltungen gelöscht"
+      "delete_other": "{{count}} Unterhaltungen gelöscht",
+      "deleteMessage": "Nachricht gelöscht"
     },
     "undone": {
       "archive_one": "Archivieren von {{count}} Unterhaltung rückgängig gemacht",
       "archive_other": "Archivieren von {{count}} Unterhaltungen rückgängig gemacht",
       "delete_one": "Löschen von {{count}} Unterhaltung rückgängig gemacht",
-      "delete_other": "Löschen von {{count}} Unterhaltungen rückgängig gemacht"
+      "delete_other": "Löschen von {{count}} Unterhaltungen rückgängig gemacht",
+      "deleteMessage": "Löschen der Nachricht rückgängig gemacht"
     }
   },
   "bulk": {
@@ -425,5 +430,10 @@
     "startFailed": "Endgültiges Löschen konnte nicht gestartet werden: {{detail}}",
     "countFailed": "Die Nachrichten konnten nicht gezählt werden: {{detail}}",
     "cancelFailed": "Abbrechen fehlgeschlagen: {{detail}}"
+  },
+  "messageActions": {
+    "replyAria": "{{sender}} antworten, {{date}}",
+    "moreAria": "Weitere Aktionen für die Nachricht von {{sender}}, {{date}}",
+    "delete": "Löschen"
   }
 }

@@ -9,16 +9,20 @@ import { useTranslationStore } from '@/stores/translationStore';
 import type { Email, EmailAttachmentMeta } from '@/types';
 import { AiMarkupBanner } from './AiMarkupBanner';
 import { CalendarInviteCard } from './CalendarInviteCard';
+import { canDeleteMessage } from './composerSession';
 import { EmailAttachments } from './EmailAttachments';
 import { EmailBody } from './EmailBody';
 import { JunkBanner } from './JunkBanner';
+import { type MessageAction, MessageActionsMenu } from './MessageActionsMenu';
 import { SenderBanner, UnsubscribeButton } from './SenderControls';
 import { TranslatedEmailBody, TranslationControls } from './TranslationControls';
 
 export interface ThreadEmailItemProps {
   email: Email;
   isExpanded: boolean;
-  isLast: boolean;
+  /** Open, its header not a collapse toggle: the latest message, or every
+   *  message in the own-first view. */
+  pinnedOpen: boolean;
   isFocused?: boolean;
   isSearchMatch?: boolean;
   highlightQuery: string | null;
@@ -29,12 +33,14 @@ export interface ThreadEmailItemProps {
   onSearchMatches?: (emailId: string, count: number) => void;
   onToggle: () => void;
   onOpenAttachment: (meta: EmailAttachmentMeta) => void;
+  /** Reply, Reply all, Forward or Delete this message (its own buttons). */
+  onMessageAction: (email: Email, action: MessageAction) => void;
 }
 
 export function ThreadEmailItem({
   email,
   isExpanded,
-  isLast,
+  pinnedOpen,
   isFocused,
   isSearchMatch,
   highlightQuery,
@@ -42,8 +48,9 @@ export function ThreadEmailItem({
   onSearchMatches,
   onToggle,
   onOpenAttachment,
+  onMessageAction,
 }: ThreadEmailItemProps) {
-  const { t } = useTranslation(['common', 'inbox']);
+  const { t } = useTranslation(['common', 'inbox', 'compose']);
   const fmt = useFormatters();
   const itemRef = useRef<HTMLDivElement>(null);
   // Body is fetched lazily on expand. The store pre-loads the body for the selected
@@ -86,6 +93,7 @@ export function ThreadEmailItem({
 
   const formattedDate = fmt.dateTime(email.timestamp);
   const shortDate = fmt.date(email.timestamp, { month: 'short', day: 'numeric' });
+  const named = { sender: senderName(email), date: formattedDate };
 
   if (!isExpanded) {
     return (
@@ -114,20 +122,20 @@ export function ThreadEmailItem({
   }
 
   return (
-    <div ref={itemRef} className={`border-b border-gray-200 ${isLast ? '' : 'bg-gray-50/50'}`}>
+    <div ref={itemRef} className={`@container border-b border-gray-200 ${pinnedOpen ? '' : 'bg-gray-50/50'}`}>
       <div
-        className={`px-6 py-4 ${!isLast ? 'cursor-pointer hover:bg-gray-100/50' : ''}`}
-        onClick={!isLast ? onToggle : undefined}
+        className={`px-6 py-4 ${!pinnedOpen ? 'cursor-pointer hover:bg-gray-100/50' : ''}`}
+        onClick={!pinnedOpen ? onToggle : undefined}
       >
-        <div className="flex items-start justify-between">
-          <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
             <div className="flex-shrink-0 w-10 h-10 bg-primary-100 rounded-full flex items-center justify-center">
               <span className="text-sm font-medium text-primary-700">{senderName(email).charAt(0).toUpperCase()}</span>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-gray-900">{senderName(email)}</span>
-                <span className="text-gray-400 text-sm">&lt;{email.senderEmail}&gt;</span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-medium text-gray-900 truncate">{senderName(email)}</span>
+                <span className="text-gray-400 text-sm truncate">&lt;{email.senderEmail}&gt;</span>
                 {!email.isSent && (
                   <UnsubscribeButton accountId={email.accountId} emailId={email.id} senderName={senderName(email)} />
                 )}
@@ -145,16 +153,46 @@ export function ThreadEmailItem({
               )}
             </div>
           </div>
-          {!isLast && (
-            <svg
-              className="w-5 h-5 text-gray-400 flex-shrink-0 mt-1"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
+          <div className="flex flex-shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid={`thread-message-reply-${email.id}`}
+              aria-label={t('inbox:messageActions.replyAria', named)}
+              title={t('inbox:messageActions.replyAria', named)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMessageAction(email, 'reply');
+              }}
+              className="flex items-center gap-1 rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
             >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
-            </svg>
-          )}
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"
+                />
+              </svg>
+              {/* Icon only in a narrow pane (under 24rem). */}
+              <span className="hidden @sm:inline">{t('compose:reply')}</span>
+            </button>
+            <MessageActionsMenu
+              emailId={email.id}
+              canDelete={canDeleteMessage(email)}
+              label={t('inbox:messageActions.moreAria', named)}
+              onAction={(action) => onMessageAction(email, action)}
+            />
+            {!pinnedOpen && (
+              <svg
+                className="w-5 h-5 text-gray-400 flex-shrink-0"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
+              </svg>
+            )}
+          </div>
         </div>
       </div>
 

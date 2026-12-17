@@ -211,6 +211,17 @@ pub async fn get_thread_markdown(
     services::thread_reader::thread_markdown(&state.db, &account_id, &thread_id, nameless)
 }
 
+/// One message's whole body as plain text, for forwarding that message alone.
+#[tauri::command]
+pub async fn get_email_text(
+    state: State<'_, AppState>,
+    account_id: String,
+    email_id: String,
+) -> Result<String, AppError> {
+    services::ownership::email_in_account(&state.db, &account_id, &email_id)?;
+    services::thread_reader::message_text(&state.db, &email_id)
+}
+
 #[tauri::command]
 pub async fn get_email_body(
     state: State<'_, AppState>,
@@ -306,11 +317,16 @@ pub async fn delete_email(
     email_id: String,
 ) -> Result<(), AppError> {
     services::ownership::email_in_account(&state.db, &account_id, &email_id)?;
+    // Read before the delete: an IMAP delete re-keys the row into Trash.
+    let thread_id = state
+        .db
+        .get_email(&email_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Email {email_id} not found")))?
+        .thread_id;
     // Memory is logged only once the delete actually succeeded (including at
-    // the provider). `on_archived` reads the row by id, which a soft delete
-    // leaves in place, so running it afterwards still resolves thread/account.
+    // the provider).
     services::emails::delete_email(&state.db, &email_id, Some(app)).await?;
-    services::tasks::on_archived(&state.db, &email_id);
+    services::tasks::on_message_deleted(&state.db, &account_id, &thread_id, &email_id);
     Ok(())
 }
 

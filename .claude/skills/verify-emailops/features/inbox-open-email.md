@@ -13,6 +13,7 @@ the list.
 - `inbox.close` Back hides the thread and shows the list again.
 - `inbox.copy-thread` the row's ⋮ menu → **Copy to Markdown** puts the whole conversation on the clipboard (title, message count, one numbered block per message with sender, date, new content and attachment names) and the row shows "Thread copied". **Copy to Markdown without names** copies the same text with each sender and recipient replaced by their initials and no addresses. The open email's toolbar carries the same ⋮ menu.
 - `inbox.unread` the header's **All / Unread** toggle lists only conversations with an unread message (flat views: unread messages), in every mailbox view and sidebar filter; hidden during a free-text search.
+- `inbox.message-actions` every open message of a thread (the latest included; none on folded messages) has a **Reply** button (`[data-testid=thread-message-reply-<id>]`, icon only under 24rem) and a ⋮ (`[data-testid=thread-message-menu-<id>]`, `aria-expanded`) whose items `[data-testid=thread-message-action-<reply|replyAll|forward|delete>]` act on that message. The menu is a disclosure: Tab walks it, Escape or choosing closes it and returns the focus to ⋮; it closes on scroll and resize. No Delete on a message in the Trash or a `local-sent-*` copy. Delete hides the message during the undo window (`organize.undo`); the conversation's only message deletes the conversation. The one reply panel follows the message it answers (see `compose.reply-message`); when that message disappears it falls back to the latest and says so.
 - `inbox.columns` the folder sidebar and (split view) the email list resize from the line on their right edge: drag, arrows / Home / End, double-click for the default; a column stops growing when the reading pane reaches 320 px; when the right dock opens or the window narrows, a widened column gives its extra width back (list first, down to its default) and gets it back when the dock closes; a drag saves once, on release; the widths survive a relaunch.
 
 ## How to get to it (user POV)
@@ -52,7 +53,22 @@ Live run 14/10/2026 (T-0014): Unread proven on the work inbox (6 rows), the unif
 
 Live run 11/09/2026: open and close proven on the *Nadia Brunner* and *Marisol Vega · Production bug* rows; evidence in `src-tauri/reports/verify/20260911-141357/`.
 
+### `inbox.message-actions`
+
+Preconditions: baseline. T4 = the first demo thread with at least 3 messages from different senders, found with a read-only query (`sqlite3 .emailops-demo-data/emailops.db "SELECT thread_id, count(*), count(DISTINCT sender_email) FROM emails WHERE is_deleted=0 GROUP BY thread_id HAVING count(*)>=3 AND count(DISTINCT sender_email)>=2 LIMIT 1"`); T1 = a one-message thread. Open T4 and click *Show N more messages* to unfold the middle.
+
+1. Buttons → every expanded message has `thread-message-reply-<id>` and `thread-message-menu-<id>`; a folded one has neither.
+2. Menu → click a ⋮: `aria-expanded="true"`, the four items render in `document.body`, the focus is on the first; Escape (`wd keys Escape`) closes it and `document.activeElement` is the ⋮.
+3. Reply on a middle message → the panel's `[data-testid=reply-scope]` names that message's sender and date; Reply on the latest moves the same panel (one `reply-scope` in the DOM), text kept.
+4. Delete a middle message → it leaves the thread at once and a toast *Message deleted · Undo* appears; **Undo** brings it back. Without Undo the demo's credential-less account refuses after the window: toast *Could not delete the message: …*, the message comes back.
+5. Narrow pane → with the right dock open (reading pane 180 px) the Reply buttons are icon only and nothing is clipped.
+
+Live run 17/12/2026 (task-292): steps 1–5 passed on *Re: Production bug: orders stuck in 'processing'* (3 messages, nothing folded behind *Show N more*; expand the two older ones by clicking their rows inside the reading pane, not every `div.border-b.cursor-pointer`, which also matches list rows). Delete → *Message deleted · Undo*, Undo brought it back and no refusal followed; left alone, the window closed into *Could not delete the message: Authentication required — please sign in again.* with the message back. Step 5 was checked by setting the message's `@container` to 300 px (`style.width`): the Reply label goes (`display: none`), the icon stays inside. Evidence in `src-tauri/reports/verify/20261217-124322/`. The sweep has no `Inbox` step for these yet.
+
 ## Gotchas
+
+- The message ⋮ closes on any scroll (capture listener), including a scroll of the thread caused by a refresh: in the 17/12 run one `wd click` on an item after `wd click` on ⋮ found the menu closed. Open it and click the item with `wd js` calls back to back.
+- The 6-second undo window is shorter than a few `wd` round trips: click Undo in the call right after Delete.
 
 - Rows are thread rows: a thread with replies shows only its latest message's subject (`Re: …`); match on sender + a subject fragment, not on the exact original subject.
 - The reading pane's exit is **Back** (`button=Back`, title "Back to inbox"), not a Close button; "Close chat panel" belongs to the chat panel.
@@ -67,6 +83,7 @@ Live run 11/09/2026: open and close proven on the *Nadia Brunner* and *Marisol V
 | HTML sanitising, remote content blocking (images, background images, media) | unit + vitest (`util::html`, `emailFormatting`, `EmailHtmlFrame.*`, `EmailPreviewById.*`) |
 | list preview without HTML entities: decoder, Gmail and IMAP snippets, one-time repair of stored ones | unit (`util::html::decodes_*`, `sync::gmail::*snippet*`, `sync::imap::*snippet*`, `db::emails::snippets`) |
 | stale responses, auto-select, navigation | vitest (`emailStore.*`, `Inbox.*`) |
+| per-message buttons and ⋮ menu (disclosure, focus, overlay count, no Delete in Trash / local sent copy), delete routing, hidden while pending, panel retarget | vitest (`MessageActionsMenu`, `ThreadEmailItem.actions`, `EmailView.messageActions`, `composerSession`) |
 | unread filter: list + count + filters SQL, thread-level read dot, toggle, refetch | unit (`db::emails::crud` / `search` / `mailbox_state` `*unread*`, `services::emails::list_tests`) + vitest (`emailStore.unreadOnly`, `useEmails`, `Inbox.unreadToggle`) |
 | lists, threads, read state, deletes against the in-memory DB | integration (`*email*`, `*thread*`, `*mailbox*`, `mark_as_read_*`) |
 | email command arguments | contract (`src/lib/apiContract/inbox.api.test.ts`) |

@@ -75,7 +75,8 @@
         "src/lib/autoAdvance",
         "src/stores/autoAdvanceStore",
         "src/components/Settings/AutoAdvanceSetting",
-        "src/components/EmailView/JunkBanner.autoAdvance"
+        "src/components/EmailView/JunkBanner.autoAdvance",
+        "src/stores/emailStore.messageDelete"
       ],
       "e2e": [
         "Organizar",
@@ -392,7 +393,9 @@
         "src/components/composerStrings",
         "src/lib/composeSender",
         "src/hooks/useSenderOptions",
-        "src/components/Settings/DefaultSenderSetting"
+        "src/components/Settings/DefaultSenderSetting",
+        "src/components/EmailView/composerSession",
+        "src/components/EmailView/ReplyCompose.retarget"
       ],
       "e2e": [
         "Compose",

@@ -54,10 +54,11 @@ async function mount(isExpanded: boolean) {
       <ThreadEmailItem
         email={email}
         isExpanded={isExpanded}
-        isLast
+        pinnedOpen
         highlightQuery={null}
         onToggle={() => {}}
         onOpenAttachment={() => {}}
+        onMessageAction={() => {}}
       />,
     );
   });

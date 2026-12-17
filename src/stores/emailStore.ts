@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { i18n } from '@/i18n';
 import type { EmailAttachment, MailboxView, ThreadAction, ThreadRef, ThreadSnooze } from '@/lib/api';
 import * as api from '@/lib/api';
-import { errorText } from '@/lib/errors';
+import { errorText, isAppErrorPayload } from '@/lib/errors';
 import { filterFromQuery, planListSource } from '@/lib/filterQuery';
 import { DEFAULT_LIST_SORT, type ListSort } from '@/lib/listColumns';
 import {
@@ -130,8 +130,8 @@ export function mergeThreadRefresh(existing: Email[], fetched: Email[]): Email[]
 
 /**
  * Drop one email from every list slice — inbox list, thread view, open
- * thread tabs, selection, total count. Shared by deleteEmail and moveEmail,
- * which both make the email vanish from its current view.
+ * thread tabs, selection, total count. Used by moveEmail: the email left
+ * its current view.
  */
 export function removeEmailFromSlices(
   state: Pick<EmailStore, 'emails' | 'threadEmails' | 'selectedEmail' | 'totalCount' | 'tabs'>,
@@ -619,7 +619,20 @@ interface EmailStore {
   snoozeThreads: (threads: ThreadRef[], until: number) => Promise<void>;
   /** Bring snoozed conversations back to the inbox now. */
   unsnoozeThreads: (threads: ThreadRef[]) => Promise<void>;
-  deleteEmail: (accountId: string, emailId: string) => Promise<void>;
+  /** Messages deleted one by one (from a message's own ⋮ menu): inside their
+   *  undo window, or deleted for good. The conversation view hides them
+   *  (`withoutPendingMessages`) whatever a refresh, or an Undo of the whole
+   *  conversation restoring older rows, brings back. Undo or a refusal takes
+   *  one out again. */
+  pendingMessageRemovals: ReadonlySet<string>;
+  /**
+   * Delete one message of a conversation, through the same undo window as
+   * `deleteThreads`: hidden from the conversation at once, sent to the Trash
+   * when the window closes, back on Undo or when the provider refuses. The
+   * list row follows once the delete is done. Resolves once it committed or
+   * was undone; never rejects.
+   */
+  deleteThreadMessage: (email: Email) => Promise<void>;
   /** Move an email to the inbox or a custom folder (IMAP accounts only).
    *  Throws on failure so callers can surface the error. */
   moveEmail: (accountId: string, emailId: string, targetMailbox: MailboxView) => Promise<void>;
@@ -677,6 +690,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
   unreadOnly: false,
   listSort: DEFAULT_LIST_SORT,
   pendingRemovals: new Set<string>(),
+  pendingMessageRemovals: new Set<string>(),
   snoozes: new Map<string, ThreadSnooze>(),
 
   setPendingChatDraft: (draft) => set({ pendingChatDraft: draft }),
@@ -1366,9 +1380,52 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     if (done.length > 0) useJunkStore.getState().markNotJunkLocally([...new Set(done)]);
   },
 
-  deleteEmail: async (accountId, emailId) => {
-    await api.deleteEmail(accountId, emailId);
-    set((state) => removeEmailFromSlices(state, emailId));
+  deleteThreadMessage: async (email) => {
+    const setPending = (pending: boolean) =>
+      set((state) => {
+        const next = new Set(state.pendingMessageRemovals);
+        if (pending) next.add(email.id);
+        else next.delete(email.id);
+        return { pendingMessageRemovals: next };
+      });
+    const commit = async () => {
+      try {
+        await api.deleteEmail(email.accountId, email.id);
+      } catch (error) {
+        // Gone from the account already: as good as deleted.
+        if (!(isAppErrorPayload(error) && error.code === 'not_found')) {
+          setPending(false);
+          const message = i18n.t('inbox:threadActions.failed.deleteMessage', { detail: errorText(error) });
+          useLogStore.getState().addLog('error', 'sync', message);
+          useToastStore.getState().addToast({ message });
+          return;
+        }
+      }
+      // It stays hidden: deleted now, though a snapshot taken before (an
+      // Undo of the whole conversation) or a failed refresh still holds it.
+      await get().refreshThread(email.accountId, email.threadId);
+      // The list row may have been this message: refetch the list, and keep
+      // the conversation selected through its latest remaining message.
+      set((state) =>
+        state.selectedEmail?.id === email.id
+          ? {
+              selectedEmail:
+                withoutPendingMessages(state.threadEmails, state.pendingMessageRemovals).slice(-1)[0] ?? null,
+            }
+          : {},
+      );
+      get().bumpSentRefresh();
+    };
+    setPending(true);
+    const windowMs = undoWindowMs();
+    if (windowMs === 0) return commit();
+    await scheduleUndoable({
+      windowMs,
+      done: i18n.t('inbox:undo.done.deleteMessage'),
+      undone: i18n.t('inbox:undo.undone.deleteMessage'),
+      commit,
+      undo: () => setPending(false),
+    });
   },
 
   moveEmail: async (accountId, emailId, targetMailbox) => {
@@ -1483,6 +1540,11 @@ export function withoutPendingRemovals(emails: Email[], pending: ReadonlySet<str
   return pending.size === 0 ? emails : emails.filter((e) => !pending.has(keyOf(e)));
 }
 
+/** Pure: hide the messages deleted one by one (`pendingMessageRemovals`). */
+export function withoutPendingMessages(emails: Email[], pending: ReadonlySet<string>): Email[] {
+  return pending.size === 0 ? emails : emails.filter((e) => !pending.has(e.id));
+}
+
 /** Pure: put back the rows with ids in `ids` from `before`, in their old place
  *  (the per-message counterpart of `restoreThreads`). */
 export function restoreEmails<S extends ThreadSlices>(current: S, before: S, ids: ReadonlySet<string>): S {
@@ -1583,31 +1645,57 @@ async function runDeferredThreadAction(
   // stay independent: a rollback or undo only restores its own threads.
   const { keys, before, leaves } = applyOptimistic(threads, action, patch);
   if (leaves) setPendingRemovals(keys, true);
+  await scheduleUndoable({
+    windowMs,
+    done: i18n.t(`inbox:undo.done.${action}`, { count: threads.length }),
+    undone: i18n.t(`inbox:undo.undone.${action}`, { count: threads.length }),
+    commit: async () => {
+      try {
+        await commitThreadAction(threads, action, before);
+      } finally {
+        if (leaves) setPendingRemovals(keys, false);
+      }
+    },
+    undo: () => {
+      if (leaves) setPendingRemovals(keys, false);
+      useEmailStore.setState((current) => restoreThreads(current, before, keys));
+    },
+  });
+}
+
+/**
+ * Put an action in the undo queue (one at a time: scheduling commits whatever
+ * was pending) with a toast lasting the window. `commit` runs when the window
+ * closes and dismisses the toast; the toast's Undo runs `undo` instead and
+ * logs `undone`. Resolves once the action committed or was undone.
+ */
+async function scheduleUndoable(action: {
+  windowMs: number;
+  done: string;
+  undone: string;
+  commit: () => Promise<void>;
+  undo: () => void;
+}): Promise<void> {
   const toasts = useToastStore.getState();
   let toastId: number | null = null;
   const id = pendingThreadActions.schedule(
     {
       commit: async () => {
         if (toastId !== null) toasts.dismissToast(toastId);
-        try {
-          await commitThreadAction(threads, action, before);
-        } finally {
-          if (leaves) setPendingRemovals(keys, false);
-        }
+        await action.commit();
       },
       undo: () => {
-        if (leaves) setPendingRemovals(keys, false);
-        useEmailStore.setState((current) => restoreThreads(current, before, keys));
-        useLogStore.getState().addLog('info', 'sync', i18n.t(`inbox:undo.undone.${action}`, { count: threads.length }));
+        action.undo();
+        useLogStore.getState().addLog('info', 'sync', action.undone);
       },
     },
-    windowMs,
+    action.windowMs,
   );
   toastId = toasts.addToast({
-    message: i18n.t(`inbox:undo.done.${action}`, { count: threads.length }),
+    message: action.done,
     actionLabel: i18n.t('inbox:undo.action'),
     onAction: () => pendingThreadActions.undo(id),
-    durationMs: windowMs,
+    durationMs: action.windowMs,
   });
   await pendingThreadActions.settled(id);
 }

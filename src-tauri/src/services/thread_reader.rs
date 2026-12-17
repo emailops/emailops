@@ -535,6 +535,14 @@ pub fn message_new_content(db: &Database, email: &Email, raw_body: &str) -> Stri
     new_content(&messages).pop().unwrap_or_default()
 }
 
+/// One message's whole body as plain text, nothing removed (quotes,
+/// signature): what forwarding that message on its own carries.
+pub fn message_text(db: &Database, email_id: &str) -> crate::models::error::Result<String> {
+    Ok(crate::services::thread_clean::body_to_plain_text(
+        &db.get_email_body(email_id)?,
+    ))
+}
+
 /// Test fixture shared by the extractors' tests: account `acct`, thread `t1`
 /// with a request (`e1`) and a reply (`e2`) that quotes it.
 #[cfg(test)]
@@ -584,6 +592,46 @@ mod tests {
         let email = db.get_email_by_id("e2").unwrap().expect("e2");
         let raw = db.get_email_body("e2").unwrap();
         assert_eq!(message_new_content(&db, &email, &raw), fixtures::REPLY_NEW);
+    }
+
+    fn set_body(db: &Database, id: &str, body: &str) {
+        db.connection()
+            .execute(
+                "UPDATE email_bodies SET body = ?2 WHERE email_id = ?1",
+                rusqlite::params![id, body],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_messages_text_keeps_what_it_quotes() {
+        let db = Database::new_for_testing().unwrap();
+        fixtures::seed_quoting_thread(&db);
+        let text = message_text(&db, "e2").unwrap();
+        assert!(text.contains(fixtures::REPLY_NEW), "{text}");
+        assert!(text.contains(fixtures::REQUEST), "{text}");
+    }
+
+    #[test]
+    fn a_messages_text_leaves_out_its_stylesheet() {
+        let db = Database::new_for_testing().unwrap();
+        fixtures::seed_quoting_thread(&db);
+        set_body(
+            &db,
+            "e1",
+            "<html><head><style>body{color:red}</style></head><body><p>Hello</p></body></html>",
+        );
+        let text = message_text(&db, "e1").unwrap();
+        assert_eq!(text.trim(), "Hello");
+    }
+
+    #[test]
+    fn a_plain_text_messages_text_keeps_bracketed_addresses() {
+        let db = Database::new_for_testing().unwrap();
+        fixtures::seed_quoting_thread(&db);
+        set_body(&db, "e1", "Write to Ana <ana@example.com>");
+        let text = message_text(&db, "e1").unwrap();
+        assert!(text.contains("ana@example.com"), "{text}");
     }
 
     #[test]

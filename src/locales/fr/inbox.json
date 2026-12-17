@@ -166,7 +166,9 @@
     "backLabel": "Retour",
     "messageCount_one": "{{count}} message",
     "messageCount_other": "{{count}} messages",
-    "messageCount_many": "{{count}} messages"
+    "messageCount_many": "{{count}} messages",
+    "replyAllThreadTitle": "Répondre à tous : toute la conversation",
+    "forwardThreadTitle": "Transférer toute la conversation"
   },
   "compose": {
     "open": "Nouveau message",
@@ -273,7 +275,8 @@
       "notSpam_one": "Impossible de sortir {{count}} conversation du spam : {{detail}}",
       "notSpam_other": "Impossible de sortir {{count}} conversations du spam : {{detail}}",
       "delete_one": "Impossible de supprimer {{count}} conversation : {{detail}}",
-      "delete_other": "Impossible de supprimer {{count}} conversations : {{detail}}"
+      "delete_other": "Impossible de supprimer {{count}} conversations : {{detail}}",
+      "deleteMessage": "Impossible de supprimer le message : {{detail}}"
     }
   },
   "undo": {
@@ -282,13 +285,15 @@
       "archive_one": "{{count}} conversation archivée",
       "archive_other": "{{count}} conversations archivées",
       "delete_one": "{{count}} conversation supprimée",
-      "delete_other": "{{count}} conversations supprimées"
+      "delete_other": "{{count}} conversations supprimées",
+      "deleteMessage": "Message supprimé"
     },
     "undone": {
       "archive_one": "Archivage de {{count}} conversation annulé",
       "archive_other": "Archivage de {{count}} conversations annulé",
       "delete_one": "Suppression de {{count}} conversation annulée",
-      "delete_other": "Suppression de {{count}} conversations annulée"
+      "delete_other": "Suppression de {{count}} conversations annulée",
+      "deleteMessage": "Suppression du message annulée"
     }
   },
   "bulk": {
@@ -425,5 +430,10 @@
     "startFailed": "Impossible de lancer la suppression définitive : {{detail}}",
     "countFailed": "Impossible de compter les messages : {{detail}}",
     "cancelFailed": "Impossible d’annuler : {{detail}}"
+  },
+  "messageActions": {
+    "replyAria": "Répondre à {{sender}}, {{date}}",
+    "moreAria": "Autres actions pour le message de {{sender}}, {{date}}",
+    "delete": "Supprimer"
   }
 }

@@ -36,6 +36,7 @@ import { useLogStore } from '@/stores/logStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import type { Account, Draft, Email } from '@/types';
 import { AiInstructionBar } from './AiInstructionBar';
+import { type ComposerMode, type ComposerScope, composerScopeKey } from './composerSession';
 import { forwardSubject } from './forward';
 import { SendWarningBanner } from './SendWarningBanner';
 
@@ -74,7 +75,14 @@ interface ReplyComposeProps {
   /** Called with the draft after every successful save. */
   onDraftSaved?: (draft: Draft) => void;
   initialBody: string;
-  mode: 'reply' | 'reply-all' | 'forward';
+  mode: ComposerMode;
+  /** Reply All / Forward of the whole conversation (`thread`, the toolbar)
+   *  or of the one message `email` (`message`, its own buttons). Reply always
+   *  answers `email`. */
+  scope?: ComposerScope;
+  /** The message the panel answered left the thread: it now answers `email`,
+   *  the latest, and says so. */
+  targetMissing?: boolean;
   /** Email id → its `Reply-To` addresses, where a reply to it goes instead of
    *  its sender. */
   replyTo?: Record<string, string[]>;
@@ -187,6 +195,127 @@ export function computeReplyAllRecipients(
   return all.size > 0 ? [...all] : computeReplyRecipients(email, threadEmails, selfEmails, replyTo);
 }
 
+export interface Addressing {
+  to: string[];
+  cc: string[];
+}
+
+/**
+ * Reply All from one message of the thread: its sender (or `Reply-To`) and To
+ * in To, its Cc in Cc, minus the user's own addresses. Unlike the toolbar's
+ * Reply All it leaves out people who joined the conversation later. When
+ * nobody is left, it is addressed as Reply would be.
+ */
+export function computeMessageReplyAllRecipients(
+  email: Email,
+  threadEmails: Email[],
+  selfEmails: string[],
+  replyTo: Record<string, string[]> = {},
+): Addressing {
+  const self = new Set(selfEmails.map((e) => e.trim().toLowerCase()));
+  const answerTo = replyTo[email.id]?.length ? replyTo[email.id] : [email.senderEmail];
+  const keep = (list: string[]) => list.map(extractEmail).filter((r) => r.includes('@') && !self.has(r));
+  const to = dedupe(keep([...answerTo, ...email.recipients]));
+  const cc = dedupe(keep(email.cc)).filter((r) => !to.includes(r));
+  if (to.length > 0) return { to, cc };
+  if (cc.length > 0) return { to: cc, cc: [] };
+  return { to: computeReplyRecipients(email, threadEmails, selfEmails, replyTo), cc: [] };
+}
+
+/** Who a reply panel is addressed to before the user changes anything. */
+export function defaultAddressing(
+  email: Email,
+  threadEmails: Email[],
+  selfEmails: string[],
+  replyTo: Record<string, string[]>,
+  mode: ComposerMode,
+  scope: ComposerScope,
+): Addressing {
+  // A forward goes to someone the original had nothing to do with — the whole
+  // point is that the user chooses. Prefilling anyone here risks sending
+  // someone else's mail back to its own sender.
+  if (mode === 'forward') return { to: [], cc: [] };
+  if (mode === 'reply') return { to: computeReplyRecipients(email, threadEmails, selfEmails, replyTo), cc: [] };
+  if (scope === 'thread') {
+    return { to: computeReplyAllRecipients(email, threadEmails, selfEmails, replyTo), cc: [] };
+  }
+  return computeMessageReplyAllRecipients(email, threadEmails, selfEmails, replyTo);
+}
+
+function sameAddresses(a: string[], b: string[]): boolean {
+  const left = new Set(a.map(extractEmail));
+  const right = new Set(b.map(extractEmail));
+  return left.size === right.size && [...left].every((r) => right.has(r));
+}
+
+function sameAddressing(a: Addressing, b: Addressing): boolean {
+  return sameAddresses(a.to, b.to) && sameAddresses(a.cc, b.cc);
+}
+
+/**
+ * The recipients a panel moving to another mode or message takes: `next`,
+ * when the current ones are still the defaults they came from
+ * (`addressedAs`, compared as sets); `null` — keep them — when the user
+ * changed them, or when they came from no default at all.
+ */
+export function planReaddress(
+  current: Addressing,
+  addressedAs: Addressing | null,
+  next: Addressing,
+): Addressing | null {
+  return addressedAs && sameAddressing(current, addressedAs) ? next : null;
+}
+
+/**
+ * Which mode a saved reply draft was written in, told from its recipients
+ * (drafts do not store it): the first of Reply, Reply All of the message and
+ * Reply All of the conversation whose defaults on `target` it still holds.
+ * `null` when the user changed them.
+ */
+export function inferDraftAddressing(
+  draft: { toAddresses: string[]; ccAddresses: string[] },
+  target: Email,
+  threadEmails: Email[],
+  selfEmails: string[],
+  replyTo: Record<string, string[]>,
+): { mode: ComposerMode; scope: ComposerScope } | null {
+  const saved = { to: draft.toAddresses, cc: draft.ccAddresses };
+  const candidates: { mode: ComposerMode; scope: ComposerScope }[] = [
+    { mode: 'reply', scope: 'message' },
+    { mode: 'reply-all', scope: 'message' },
+    { mode: 'reply-all', scope: 'thread' },
+  ];
+  return (
+    candidates.find(({ mode, scope }) =>
+      sameAddressing(saved, defaultAddressing(target, threadEmails, selfEmails, replyTo, mode, scope)),
+    ) ?? null
+  );
+}
+
+/**
+ * How a panel opening on a restored draft is addressed. Its recipients count
+ * as defaults while they are still those of a mode on the message the draft
+ * answers; then they follow the panel's own message and mode (`recipients`)
+ * and stay readdressable (`addressedAs`). Otherwise the user chose them: kept,
+ * and `addressedAs` is null. Without a draft, the panel's defaults.
+ */
+export function openingAddressing(
+  restoredDraft: { emailId: string | null; toAddresses: string[]; ccAddresses: string[] } | null,
+  email: Email,
+  threadEmails: Email[],
+  selfEmails: string[],
+  replyTo: Record<string, string[]>,
+  defaults: Addressing,
+): { recipients: Addressing; addressedAs: Addressing | null } {
+  if (!restoredDraft) return { recipients: defaults, addressedAs: defaults };
+  const saved = { to: restoredDraft.toAddresses, cc: restoredDraft.ccAddresses };
+  const answered = threadEmails.find((e) => e.id === restoredDraft.emailId) ?? email;
+  const writtenAs = inferDraftAddressing(restoredDraft, answered, threadEmails, selfEmails, replyTo);
+  if (!writtenAs) return { recipients: saved, addressedAs: null };
+  const draftDefaults = defaultAddressing(answered, threadEmails, selfEmails, replyTo, writtenAs.mode, writtenAs.scope);
+  return { recipients: planReaddress(saved, draftDefaults, defaults) ?? saved, addressedAs: defaults };
+}
+
 type RecipientField = 'to' | 'cc' | 'bcc';
 
 function dedupe(values: string[]): string[] {
@@ -229,6 +358,8 @@ export function ReplyCompose({
   adoptDraftId,
   initialBody,
   mode,
+  scope = 'thread',
+  targetMissing = false,
   replyTo = NO_REPLY_TO,
   initialAttachments = [],
   attachmentsLoading = false,
@@ -242,6 +373,7 @@ export function ReplyCompose({
 }: ReplyComposeProps) {
   const addLog = useLogStore((s) => s.addLog);
   const { t } = useTranslation(['compose', 'common']);
+  const fmt = useFormatters();
   const selfEmails = accounts.map((a) => a.email.toLowerCase());
   const [fromAccountId, setFromAccountId] = useState(defaultAccountId);
   const senderOptions = useSenderOptions(accounts);
@@ -285,22 +417,16 @@ export function ReplyCompose({
     );
   }, [initialBody, signatureKind, currentSignature]);
 
-  // Compute initial recipients
-  const initialTo = (() => {
-    // A forward goes to someone the original had nothing to do with — the whole
-    // point is that the user chooses. Prefilling anyone here risks sending
-    // someone else's mail back to its own sender.
-    if (mode === 'forward') {
-      return [];
-    }
-    if (mode === 'reply') {
-      return computeReplyRecipients(email, threadEmails, selfEmails, replyTo);
-    }
-    return computeReplyAllRecipients(email, threadEmails, selfEmails, replyTo);
-  })();
-
-  const [toRecipients, setToRecipients] = useState<string[]>(() => restoredDraft?.toAddresses ?? initialTo);
-  const [ccRecipients, setCcRecipients] = useState<string[]>(() => restoredDraft?.ccAddresses ?? []);
+  // Who the panel is addressed to unless the user changes it.
+  const defaults = defaultAddressing(email, threadEmails, selfEmails, replyTo, mode, scope);
+  const [opening] = useState(() =>
+    openingAddressing(restoredDraft, email, threadEmails, selfEmails, replyTo, defaults),
+  );
+  const [toRecipients, setToRecipients] = useState<string[]>(opening.recipients.to);
+  const [ccRecipients, setCcRecipients] = useState<string[]>(opening.recipients.cc);
+  // The defaults the recipients on screen came from, so moving to another mode
+  // or message can readdress them; null when the user chose them.
+  const addressedAs = useRef<Addressing | null>(opening.addressedAs);
   // The chat panel reads this reply as the draft on screen. A forward never:
   // its body carries someone else's message.
   useDraftContextSource(mode !== 'forward', {
@@ -312,7 +438,8 @@ export function ReplyCompose({
     bodyHtml,
     replyToEmailId: email.id,
   });
-  const [showCc, setShowCc] = useState(() => (restoredDraft?.ccAddresses.length ?? 0) > 0);
+  // Never a hidden Cc: whatever is in it goes out.
+  const [showCc, setShowCc] = useState(() => opening.recipients.cc.length > 0);
   const [bccRecipients, setBccRecipients] = useState<string[]>(() => restoredDraft?.bccAddresses ?? []);
   const [showBcc, setShowBcc] = useState(() => (restoredDraft?.bccAddresses?.length ?? 0) > 0);
   // Prefilled as it will go out; the user may edit it. The threading headers
@@ -369,22 +496,31 @@ export function ReplyCompose({
   });
   const sentRef = useRef(false);
 
-  // Reply and Reply All share this panel: moving between them readdresses it,
-  // unless the user already chose the recipients.
-  const addressedMode = useRef(mode);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on a change of mode only
-  useEffect(() => {
-    if (addressedMode.current === mode) return;
-    addressedMode.current = mode;
-    const opened = openedWith.current;
-    if (toRecipients.join() !== opened.to.join() || ccRecipients.join() !== opened.cc.join()) return;
-    openedWith.current = { ...opened, to: initialTo };
-    setToRecipients(initialTo);
-  }, [mode]);
+  // Reply and Reply All, and every message of the thread, share this panel:
+  // moving between them readdresses it, unless the user already chose the
+  // recipients. A readdress is not an edit (`openedWith` follows it), but a
+  // draft already saved takes it, and moves to the new message with it. A
+  // draft restored onto another message than the one it answers moves on
+  // opening.
+  const addressKey = `${mode}:${scope}:${email.id}`;
+  const draftElsewhere = restoredDraft !== null && restoredDraft.emailId !== email.id;
+  const addressedKey = useRef(draftElsewhere ? '' : addressKey);
+  const addressedEmailId = useRef(draftElsewhere ? restoredDraft.emailId : email.id);
+
+  // A conversation forward carries the messages it opened with, whatever
+  // leaves the thread afterwards.
+  const [forwardedCount] = useState(threadEmails.length);
+  const scopeKey = composerScopeKey({ mode, scope, restoredUnmatched: addressedAs.current === null });
+  const scopeLine = t(`compose:scope.${scopeKey}`, {
+    sender: email.sender || email.senderEmail,
+    date: fmt.date(email.timestamp, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    count:
+      scopeKey === 'forwardThread' ? forwardedCount : toRecipients.length + ccRecipients.length + bccRecipients.length,
+  });
 
   /** The draft as the panel holds it now. */
   const draftState = (): ComposeDraftState => ({
-    emailId: isForward ? undefined : (restoredDraft?.emailId ?? email.id),
+    emailId: isForward ? undefined : email.id,
     accountId: draftAccountId,
     toAddresses: toRecipients,
     ccAddresses: ccRecipients,
@@ -429,6 +565,30 @@ export function ReplyCompose({
     email,
     restoredDraft,
   ]);
+
+  // After the autosave above: in the render that moves the panel, that one
+  // still sees the old recipients, and must not take them for an edit.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on a change of mode, scope or target only
+  useEffect(() => {
+    if (addressedKey.current === addressKey) return;
+    addressedKey.current = addressKey;
+    const current = { to: toRecipients, cc: ccRecipients };
+    const next = planReaddress(current, addressedAs.current, defaults);
+    if (next) {
+      addressedAs.current = next;
+      openedWith.current = { ...openedWith.current, to: next.to, cc: next.cc };
+      setToRecipients(next.to);
+      setCcRecipients(next.cc);
+      if (next.cc.length > 0) setShowCc(true);
+    }
+    const readdressed = next !== null && !sameAddressing(next, current);
+    const moved = addressedEmailId.current !== email.id;
+    addressedEmailId.current = email.id;
+    if (!readdressed && !moved) return;
+    if (isForward || !autosaverRef.current?.currentId()) return;
+    const state = { ...draftState(), toAddresses: next?.to ?? toRecipients, ccAddresses: next?.cc ?? ccRecipients };
+    if (shouldAutosaveDraft(state)) debouncedRef.current.schedule(state);
+  }, [addressKey]);
 
   // Leaving the thread must not drop the edit still inside the quiet period.
   useEffect(() => {
@@ -664,7 +824,7 @@ export function ReplyCompose({
     input: string,
     setInput: (v: string) => void,
   ) => (
-    <div className="flex items-start gap-2 mb-2">
+    <div className="flex items-start gap-2 mb-2" data-testid={`recipients-${field}`}>
       <span className="text-sm text-gray-500 mt-1.5 w-8 flex-shrink-0">{label}</span>
       <div
         className="flex-1 flex flex-wrap gap-1 items-center border border-gray-300 rounded-lg px-2 py-1.5 bg-white min-h-[36px] focus-within:border-primary-500 focus-within:ring-2 focus-within:ring-primary-100"
@@ -751,6 +911,12 @@ export function ReplyCompose({
       {/* Pinned while the panel scrolls: with a long draft the Send button and
           what comes after it can be far from what is on screen. */}
       <InlineError message={sendError} className="sticky top-0 z-10 mb-3" />
+
+      {/* What this panel does: which message or conversation it answers. */}
+      <div data-testid="reply-scope" className="mb-2 text-xs text-gray-500">
+        {targetMissing && <p className="text-amber-700">{t('compose:scope.targetGone')}</p>}
+        <p className="truncate">{scopeLine}</p>
+      </div>
 
       {/* From selector */}
       <div className="flex items-center gap-2 mb-2">

@@ -206,5 +206,16 @@
     "failed": "« {{name}} » n'a pas pu être joint : {{error}}"
   },
   "removeAttachment": "Retirer {{name}}",
-  "draftFilesNotSaved": "Le brouillon contenant les pièces jointes n'a pas pu être enregistré, rien n'a donc été envoyé. Réessayez."
+  "draftFilesNotSaved": "Le brouillon contenant les pièces jointes n'a pas pu être enregistré, rien n'a donc été envoyé. Réessayez.",
+  "scope": {
+    "reply": "Réponse à {{sender}} · {{date}}",
+    "replyAllMessage": "Réponse à tous sur le message de {{sender}} · {{date}}",
+    "replyAllThread_one": "Réponse à tous dans la conversation ({{count}} personne)",
+    "replyAllThread_other": "Réponse à tous dans la conversation ({{count}} personnes)",
+    "forwardMessage": "Transfert du message de {{sender}} · {{date}}",
+    "forwardThread_one": "Transfert de la conversation ({{count}} message)",
+    "forwardThread_other": "Transfert de la conversation ({{count}} messages)",
+    "draft": "Brouillon de réponse à {{sender}} · {{date}}",
+    "targetGone": "Le message auquel vous répondiez n'existe plus ; réponse au plus récent."
+  }
 }
