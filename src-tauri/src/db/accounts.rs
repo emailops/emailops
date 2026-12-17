@@ -220,9 +220,13 @@ impl Database {
         tx.execute("DELETE FROM emails WHERE account_id = ?1", params![id])?;
         tx.execute("DELETE FROM sync_state WHERE account_id = ?1", params![id])?;
 
-        // Dev-mode credential stores have no FK; delete explicitly.
+        // Dev-mode credential stores and per-account preferences have no FK; delete explicitly.
         tx.execute("DELETE FROM dev_tokens WHERE account_id = ?1", params![id])?;
         tx.execute("DELETE FROM dev_imap_creds WHERE account_id = ?1", params![id])?;
+        tx.execute(
+            "DELETE FROM user_preferences WHERE key = ?1",
+            params![format!("imap_archive_folder:{id}")],
+        )?;
 
         // Final delete cascades the remaining account-scoped tables:
         // attachments, attachment_rules, classification_rules, smart_filter_prefs,

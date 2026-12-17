@@ -78,8 +78,9 @@ pub(super) fn mailbox_scope_sql(
         "spam" | "archive" => {
             // Flat per-email list scoped to the mailbox, ordered by timestamp.
             // `archive` is mail taken out of the inbox (Gmail without the
-            // INBOX label, Outlook's Archive folder); an IMAP account files it
-            // in its archive folder instead, which is a `folder:` view.
+            // INBOX label, Outlook's Archive folder); IMAP archive folders are
+            // resolved per-account in `resolve_archive_targets` before building
+            // the SQL so every query stays on `idx_emails_account_mailbox`.
             conditions.push(format!("{prefix}is_deleted = 0"));
             conditions.push(format!("{prefix}mailbox = '{view}'"));
         }
@@ -346,6 +347,145 @@ impl Database {
     ///
     /// `unread_only` keeps the unread rows (see [`mailbox_scope_sql`]); pass
     /// the same value to [`Database::count_emails`].
+    /// Resolve the concrete `(account_id, mailbox)` pairs for the `archive`
+    /// view across `scope`. Returns `Ok(None)` when every in-scope account uses
+    /// the canonical `'archive'` mailbox (Gmail/Outlook), keeping the untouched
+    /// single-table indexed query with zero overhead.
+    fn resolve_archive_targets(&self, scope: crate::db::AccountScope<'_>) -> Result<Option<Vec<(String, String)>>> {
+        let conn = self.reader();
+        let account_ids: Vec<String> = match scope {
+            crate::db::AccountScope::Account(id) => vec![id.to_string()],
+            crate::db::AccountScope::AllEnabled => {
+                let mut stmt = conn.prepare("SELECT id FROM accounts WHERE enabled = 1")?;
+                let ids = stmt
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                ids
+            }
+        };
+        let mut targets: Vec<(String, String)> = Vec::with_capacity(account_ids.len());
+        let mut has_imap_folder = false;
+        for account_id in account_ids {
+            let pref_key = format!("imap_archive_folder:{account_id}");
+            let mapped: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM user_preferences WHERE key = ?1",
+                    params![pref_key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .filter(|v| !v.is_empty());
+            if let Some(path) = mapped {
+                has_imap_folder = true;
+                targets.push((account_id, format!("folder:{path}")));
+                continue;
+            }
+            // No explicit mapping yet: probe standard IMAP archive folder names
+            // via an indexed seek on `idx_emails_account_mailbox`.
+            let fallback: Option<String> = conn
+                .query_row(
+                    "SELECT mailbox FROM emails
+                     WHERE account_id = ?1 AND is_deleted = 0
+                       AND mailbox IN (
+                         'folder:Archive', 'folder:Archives', 'folder:INBOX.Archive',
+                         'folder:INBOX/Archive', 'folder:Archiv', 'folder:INBOX.Archiv',
+                         'folder:INBOX/Archiv', 'folder:Archivo'
+                       )
+                     LIMIT 1",
+                    params![account_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            if let Some(mbox) = fallback {
+                has_imap_folder = true;
+                targets.push((account_id, mbox));
+            } else {
+                targets.push((account_id, "archive".to_string()));
+            }
+        }
+        if !has_imap_folder {
+            return Ok(None);
+        }
+        Ok(Some(targets))
+    }
+
+    /// Build a `UNION ALL` query over per-account `(account_id, mailbox)` pairs
+    /// so every branch does a direct index seek on `idx_emails_account_mailbox`
+    /// without `OR` or correlated subqueries.
+    #[allow(clippy::too_many_arguments)]
+    fn archive_union_query(
+        targets: &[(String, String)],
+        limit: i32,
+        offset: i32,
+        cursor: Option<(i64, &str)>,
+        category: Option<&str>,
+        unread_only: bool,
+        sort: ListSort,
+    ) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
+        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        let mut param_idx = 1usize;
+
+        let cat_clause = if let Some(cat) = category {
+            let p = param_idx;
+            params_vec.push(Box::new(cat.to_string()));
+            param_idx += 1;
+            format!(" AND e.category = ?{p}")
+        } else {
+            String::new()
+        };
+        let unread_clause = if unread_only { " AND e.is_read = 0" } else { "" };
+        let cursor_clause = if let Some((ts, id)) = cursor {
+            let p_ts = param_idx;
+            let p_id = param_idx + 1;
+            params_vec.push(Box::new(ts));
+            params_vec.push(Box::new(id.to_string()));
+            param_idx += 2;
+            format!(" AND (e.timestamp < ?{p_ts} OR (e.timestamp = ?{p_ts} AND e.id < ?{p_id}))")
+        } else {
+            String::new()
+        };
+
+        let use_offset = cursor.is_none() && offset > 0;
+        let arm_limit = if use_offset { limit + offset } else { limit };
+        let arm_limit_idx = param_idx;
+        params_vec.push(Box::new(arm_limit));
+        param_idx += 1;
+
+        let cols = qualified_email_columns("e");
+        let arm_order = sort.order_by("e.", "e.timestamp");
+        let mut arms = Vec::with_capacity(targets.len());
+        for (acct_id, mbox) in targets {
+            let p_acct = param_idx;
+            let p_mbox = param_idx + 1;
+            params_vec.push(Box::new(acct_id.clone()));
+            params_vec.push(Box::new(mbox.clone()));
+            param_idx += 2;
+            arms.push(format!(
+                "SELECT * FROM (SELECT {cols} FROM emails e \
+                 WHERE e.account_id = ?{p_acct} AND e.is_deleted = 0 AND e.mailbox = ?{p_mbox}\
+                 {cat_clause}{unread_clause}{cursor_clause} \
+                 ORDER BY {arm_order} LIMIT ?{arm_limit_idx})"
+            ));
+        }
+
+        let limit_idx = param_idx;
+        let paging = if use_offset {
+            params_vec.push(Box::new(limit));
+            params_vec.push(Box::new(offset));
+            format!("LIMIT ?{limit_idx} OFFSET ?{}", limit_idx + 1)
+        } else {
+            params_vec.push(Box::new(limit));
+            format!("LIMIT ?{limit_idx}")
+        };
+
+        let sql = format!(
+            "SELECT {EMAIL_COLUMNS} FROM ({}) ORDER BY {} {paging}",
+            arms.join(" UNION ALL "),
+            sort.order_by("", "timestamp"),
+        );
+        (sql, params_vec)
+    }
+
     pub fn get_emails(
         &self,
         scope: crate::db::AccountScope<'_>,
@@ -356,6 +496,33 @@ impl Database {
         category: Option<&str>,
         unread_only: bool,
     ) -> Result<Vec<Email>> {
+        if mailbox == Some("archive") {
+            if let Some(targets) = self.resolve_archive_targets(scope)? {
+                let (sql, params_vec) = if targets.len() == 1 {
+                    Self::email_list_query(
+                        crate::db::AccountScope::Account(&targets[0].0),
+                        limit,
+                        offset,
+                        cursor,
+                        Some(&targets[0].1),
+                        category,
+                        unread_only,
+                        ListSort::default(),
+                    )
+                } else {
+                    Self::archive_union_query(
+                        &targets,
+                        limit,
+                        offset,
+                        cursor,
+                        category,
+                        unread_only,
+                        ListSort::default(),
+                    )
+                };
+                return self.read_email_list(&sql, params_vec);
+            }
+        }
         let (sql, params_vec) = Self::email_list_query(
             scope,
             limit,
@@ -383,6 +550,25 @@ impl Database {
         unread_only: bool,
         sort: ListSort,
     ) -> Result<Vec<Email>> {
+        if mailbox == Some("archive") {
+            if let Some(targets) = self.resolve_archive_targets(scope)? {
+                let (sql, params_vec) = if targets.len() == 1 {
+                    Self::email_list_query(
+                        crate::db::AccountScope::Account(&targets[0].0),
+                        limit,
+                        offset,
+                        None,
+                        Some(&targets[0].1),
+                        category,
+                        unread_only,
+                        sort,
+                    )
+                } else {
+                    Self::archive_union_query(&targets, limit, offset, None, category, unread_only, sort)
+                };
+                return self.read_email_list(&sql, params_vec);
+            }
+        }
         let (sql, params_vec) =
             Self::email_list_query(scope, limit, offset, None, mailbox, category, unread_only, sort);
         self.read_email_list(&sql, params_vec)
@@ -411,16 +597,44 @@ impl Database {
         mailbox: Option<&str>,
         unread_only: bool,
     ) -> Vec<String> {
-        let (sql, binds) = Self::email_list_query(
-            scope,
-            limit,
-            offset,
-            None,
-            mailbox,
-            None,
-            unread_only,
-            ListSort::default(),
-        );
+        let (sql, binds) = if mailbox == Some("archive") {
+            match self.resolve_archive_targets(scope).unwrap() {
+                Some(targets) if targets.len() == 1 => Self::email_list_query(
+                    crate::db::AccountScope::Account(&targets[0].0),
+                    limit,
+                    offset,
+                    None,
+                    Some(&targets[0].1),
+                    None,
+                    unread_only,
+                    ListSort::default(),
+                ),
+                Some(targets) => {
+                    Self::archive_union_query(&targets, limit, offset, None, None, unread_only, ListSort::default())
+                }
+                None => Self::email_list_query(
+                    scope,
+                    limit,
+                    offset,
+                    None,
+                    mailbox,
+                    None,
+                    unread_only,
+                    ListSort::default(),
+                ),
+            }
+        } else {
+            Self::email_list_query(
+                scope,
+                limit,
+                offset,
+                None,
+                mailbox,
+                None,
+                unread_only,
+                ListSort::default(),
+            )
+        };
         let conn = self.reader();
         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
@@ -860,6 +1074,22 @@ impl Database {
         mailbox: Option<&str>,
         unread_only: bool,
     ) -> Result<i32> {
+        if mailbox == Some("archive") {
+            if let Some(targets) = self.resolve_archive_targets(scope)? {
+                let conn = self.reader();
+                let sql = if unread_only {
+                    "SELECT COUNT(*) FROM emails WHERE account_id = ?1 AND is_deleted = 0 AND mailbox = ?2 AND is_read = 0"
+                } else {
+                    "SELECT COUNT(*) FROM emails WHERE account_id = ?1 AND is_deleted = 0 AND mailbox = ?2"
+                };
+                let mut total = 0i32;
+                for (acct_id, mbox) in targets {
+                    let n: i32 = conn.query_row(sql, params![acct_id, mbox], |row| row.get(0))?;
+                    total += n;
+                }
+                return Ok(total);
+            }
+        }
         let conn = self.reader();
 
         let mut conditions: Vec<String> = Vec::new();
@@ -1787,6 +2017,76 @@ mod tests {
             db.count_emails(AccountScope::Account("acc1"), Some("archive"), false)
                 .unwrap(),
             1
+        );
+    }
+
+    #[test]
+    fn unified_archive_includes_imap_archive_folders_by_mapping_and_fallback_name() {
+        let db = Database::new_for_testing().unwrap();
+        insert_account(&db, "gmail", "g@example.com");
+        insert_account(&db, "imap-default", "p@example.com");
+        insert_account(&db, "imap-mapped", "m@example.com");
+
+        insert_email(&db, "g-arch", "gmail", "t1", 100);
+        set_mailbox(&db, "g-arch", "archive");
+
+        insert_email(&db, "p-archiv", "imap-default", "t2", 200);
+        set_mailbox(&db, "p-archiv", "folder:Archiv");
+
+        insert_email(&db, "p-other", "imap-default", "t3", 250);
+        set_mailbox(&db, "p-other", "folder:Work");
+
+        // Account with an RFC 6154 \Archive folder carrying a custom name.
+        db.set_preference("imap_archive_folder:imap-mapped", "Ablage").unwrap();
+        insert_email(&db, "m-ablage", "imap-mapped", "t4", 300);
+        set_mailbox(&db, "m-ablage", "folder:Ablage");
+        // A separate folder named "Archive" must not match once \Archive is mapped.
+        insert_email(&db, "m-stray", "imap-mapped", "t5", 350);
+        set_mailbox(&db, "m-stray", "folder:Archive");
+
+        let emails = db
+            .get_emails(AccountScope::AllEnabled, 50, 0, None, Some("archive"), None, false)
+            .unwrap();
+        let ids: Vec<&str> = emails.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["m-ablage", "p-archiv", "g-arch"]);
+        assert_eq!(
+            db.count_emails(AccountScope::AllEnabled, Some("archive"), false)
+                .unwrap(),
+            3
+        );
+
+        // Verify query plans stay indexed: no full-table scan and no correlated
+        // subqueries on either single-account Gmail or mixed Gmail+IMAP archive.
+        let single_plan = db
+            .explain_get_emails(AccountScope::Account("gmail"), 50, 0, Some("archive"), false)
+            .join("\n");
+        assert!(
+            !single_plan.contains("SCAN emails"),
+            "single Gmail archive scanned:\n{single_plan}"
+        );
+        assert!(
+            !single_plan.contains("CORRELATED"),
+            "single Gmail archive had correlated subquery:\n{single_plan}"
+        );
+        assert!(
+            !single_plan.contains("TEMP B-TREE"),
+            "single Gmail archive sorted with temp B-tree:\n{single_plan}"
+        );
+
+        let unified_plan = db
+            .explain_get_emails(AccountScope::AllEnabled, 50, 0, Some("archive"), false)
+            .join("\n");
+        assert!(
+            !unified_plan.contains("SCAN emails"),
+            "unified archive scanned:\n{unified_plan}"
+        );
+        assert!(
+            !unified_plan.contains("CORRELATED"),
+            "unified archive had correlated subquery:\n{unified_plan}"
+        );
+        assert!(
+            unified_plan.contains("idx_emails_account_mailbox"),
+            "unified archive should seek idx_emails_account_mailbox:\n{unified_plan}"
         );
     }
 
