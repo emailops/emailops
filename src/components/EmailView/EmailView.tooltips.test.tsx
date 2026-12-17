@@ -72,8 +72,9 @@ const titles = () => Array.from(container.querySelectorAll('header button')).map
 describe('EmailView toolbar tooltips', () => {
   it.each([
     'Reply (R)',
-    'Reply all (A)',
-    'Forward (F)',
+    // The toolbar's Reply all and Forward take the whole conversation.
+    'Reply all: everyone in the conversation (A)',
+    'Forward the whole conversation (F)',
     'Archive (E)',
     'Snooze (B)',
     'Mark as unread (Shift+U)',
