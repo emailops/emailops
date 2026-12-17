@@ -10,7 +10,7 @@ vi.mock('react-i18next', () => ({
         .join(',');
       return args ? `${key}(${args})` : key;
     },
-    i18n: { language: 'en' },
+    i18n: { language: 'en', getFixedT: () => (key: string) => key },
   }),
 }));
 
@@ -113,6 +113,25 @@ describe('LensChartPanel', () => {
     expect(bars()).toHaveLength(3);
     expect(container.textContent).toContain('lenses:chart.titleCount_month');
     expect(container.textContent).toContain('lenses:chart.total(value=5)');
+  });
+
+  it('draws nothing of the old chart while the bars of new settings load', async () => {
+    await render(lens(COUNT));
+    expect(bars()).toHaveLength(3);
+    vi.mocked(api.getLensChartData).mockReturnValueOnce(new Promise(() => {}));
+
+    await render(lens({ ...COUNT, period: 'week' }));
+
+    expect(bars()).toHaveLength(0);
+  });
+
+  it('keeps the bars on screen while the same chart reloads its rows', async () => {
+    await render(lens(COUNT));
+    vi.mocked(api.getLensChartData).mockReturnValueOnce(new Promise(() => {}));
+
+    await render(lens(COUNT), []);
+
+    expect(bars()).toHaveLength(3);
   });
 
   it("draws only the rows the table's column filters keep", async () => {

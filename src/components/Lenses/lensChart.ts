@@ -63,22 +63,28 @@ export function planChartBars(buckets: LensChartBucket[], period: LensChartPerio
     currencies.length === 0 ? 0 : buckets.filter((b) => b.currency === null).reduce((n, b) => n + b.rows, 0);
 
   const periods = [...new Set(drawn.map((b) => b.period))].sort();
-  const bars: ChartBar[] = [];
+  const shown: ChartBar[] = [];
+  let truncated = false;
   const first = periods[0];
   const last = periods[periods.length - 1];
   if (first && last) {
-    for (let key = first; key <= last; key = nextPeriod(key, period)) {
+    // Walk back from the newest period, so one row dated centuries away
+    // never costs more than MAX_BARS steps nor pushes the recent bars out.
+    const start = periodDate(first).getTime();
+    let date = periodDate(last);
+    while (date.getTime() >= start && shown.length < MAX_BARS) {
+      const key = periodKey(date);
       const inPeriod = series.map((c) => drawn.find((b) => b.period === key && b.currency === c));
-      bars.push({
+      shown.unshift({
         period: key,
         values: inPeriod.map((b) => b?.value ?? 0),
         rows: inPeriod.map((b) => b?.rows ?? 0),
       });
+      date = previousPeriod(date, period);
     }
+    truncated = date.getTime() >= start;
   }
 
-  const truncated = bars.length > MAX_BARS;
-  const shown = truncated ? bars.slice(-MAX_BARS) : bars;
   return {
     series,
     bars: shown,
@@ -103,23 +109,32 @@ function drawnCurrencies(buckets: LensChartBucket[]): string[] {
     .sort();
 }
 
-/** The key of the period after `key`. Calendar arithmetic on local dates, so a
- *  week stays seven days across a daylight-saving change. */
-function nextPeriod(key: string, period: LensChartPeriod): string {
-  const [y, m, d] = key.split('-').map(Number) as [number, number, number];
-  const next =
-    period === 'week' ? new Date(y, m - 1, d + 7) : period === 'month' ? new Date(y, m, 1) : new Date(y + 1, 0, 1);
-  return periodKey(next);
+/** The start of the period before `date`. Calendar arithmetic on local
+ *  dates, so a week stays seven days across a daylight-saving change. */
+function previousPeriod(date: Date, period: LensChartPeriod): Date {
+  const y = date.getFullYear();
+  const m = date.getMonth();
+  if (period === 'week') return localDate(y, m, date.getDate() - 7);
+  return period === 'month' ? localDate(y, m - 1, 1) : localDate(y - 1, 0, 1);
 }
 
-/** `YYYY-MM-DD` of a local date. */
+/** `YYYY-MM-DD` of a local date, the year always in four digits as SQLite
+ *  writes it. */
 function periodKey(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const pad = (n: number, width = 2) => String(n).padStart(width, '0');
+  return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /** The local date a period key names (never `new Date(key)`, which reads it as UTC). */
 export function periodDate(key: string): Date {
   const [y, m, d] = key.split('-').map(Number) as [number, number, number];
-  return new Date(y, m - 1, d);
+  return localDate(y, m - 1, d);
+}
+
+/** Local midnight of a calendar day. `setFullYear`, because `new Date(y, …)`
+ *  reads the years 0 to 99 as 1900 to 1999. */
+function localDate(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(2000, 0, 1);
+  date.setFullYear(year, monthIndex, day);
+  return date;
 }

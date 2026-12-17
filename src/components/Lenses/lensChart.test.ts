@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { LensChartBucket, LensColumn } from '@/types';
 
-import { filterColumns, MAX_BARS, MAX_SERIES, planChartBars, sumColumns } from './lensChart';
+import { filterColumns, MAX_BARS, MAX_SERIES, periodDate, planChartBars, sumColumns } from './lensChart';
 
 function bucket(period: string, value: number, currency: string | null = null, rows = value): LensChartBucket {
   return { period, currency, value, rows };
@@ -124,6 +124,27 @@ describe('planChartBars', () => {
     expect(plan.truncated).toBe(true);
     expect(plan.bars[plan.bars.length - 1]?.period).toBe('2026-12-01');
     expect(plan.totals).toEqual([12]);
+  });
+});
+
+describe('planChartBars with dates far from today', () => {
+  it('ends on the last period of year 9999 without stepping past it', () => {
+    const plan = planChartBars([bucket('2026-01-01', 1), bucket('9999-12-01', 2)], 'month');
+    expect(plan.bars).toHaveLength(MAX_BARS);
+    expect(plan.bars[plan.bars.length - 1]).toEqual({ period: '9999-12-01', values: [2], rows: [2] });
+    expect(plan.truncated).toBe(true);
+  });
+
+  it('keeps the recent bars when one row is dated before the year 1000', () => {
+    const plan = planChartBars([bucket('0100-01-01', 1), bucket('2026-03-01', 4)], 'month');
+    expect(plan.bars[plan.bars.length - 1]).toEqual({ period: '2026-03-01', values: [4], rows: [4] });
+    expect(plan.truncated).toBe(true);
+  });
+
+  it('steps the years before 100 as themselves, not as 19xx', () => {
+    const plan = planChartBars([bucket('0049-01-01', 1), bucket('0050-01-01', 2)], 'year');
+    expect(plan.bars.map((b) => b.period)).toEqual(['0049-01-01', '0050-01-01']);
+    expect(periodDate('0050-01-01').getFullYear()).toBe(50);
   });
 });
 

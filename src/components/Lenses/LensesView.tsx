@@ -134,6 +134,8 @@ export function LensesView({ initialLensId, onCreateWithChat, onOpenRow, selecte
 
   const openChart = () => {
     if (!activeLens) return;
+    // The chart draws above the Lens's rows, not the excluded ones: show them.
+    if (showExcluded) void setShowExcluded(false);
     setEditingChart(true);
     if (activeLens.chart) return;
     setLensChart(activeLens.id, DEFAULT_CHART).catch((err) => {

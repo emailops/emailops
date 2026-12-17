@@ -12,6 +12,7 @@ import { useLogStore } from '@/stores/logStore';
 import type { LensChart, LensChartPeriod, LensColumn, LensColumnValueCount } from '@/types';
 
 import { filterColumns, sumColumns } from './lensChart';
+import { useColumnLabel } from './useColumnLabel';
 
 interface LensChartEditorProps {
   lensId: string;
@@ -24,6 +25,7 @@ const PERIODS: LensChartPeriod[] = ['week', 'month', 'year'];
 
 export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartEditorProps) {
   const { t } = useTranslation(['common', 'lenses']);
+  const columnLabel = useColumnLabel();
   // The filter column lives here until a value is ticked: a filter without a
   // value would keep no rows, so it is never saved.
   const [filterKey, setFilterKey] = useState(chart.filter?.key ?? '');
@@ -59,7 +61,29 @@ export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartE
 
   const measure = chart.aggregate === 'sum' && chart.valueKey ? `sum:${chart.valueKey}` : 'count';
   const ticked = chart.filter?.key === filterKey ? chart.filter.values : [];
-  const noValues = values !== null && values.length === 0;
+  // A ticked value no row has any more stays listed, at 0, so it can be
+  // unticked and is not dropped when another value is ticked.
+  const listed =
+    values === null
+      ? null
+      : [
+          ...values.map((v) => ({ value: v.value ?? '', count: v.count })),
+          ...ticked.filter((v) => !values.some((c) => c.value === v)).map((v) => ({ value: v, count: 0 })),
+        ];
+  const noValues = listed !== null && listed.length === 0;
+  // A column the Lens no longer has stays an option, so choosing another
+  // one (or counting rows, or no filter) changes the select and fixes the chart.
+  const sumOptions = sumColumns(columns).map((c) => ({
+    value: `sum:${c.key}`,
+    label: t('lenses:chart.sumOf', { column: columnLabel(c) }),
+  }));
+  if (measure !== 'count' && !sumOptions.some((o) => o.value === measure)) {
+    sumOptions.push({ value: measure, label: t('lenses:chart.removedColumn', { column: chart.valueKey }) });
+  }
+  const filterOptions = filterColumns(columns).map((c) => ({ value: c.key, label: columnLabel(c) }));
+  if (filterKey && !filterOptions.some((o) => o.value === filterKey)) {
+    filterOptions.push({ value: filterKey, label: t('lenses:chart.removedColumn', { column: filterKey }) });
+  }
   const [valuesOpen, setValuesOpen] = useState(false);
   const valuesRef = useRef<HTMLDivElement>(null);
 
@@ -83,8 +107,8 @@ export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartE
   // Ticking keeps the list's order; unticking the last value removes the
   // filter, which would otherwise keep no rows.
   const toggleValue = (value: string) => {
-    const next = (values ?? [])
-      .map((v) => v.value ?? '')
+    const next = (listed ?? [])
+      .map((v) => v.value)
       .filter((v) => (v === value ? !ticked.includes(v) : ticked.includes(v)));
     onChange({
       ...chart,
@@ -98,13 +122,7 @@ export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartE
         {t('lenses:chart.measure')}
         <Select
           value={measure}
-          options={[
-            { value: 'count', label: t('lenses:chart.countRows') },
-            ...sumColumns(columns).map((c) => ({
-              value: `sum:${c.key}`,
-              label: t('lenses:chart.sumOf', { column: c.label }),
-            })),
-          ]}
+          options={[{ value: 'count', label: t('lenses:chart.countRows') }, ...sumOptions]}
           onChange={(value) =>
             onChange(
               value === 'count'
@@ -130,13 +148,13 @@ export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartE
         {t('lenses:chart.filter')}
         <Select
           value={filterKey}
-          options={[
-            { value: '', label: t('lenses:chart.noFilter') },
-            ...filterColumns(columns).map((c) => ({ value: c.key, label: c.label })),
-          ]}
+          options={[{ value: '', label: t('lenses:chart.noFilter') }, ...filterOptions]}
           onChange={(key) => {
             setFilterKey(key);
-            if (!key && chart.filter) onChange({ ...chart, filter: null });
+            setValuesOpen(false);
+            // The saved values belong to the old column: keeping them would
+            // filter on a column the editor no longer shows.
+            if (chart.filter && chart.filter.key !== key) onChange({ ...chart, filter: null });
           }}
           ariaLabel={t('lenses:chart.filter')}
           size="xs"
@@ -149,28 +167,24 @@ export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartE
             type="button"
             aria-label={t('lenses:chart.filterValue')}
             aria-expanded={valuesOpen}
-            disabled={values === null || noValues}
+            disabled={listed === null || noValues}
             onClick={() => setValuesOpen((o) => !o)}
             className="max-w-[16rem] truncate rounded border border-gray-300 px-2 py-0.5 text-left text-[11px] text-gray-800 hover:bg-gray-100 disabled:opacity-50"
           >
             {ticked.length > 0 ? ticked.join(', ') : t('lenses:chart.pickValue')}
           </button>
           {noValues && <span className="text-gray-500">{t('lenses:chart.noValues')}</span>}
-          {valuesOpen && values && (
+          {valuesOpen && listed && (
             <div
               data-testid="lens-chart-filter-values"
               className="absolute top-full left-3 z-30 mt-1 max-h-64 min-w-[12rem] overflow-auto rounded border border-gray-300 bg-white p-1 shadow-xl"
             >
-              {values.map((v) => (
+              {listed.map((v) => (
                 <label
                   key={v.value}
                   className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[11px] text-gray-800 hover:bg-gray-100"
                 >
-                  <input
-                    type="checkbox"
-                    checked={ticked.includes(v.value ?? '')}
-                    onChange={() => toggleValue(v.value ?? '')}
-                  />
+                  <input type="checkbox" checked={ticked.includes(v.value)} onChange={() => toggleValue(v.value)} />
                   {`${v.value} (${v.count})`}
                 </label>
               ))}

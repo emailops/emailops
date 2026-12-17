@@ -19,6 +19,7 @@ import type { Lens, LensChart, LensChartBucket, LensColumnFilter, LensRow } from
 import { LensChartBars } from './LensChartBars';
 import { LensChartEditor } from './LensChartEditor';
 import { planChartBars } from './lensChart';
+import { useColumnLabel } from './useColumnLabel';
 
 interface LensChartPanelProps {
   lens: Lens;
@@ -36,12 +37,18 @@ export function LensChartPanel({ lens, chart, rows, filters, editing, onEditingC
   const { t } = useTranslation(['common', 'lenses']);
   const fmt = useFormatters();
   const setLensChart = useLensStore((s) => s.setLensChart);
+  const columnLabel = useColumnLabel();
   const columns = lens.schema.columns;
-  const [buckets, setBuckets] = useState<LensChartBucket[] | null>(null);
+  const chartKey = JSON.stringify(chart);
+  // The buckets remember the Lens and settings they were drawn for: new
+  // settings draw nothing until their own bars arrive, while a reload of the
+  // same chart (rows or filters changed) keeps the old bars on screen.
+  const dataKey = `${lens.id}|${chartKey}`;
+  const [data, setData] = useState<{ key: string; buckets: LensChartBucket[] } | null>(null);
+  const buckets = data?.key === dataKey ? data.buckets : null;
   const [error, setError] = useState<string | null>(null);
   const fetchSeq = useRef(0);
 
-  const chartKey = JSON.stringify(chart);
   const columnsKey = JSON.stringify(columns);
   const filtersKey = JSON.stringify(filters);
   // biome-ignore lint/correctness/useExhaustiveDependencies: chartKey, columnsKey, filtersKey and rows are refetch triggers (filters is read through filtersKey) — the backend reads the saved chart and the rows itself.
@@ -51,12 +58,12 @@ export function LensChartPanel({ lens, chart, rows, filters, editing, onEditingC
       .getLensChartData(lens.id, filters)
       .then((data) => {
         if (seq !== fetchSeq.current) return;
-        setBuckets(data);
+        setData({ key: dataKey, buckets: data });
         setError(null);
       })
       .catch((err) => {
         if (seq !== fetchSeq.current) return;
-        setBuckets(null);
+        setData(null);
         setError(errorText(err));
         // A chart that no longer fits the Lens's columns is shown in the panel;
         // anything else is a failure worth the output panel too.
@@ -83,10 +90,12 @@ export function LensChartPanel({ lens, chart, rows, filters, editing, onEditingC
 
   const title =
     chart.aggregate === 'sum'
-      ? t(`lenses:chart.titleSum_${chart.period}`, { column: valueColumn?.label ?? chart.valueKey ?? '' })
+      ? t(`lenses:chart.titleSum_${chart.period}`, {
+          column: valueColumn ? columnLabel(valueColumn) : (chart.valueKey ?? ''),
+        })
       : t(`lenses:chart.titleCount_${chart.period}`);
   const filterText = chart.filter
-    ? `${filterColumn?.label ?? chart.filter.key} = ${chart.filter.values.join(', ')}`
+    ? `${filterColumn ? columnLabel(filterColumn) : chart.filter.key} = ${chart.filter.values.join(', ')}`
     : null;
 
   const save = (next: LensChart | null) =>
@@ -102,7 +111,7 @@ export function LensChartPanel({ lens, chart, rows, filters, editing, onEditingC
       }),
     plan.withoutCurrency > 0 && t('lenses:chart.withoutCurrency', { count: plan.withoutCurrency }),
     plan.truncated && t('lenses:chart.truncated', { count: plan.bars.length }),
-    uniqueColumn && t('lenses:chart.uniqueKey', { column: uniqueColumn.label }),
+    uniqueColumn && t('lenses:chart.uniqueKey', { column: columnLabel(uniqueColumn) }),
   ].filter((n): n is string => typeof n === 'string');
 
   return (

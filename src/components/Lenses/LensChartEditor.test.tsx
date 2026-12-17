@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: Record<string, unknown>) => (opts?.column ? `${key}:${opts.column}` : key),
-    i18n: { language: 'en' },
+    i18n: { language: 'en', getFixedT: () => (key: string) => key },
   }),
 }));
 
@@ -158,6 +158,44 @@ describe('LensChartEditor', () => {
     await choose('lenses:chart.filter', 'vendor');
     expect(valueButton().disabled).toBe(true);
     expect(container.textContent).toContain('lenses:chart.noValues');
+  });
+
+  it('offers the summed column the Lens no longer has, so counting rows can replace it', async () => {
+    const onChange = await render({ aggregate: 'sum', valueKey: 'gone', period: 'month' });
+    expect(select('lenses:chart.measure').value).toBe('sum:gone');
+    await choose('lenses:chart.measure', 'count');
+    expect(onChange).toHaveBeenCalledWith({ aggregate: 'count', valueKey: null, period: 'month' });
+  });
+
+  it('offers the filter column the Lens no longer has, so "No filter" can replace it', async () => {
+    const onChange = await render({ ...COUNT, filter: { key: 'gone', values: ['x'], includeEmpty: false } });
+    expect(select('lenses:chart.filter').value).toBe('gone');
+    await choose('lenses:chart.filter', '');
+    expect(onChange).toHaveBeenCalledWith({ ...COUNT, filter: null });
+  });
+
+  it('drops the saved filter when another filter column is chosen', async () => {
+    const onChange = await render({ ...COUNT, filter: { key: 'kind', values: ['reminder'], includeEmpty: false } });
+    await choose('lenses:chart.filter', 'vendor');
+    expect(onChange).toHaveBeenCalledWith({ ...COUNT, filter: null });
+  });
+
+  it('keeps a ticked value that no row has any more, so it can be unticked', async () => {
+    const onChange = await render({
+      ...COUNT,
+      filter: { key: 'kind', values: ['retired'], includeEmpty: false },
+    });
+    await openValues();
+    expect(valueBoxes()).toEqual([
+      ['new_invoice (3)', false],
+      ['reminder (2)', false],
+      ['retired (0)', true],
+    ]);
+    await tick('reminder');
+    expect(onChange).toHaveBeenCalledWith({
+      ...COUNT,
+      filter: { key: 'kind', values: ['reminder', 'retired'], includeEmpty: false },
+    });
   });
 
   it('removes the filter with "No filter"', async () => {

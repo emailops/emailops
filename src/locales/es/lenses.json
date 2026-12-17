@@ -262,6 +262,7 @@
     "noFilter": "Sin filtro",
     "filterValue": "Valor",
     "pickValue": "Elige valores",
+    "removedColumn": "{{column}} (ya no está en esta lente)",
     "noValues": "sin valores",
     "total": "Total: {{value}}",
     "otherCurrencies_one": "{{count}} fila en otras monedas ({{codes}}) no incluida",

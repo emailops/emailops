@@ -50,6 +50,22 @@ describe('LensChartBars', () => {
     expect(totals()).toEqual(['v1', '', 'v2']);
   });
 
+  it('draws a negative period below a zero line, with its figure', () => {
+    render([
+      { period: '2026-01-01', values: [100], rows: [1] },
+      { period: '2026-02-01', values: [-50], rows: [1] },
+    ]);
+
+    expect(totals()).toEqual(['v100', 'v-50']);
+    const fills = [...container.querySelectorAll<HTMLElement>('[data-testid="lens-chart-bar-fill"]')];
+    // 150 between the highest and the lowest value: the zero line sits a third up.
+    expect(fills.map((f) => [f.style.bottom, f.style.top, f.style.height])).toEqual([
+      ['33.3333%', '', '66.6667%'],
+      ['', '66.6667%', '33.3333%'],
+    ]);
+    expect(container.querySelector<HTMLElement>('[data-testid="lens-chart-zero"]')?.style.bottom).toBe('33.3333%');
+  });
+
   it('leaves the totals to the hover readout when the bars are too many to label', () => {
     const bars = Array.from({ length: 30 }, (_, i) => ({
       period: `2026-${String((i % 12) + 1).padStart(2, '0')}-0${(i % 9) + 1}`,

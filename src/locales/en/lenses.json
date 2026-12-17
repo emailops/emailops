@@ -262,6 +262,7 @@
     "noFilter": "No filter",
     "filterValue": "Value",
     "pickValue": "Pick values",
+    "removedColumn": "{{column}} (no longer in this Lens)",
     "noValues": "no values",
     "total": "Total: {{value}}",
     "otherCurrencies_one": "{{count}} row in other currencies ({{codes}}) not included",

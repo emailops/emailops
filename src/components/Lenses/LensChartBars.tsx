@@ -1,6 +1,7 @@
 // One bar per period and series (a currency each, side by side; amounts in
-// different currencies are never stacked or added), scaled to the tallest,
-// with its total on top. Plain HTML/CSS columns: each column is the hover
+// different currencies are never stacked or added), scaled between the
+// highest and the lowest value, with its total at its end. A negative period
+// (refunds, credit notes) hangs below a zero line. Plain HTML/CSS columns: each column is the hover
 // target (wider than its bar), and the readout line above the bars names the
 // period and value under the pointer.
 
@@ -44,6 +45,10 @@ export function LensChartBars({ bars, series, period, formatValue, ariaLabel }: 
   const fmt = useFormatters();
   const [hovered, setHovered] = useState<{ bar: number; series: number } | null>(null);
   const max = Math.max(0, ...bars.flatMap((b) => b.values));
+  const min = Math.min(0, ...bars.flatMap((b) => b.values));
+  const span = max - min;
+  // Where zero sits, as a share of the plot height from the bottom.
+  const zero = span > 0 ? (-min / span) * 100 : 0;
   const labelEvery = Math.max(1, Math.ceil(bars.length / MAX_LABELS));
   const label = (key: string) => fmt.date(periodDate(key).getTime() / 1000, LABEL_FORMAT[period]);
   const hoveredBar = hovered === null ? undefined : bars[hovered.bar];
@@ -65,48 +70,71 @@ export function LensChartBars({ bars, series, period, formatValue, ariaLabel }: 
       <div
         role="img"
         aria-label={ariaLabel}
-        className="flex h-32 items-end gap-1 border-b border-gray-300 pt-4"
+        // Room under the plot for the figures of negative bars.
+        className={`h-32 pt-4 ${min < 0 ? 'pb-4' : 'border-b border-gray-300'}`}
         onMouseLeave={() => setHovered(null)}
       >
-        {bars.map((b, i) => (
-          <div key={b.period} className="flex h-full min-w-0 flex-1 items-end justify-center gap-0.5">
-            {series.map((currency, j) => {
-              const value = b.values[j] ?? 0;
-              const isHovered = hovered?.bar === i && hovered.series === j;
-              return (
-                <div
-                  key={currency ?? 'value'}
-                  data-testid="lens-chart-bar"
-                  // Several currencies sit together as one group; a single
-                  // series keeps the whole column as its hover target.
-                  className={`flex h-full min-w-0 flex-1 items-end justify-center ${series.length > 1 ? 'max-w-10' : ''}`}
-                  title={`${label(b.period)}: ${formatValue(value, currency)}`}
-                  onMouseEnter={() => setHovered({ bar: i, series: j })}
-                >
+        <div className="relative flex h-full items-end gap-1">
+          {bars.map((b, i) => (
+            <div key={b.period} className="flex h-full min-w-0 flex-1 items-end justify-center gap-0.5">
+              {series.map((currency, j) => {
+                const value = b.values[j] ?? 0;
+                const isHovered = hovered?.bar === i && hovered.series === j;
+                return (
                   <div
-                    // Capped so a chart with few periods keeps thin bars.
-                    className={`relative w-full max-w-10 rounded-t ${
-                      value > 0 ? `${SERIES_COLOURS[j] ?? SERIES_COLOURS[0]} ${isHovered ? '' : 'opacity-90'}` : ''
-                    }`}
-                    // At least 1% so a small non-zero value stays visible next to a large one.
-                    style={{ height: value > 0 && max > 0 ? `${Math.max(1, (value / max) * 100)}%` : 0 }}
+                    key={currency ?? 'value'}
+                    data-testid="lens-chart-bar"
+                    // Several currencies sit together as one group; a single
+                    // series keeps the whole column as its hover target.
+                    className={`flex h-full min-w-0 flex-1 items-end justify-center ${series.length > 1 ? 'max-w-10' : ''}`}
+                    title={`${label(b.period)}: ${formatValue(value, currency)}`}
+                    onMouseEnter={() => setHovered({ bar: i, series: j })}
                   >
-                    {/* Several currencies: the figure alone fits over a bar of the
-                        group; the legend, the colour and the hover name the currency. */}
-                    {showTotals && (
-                      <span
-                        data-testid="lens-chart-bar-total"
-                        className="absolute bottom-full left-1/2 mb-0.5 -translate-x-1/2 whitespace-nowrap text-[10px] tabular-nums text-gray-600"
+                    <div className="relative h-full w-full max-w-10">
+                      <div
+                        data-testid="lens-chart-bar-fill"
+                        // Capped so a chart with few periods keeps thin bars;
+                        // its rounded end points away from the zero line.
+                        className={`absolute inset-x-0 ${value < 0 ? 'rounded-b' : 'rounded-t'} ${
+                          value !== 0
+                            ? `${SERIES_COLOURS[j] ?? SERIES_COLOURS[0]} ${isHovered ? '' : 'opacity-90'}`
+                            : ''
+                        }`}
+                        style={
+                          value < 0
+                            ? { top: `${100 - zero}%`, height: `${Math.max(1, (-value / span) * 100)}%` }
+                            : // At least 1% so a small non-zero value stays visible next to a large one.
+                              { bottom: `${zero}%`, height: value > 0 ? `${Math.max(1, (value / span) * 100)}%` : 0 }
+                        }
                       >
-                        {value > 0 ? formatValue(value, series.length > 1 ? null : currency) : ''}
-                      </span>
-                    )}
+                        {/* Several currencies: the figure alone fits over a bar of the
+                          group; the legend, the colour and the hover name the currency. */}
+                        {showTotals && (
+                          <span
+                            data-testid="lens-chart-bar-total"
+                            className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] tabular-nums text-gray-600 ${
+                              value < 0 ? 'top-full mt-0.5' : 'bottom-full mb-0.5'
+                            }`}
+                          >
+                            {value !== 0 ? formatValue(value, series.length > 1 ? null : currency) : ''}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        ))}
+                );
+              })}
+            </div>
+          ))}
+          {min < 0 && (
+            <div
+              data-testid="lens-chart-zero"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 border-t border-gray-300"
+              style={{ bottom: `${zero}%` }}
+            />
+          )}
+        </div>
       </div>
       <div className="mt-1 flex gap-1 text-[10px] text-gray-500">
         {bars.map((b, i) => (

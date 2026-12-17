@@ -262,6 +262,7 @@
     "noFilter": "不筛选",
     "filterValue": "值",
     "pickValue": "选择值",
+    "removedColumn": "{{column}}（已不在此视图中）",
     "noValues": "没有值",
     "total": "合计：{{value}}",
     "otherCurrencies_one": "{{count}} 行其他货币（{{codes}}）未计入",
