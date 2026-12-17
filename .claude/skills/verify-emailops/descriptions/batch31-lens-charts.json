@@ -68,6 +68,10 @@
     "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation indents every paragraph the selection touches": "Comprueba que se sangran todos los párrafos que toca la selección.",
     "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation nests a list item under the one above instead of adding a margin": "Comprueba que en una lista sangrar anida el elemento bajo el anterior.",
     "src/components/shared/RichTextEditor.indent.test.tsx::RichTextEditor indentation indents and outdents the paragraph at the cursor from the toolbar": "Comprueba que los botones de la barra sangran y quitan la sangría del párrafo del cursor.",
-    "src/components/shared/RichTextEditor.indent.test.tsx::RichTextEditor indentation names the keyboard shortcut in the button title": "Comprueba que la ayuda de los botones muestra los atajos ⌘] y ⌘[."
+    "src/components/shared/RichTextEditor.indent.test.tsx::RichTextEditor indentation names the keyboard shortcut in the button title": "Comprueba que la ayuda de los botones muestra los atajos ⌘] y ⌘[.",
+    "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu applies what is ticked when a click outside closes the menu": "Comprueba que cerrar el filtro con un clic fuera aplica los valores marcados.",
+    "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu applies what is ticked when the funnel closes the menu": "Comprueba que cerrar el filtro con el embudo aplica los valores marcados.",
+    "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu applies nothing when the menu closes with the filter unchanged": "Comprueba que cerrar el filtro sin cambios no vuelve a aplicarlo.",
+    "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu Escape closes without applying": "Comprueba que Escape cierra el filtro sin aplicar los cambios."
   }
 }

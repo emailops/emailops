@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Re-extracting several Lens rows showed 0/1 and a still progress bar.**
   Each row you re-extract now counts in one run, so the header reads 0/3,
   1/3… and the bar moves as each row finishes.
+- **A Lens column filter lost the unticked values when closed by a click
+  outside.** Clicking outside the filter or on its funnel now applies what is
+  ticked; Escape still cancels.
 
 ### Changed
 

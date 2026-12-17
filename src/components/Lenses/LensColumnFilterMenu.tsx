@@ -1,6 +1,7 @@
 // Excel-style filter for one Lens column: a funnel in the header opens every
 // value the column holds (across all rows, not just the loaded page) with a
-// checkbox each; the ticked set becomes a backend filter on the rows.
+// checkbox each; the ticked set becomes a backend filter on the rows when
+// Apply, a click outside or the funnel closes the menu. Escape cancels.
 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -19,6 +20,13 @@ interface LensColumnFilterMenuProps {
   column: LensColumn;
   active: LensColumnFilter | undefined;
   onApply: (filter: LensColumnFilter | null) => void;
+}
+
+/** Whether two filters keep the same rows (no filter and `null` alike). */
+function sameFilter(a: LensColumnFilter | null | undefined, b: LensColumnFilter | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  const values = (f: LensColumnFilter) => JSON.stringify([...f.values].sort());
+  return a.includeEmpty === b.includeEmpty && values(a) === values(b);
 }
 
 function initialSelection(values: LensColumnValueCount[], active: LensColumnFilter | undefined): Set<string | null> {
@@ -59,14 +67,32 @@ export function LensColumnFilterMenu({ lensId, column, active, onApply }: LensCo
     };
   }, [open, lensId, column.key, active]);
 
-  // Escape or a click outside closes without applying.
+  // Closing by a click outside or on the funnel applies what is ticked, if
+  // it changed: unticking values and clicking away must not lose them.
+  const closeApplying = () => {
+    setOpen(false);
+    if (!values) return;
+    const next = filterFromSelection(
+      column.key,
+      values.map((v) => v.value),
+      selected,
+    );
+    if (!sameFilter(next, active)) onApply(next);
+  };
+  // The listeners below are bound once per opening; they call the latest one.
+  const closeApplyingRef = useRef(closeApplying);
+  useEffect(() => {
+    closeApplyingRef.current = closeApplying;
+  });
+
+  // Escape cancels; a click outside applies.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) closeApplyingRef.current();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('mousedown', onDown);
@@ -124,7 +150,8 @@ export function LensColumnFilterMenu({ lensId, column, active, onApply }: LensCo
         type="button"
         onClick={(e) => {
           e.stopPropagation(); // the header click sorts
-          setOpen((o) => !o);
+          if (open) closeApplying();
+          else setOpen(true);
         }}
         title={t('lenses:table.filter.button')}
         aria-label={t('lenses:table.filter.button')}
