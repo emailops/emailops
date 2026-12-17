@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { LensChartBucket, LensColumn } from '@/types';
 
-import { filterColumns, MAX_BARS, planChartBars, sumColumns } from './lensChart';
+import { filterColumns, MAX_BARS, MAX_SERIES, planChartBars, sumColumns } from './lensChart';
 
 function bucket(period: string, value: number, currency: string | null = null, rows = value): LensChartBucket {
   return { period, currency, value, rows };
@@ -16,11 +16,12 @@ describe('planChartBars', () => {
   it('draws every month between the first and the last with rows, empty months at zero', () => {
     const plan = planChartBars([bucket('2026-01-01', 2), bucket('2026-04-01', 1)], 'month');
 
+    expect(plan.series).toEqual([null]);
     expect(plan.bars).toEqual([
-      { period: '2026-01-01', value: 2, rows: 2 },
-      { period: '2026-02-01', value: 0, rows: 0 },
-      { period: '2026-03-01', value: 0, rows: 0 },
-      { period: '2026-04-01', value: 1, rows: 1 },
+      { period: '2026-01-01', values: [2], rows: [2] },
+      { period: '2026-02-01', values: [0], rows: [0] },
+      { period: '2026-03-01', values: [0], rows: [0] },
+      { period: '2026-04-01', values: [1], rows: [1] },
     ]);
   });
 
@@ -39,55 +40,74 @@ describe('planChartBars', () => {
     ).toEqual(['2025-12-01', '2026-01-01']);
   });
 
-  it('has no bars and a zero total without data', () => {
+  it('has no bars and no totals without data', () => {
     expect(planChartBars([], 'month')).toEqual({
+      series: [null],
       bars: [],
-      currency: null,
+      totals: [0],
       otherCurrencies: { codes: [], rows: 0 },
       withoutCurrency: 0,
       truncated: false,
-      total: 0,
     });
   });
 
-  it('draws the currency with the most rows and reports the rows left out', () => {
+  it('draws each currency as its own bar in every period, never adding them up', () => {
+    const plan = planChartBars(
+      [bucket('2026-01-01', 30, 'USD', 3), bucket('2026-01-01', 99, 'EUR', 1), bucket('2026-02-01', 10, 'USD', 1)],
+      'month',
+    );
+
+    expect(plan.series).toEqual(['EUR', 'USD']);
+    expect(plan.bars).toEqual([
+      { period: '2026-01-01', values: [99, 30], rows: [1, 3] },
+      { period: '2026-02-01', values: [0, 10], rows: [0, 1] },
+    ]);
+    expect(plan.totals).toEqual([99, 40]);
+  });
+
+  it('draws the three currencies with the most rows and reports the rows of the rest', () => {
     const plan = planChartBars(
       [
-        bucket('2026-01-01', 30, 'EUR', 3),
-        bucket('2026-01-01', 99, 'USD', 1),
-        bucket('2026-02-01', 10, 'EUR', 1),
-        bucket('2026-02-01', 5, 'GBP', 1),
+        bucket('2026-01-01', 1, 'USD', 5),
+        bucket('2026-01-01', 1, 'EUR', 4),
+        bucket('2026-01-01', 1, 'GBP', 3),
+        bucket('2026-01-01', 1, 'CHF', 2),
+        bucket('2026-01-01', 1, 'JPY', 1),
       ],
       'month',
     );
 
-    expect(plan.currency).toBe('EUR');
-    expect(plan.bars).toEqual([
-      { period: '2026-01-01', value: 30, rows: 3 },
-      { period: '2026-02-01', value: 10, rows: 1 },
-    ]);
-    expect(plan.otherCurrencies).toEqual({ codes: ['GBP', 'USD'], rows: 2 });
-    expect(plan.total).toBe(40);
+    expect(plan.series).toHaveLength(MAX_SERIES);
+    expect(plan.series).toEqual(['EUR', 'GBP', 'USD']);
+    expect(plan.otherCurrencies).toEqual({ codes: ['CHF', 'JPY'], rows: 3 });
+  });
+
+  it('breaks a tie for the last drawn currency alphabetically', () => {
+    const plan = planChartBars(
+      [
+        bucket('2026-01-01', 1, 'USD', 2),
+        bucket('2026-01-01', 1, 'EUR', 2),
+        bucket('2026-01-01', 1, 'GBP', 2),
+        bucket('2026-01-01', 1, 'AUD', 2),
+      ],
+      'month',
+    );
+
+    expect(plan.series).toEqual(['AUD', 'EUR', 'GBP']);
   });
 
   it('draws amounts without a currency as plain numbers when no row has one', () => {
     const plan = planChartBars([bucket('2026-01-01', 8, null, 2)], 'month');
 
-    expect(plan.currency).toBeNull();
-    expect(plan.bars).toEqual([{ period: '2026-01-01', value: 8, rows: 2 }]);
+    expect(plan.series).toEqual([null]);
+    expect(plan.bars).toEqual([{ period: '2026-01-01', values: [8], rows: [2] }]);
     expect(plan.withoutCurrency).toBe(0);
   });
 
-  it('breaks a tie between currencies alphabetically', () => {
-    const plan = planChartBars([bucket('2026-01-01', 1, 'USD', 2), bucket('2026-01-01', 1, 'EUR', 2)], 'month');
-
-    expect(plan.currency).toBe('EUR');
-  });
-
-  it('counts amounts without a currency as left out when another currency is drawn', () => {
+  it('counts amounts without a currency as left out when a currency is drawn', () => {
     const plan = planChartBars([bucket('2026-01-01', 8, 'EUR', 2), bucket('2026-01-01', 3, null, 1)], 'month');
 
-    expect(plan.currency).toBe('EUR');
+    expect(plan.series).toEqual(['EUR']);
     expect(plan.otherCurrencies).toEqual({ codes: [], rows: 0 });
     expect(plan.withoutCurrency).toBe(1);
   });
@@ -103,7 +123,7 @@ describe('planChartBars', () => {
     expect(plan.bars).toHaveLength(MAX_BARS);
     expect(plan.truncated).toBe(true);
     expect(plan.bars[plan.bars.length - 1]?.period).toBe('2026-12-01');
-    expect(plan.total).toBe(12);
+    expect(plan.totals).toEqual([12]);
   });
 });
 

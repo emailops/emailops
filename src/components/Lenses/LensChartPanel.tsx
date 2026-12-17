@@ -71,13 +71,15 @@ export function LensChartPanel({ lens, chart, rows, filters, editing, onEditingC
   const filterColumn = chart.filter ? columns.find((c) => c.key === chart.filter?.key) : undefined;
   const uniqueColumn = columns.find((c) => c.isUniqueKey);
 
-  const formatValue = (value: number) => {
+  const formatValue = (value: number, currency: string | null) => {
     if (chart.aggregate === 'count') return fmt.number(value);
-    if (plan.currency) {
-      return `${fmt.number(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${plan.currency}`;
+    if (currency) {
+      return `${fmt.number(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
     }
     return fmt.number(value, { maximumFractionDigits: 2 });
   };
+  // One total per currency drawn: amounts in different currencies are never added up.
+  const totalText = plan.series.map((currency, i) => formatValue(plan.totals[i] ?? 0, currency)).join(' · ');
 
   const title =
     chart.aggregate === 'sum'
@@ -110,9 +112,7 @@ export function LensChartPanel({ lens, chart, rows, filters, editing, onEditingC
           <span className="font-medium text-gray-900">{title}</span>
           {filterText && <span className="ml-2 text-gray-500">· {filterText}</span>}
           {buckets && plan.bars.length > 0 && (
-            <span className="ml-2 tabular-nums text-gray-500">
-              · {t('lenses:chart.total', { value: formatValue(plan.total) })}
-            </span>
+            <span className="ml-2 tabular-nums text-gray-500">· {t('lenses:chart.total', { value: totalText })}</span>
           )}
         </div>
         <div className="flex items-center gap-2">
@@ -149,7 +149,13 @@ export function LensChartPanel({ lens, chart, rows, filters, editing, onEditingC
       ) : plan.bars.length === 0 ? (
         <p className="text-xs text-gray-500">{t('lenses:chart.empty')}</p>
       ) : (
-        <LensChartBars bars={plan.bars} period={chart.period} formatValue={formatValue} ariaLabel={title} />
+        <LensChartBars
+          bars={plan.bars}
+          series={plan.series}
+          period={chart.period}
+          formatValue={formatValue}
+          ariaLabel={title}
+        />
       )}
 
       {notes.length > 0 && !error && (

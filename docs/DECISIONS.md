@@ -5461,9 +5461,11 @@ optional "column = value" filter of its own. The backend aggregates over every v
 the same definition the table uses (`visible_rows_cte`: status ok, mail not deleted, one row per
 unique-key value — the most recent email's), narrowed by the column filters the table has at that
 moment, which the client sends, and by the chart's own filter on top. The chart command reads the
-saved chart rather than taking it from the client. A currency sum draws the currency with the most rows; rows in
-other currencies, and rows without a currency when some row has one, are left out and named
-under the chart. With a unique key the chart counts one row per value, like the table; counting
+saved chart rather than taking it from the client. A currency sum never adds up different
+currencies: each of the (at most three) currencies with the most rows gets its own series, drawn
+as grouped bars side by side on one axis, in fixed colours (alphabetical by code) with a legend
+and a total each; rows in further currencies, and rows without a currency when some row has one,
+are left out and named under the chart. With a unique key the chart counts one row per value, like the table; counting
 every email is left for later.
 **Context:** The table loads at most 1000 rows, so totals computed in the frontend would be
 partial on large Lenses. Amounts in different currencies have no common unit. A unique key exists
@@ -5473,7 +5475,10 @@ so an invoice and its reminders are not counted twice.
 would duplicate the visible-rows rule). Storing the chart in `user_preferences` or `schema_json`
 (delete/duplicate need extra code; a schema change re-extracts every row). A chart that ignores
 the table's column filters (first version; on 17/12/2026 the developer asked for the bars to show
-only the rows left after filtering). A chart library (new dependency for one
+only the rows left after filtering). Drawing only the currency with the most rows (first version:
+it hid every other currency behind a note), a currency picker, one small chart per currency, and
+converting to one currency (needs exchange rates from an outside service) — on 17/12/2026 the
+developer chose grouped bars. Stacking the currencies (would read as their sum). A chart library (new dependency for one
 series). Counting every email under a unique key (double counts invoices with reminders).
 
 ## 2026-12-16 — Lenses read the PDFs an email carries

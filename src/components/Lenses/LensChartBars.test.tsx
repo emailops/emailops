@@ -23,9 +23,17 @@ afterEach(() => {
   container.remove();
 });
 
-function render(bars: ChartBar[]) {
+function render(bars: ChartBar[], series: (string | null)[] = [null]) {
   act(() => {
-    root.render(<LensChartBars bars={bars} period="month" formatValue={(v) => `v${v}`} ariaLabel="chart" />);
+    root.render(
+      <LensChartBars
+        bars={bars}
+        series={series}
+        period="month"
+        formatValue={(v, currency) => `v${v}${currency ? ` ${currency}` : ''}`}
+        ariaLabel="chart"
+      />,
+    );
   });
 }
 
@@ -34,9 +42,9 @@ const totals = () => [...container.querySelectorAll('[data-testid="lens-chart-ba
 describe('LensChartBars', () => {
   it('writes the total of each period on top of its bar', () => {
     render([
-      { period: '2026-11-01', value: 1, rows: 1 },
-      { period: '2026-12-01', value: 0, rows: 0 },
-      { period: '2027-01-01', value: 2, rows: 2 },
+      { period: '2026-11-01', values: [1], rows: [1] },
+      { period: '2026-12-01', values: [0], rows: [0] },
+      { period: '2027-01-01', values: [2], rows: [2] },
     ]);
 
     expect(totals()).toEqual(['v1', '', 'v2']);
@@ -45,11 +53,37 @@ describe('LensChartBars', () => {
   it('leaves the totals to the hover readout when the bars are too many to label', () => {
     const bars = Array.from({ length: 30 }, (_, i) => ({
       period: `2026-${String((i % 12) + 1).padStart(2, '0')}-0${(i % 9) + 1}`,
-      value: i + 1,
-      rows: 1,
+      values: [i + 1],
+      rows: [1],
     }));
     render(bars);
 
     expect(totals()).toEqual([]);
+  });
+
+  it('draws one bar per currency side by side in each period, each with its own total', () => {
+    render(
+      [
+        { period: '2026-11-01', values: [10, 20], rows: [1, 2] },
+        { period: '2026-12-01', values: [0, 5], rows: [0, 1] },
+      ],
+      ['EUR', 'USD'],
+    );
+
+    expect(container.querySelectorAll('[data-testid="lens-chart-bar"]')).toHaveLength(4);
+    expect(totals()).toEqual(['v10 EUR', 'v20 USD', '', 'v5 USD']);
+  });
+
+  it('names each currency in a legend beside its colour', () => {
+    render([{ period: '2026-11-01', values: [10, 20], rows: [1, 2] }], ['EUR', 'USD']);
+
+    const legend = [...container.querySelectorAll('[data-testid="lens-chart-legend"] li')].map((li) => li.textContent);
+    expect(legend).toEqual(['EUR', 'USD']);
+  });
+
+  it('has no legend for a single series', () => {
+    render([{ period: '2026-11-01', values: [10], rows: [1] }], ['EUR']);
+
+    expect(container.querySelector('[data-testid="lens-chart-legend"]')).toBeNull();
   });
 });

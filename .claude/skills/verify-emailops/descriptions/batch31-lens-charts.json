@@ -80,6 +80,16 @@
     "src/components/Lenses/LensTable.selection.test.tsx::LensTable row selection marks the row whose email is open": "Comprueba que la fila cuyo email está abierto queda marcada.",
     "src/lib/viewNavigation.test.ts::planViewChange closes the open email when switching to Lenses, whose pane shows only a row the user opens": "Comprueba que entrar en Lentes cierra el email abierto en otra vista.",
     "src/components/EmailView/EmailView.expand.test.tsx::EmailView expand to the inbox opens the email in the inbox from the toolbar": "Comprueba que el botón «Abrir en la bandeja de entrada» del panel abre el email en la bandeja.",
-    "src/components/EmailView/EmailView.expand.test.tsx::EmailView expand to the inbox has no expand button where the pane is already the inbox reader": "Comprueba que el botón no aparece cuando el panel ya es el lector de la bandeja."
+    "src/components/EmailView/EmailView.expand.test.tsx::EmailView expand to the inbox has no expand button where the pane is already the inbox reader": "Comprueba que el botón no aparece cuando el panel ya es el lector de la bandeja.",
+    "src/components/Lenses/lensChart.test.ts::planChartBars has no bars and no totals without data": "Comprueba que sin datos no hay barras y el total es cero.",
+    "src/components/Lenses/lensChart.test.ts::planChartBars draws each currency as its own bar in every period, never adding them up": "Comprueba que cada moneda tiene su propia barra en cada período y nunca se suman entre sí.",
+    "src/components/Lenses/lensChart.test.ts::planChartBars draws the three currencies with the most rows and reports the rows of the rest": "Comprueba que se dibujan las tres monedas con más filas y se cuentan las filas del resto.",
+    "src/components/Lenses/lensChart.test.ts::planChartBars breaks a tie for the last drawn currency alphabetically": "Comprueba que un empate por la última moneda dibujada se resuelve por orden alfabético.",
+    "src/components/Lenses/lensChart.test.ts::planChartBars counts amounts without a currency as left out when a currency is drawn": "Comprueba que los importes sin moneda se cuentan como excluidos cuando se dibuja alguna moneda.",
+    "src/components/Lenses/LensChartBars.test.tsx::LensChartBars draws one bar per currency side by side in each period, each with its own total": "Comprueba que cada período muestra una barra por moneda, una al lado de otra, con su total.",
+    "src/components/Lenses/LensChartBars.test.tsx::LensChartBars names each currency in a legend beside its colour": "Comprueba que la leyenda nombra cada moneda junto a su color.",
+    "src/components/Lenses/LensChartBars.test.tsx::LensChartBars has no legend for a single series": "Comprueba que con una sola serie no hay leyenda.",
+    "src/components/Lenses/LensChartPanel.test.tsx::LensChartPanel totals each currency on its own, never adding them up": "Comprueba que el total de la cabecera da una cifra por moneda, sin sumarlas.",
+    "src/components/Lenses/LensChartPanel.test.tsx::LensChartPanel names the rows in currencies beyond the three drawn": "Comprueba que la nota nombra las filas en monedas más allá de las tres dibujadas."
   }
 }

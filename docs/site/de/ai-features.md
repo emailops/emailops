@@ -422,8 +422,9 @@ zeigt sie im Posteingang.
 Währungsspalte summiert, wahlweise nur für Zeilen, in denen eine Text- oder Auswahlspalte einen
 bestimmten Wert hat. Es umfasst alle Zeilen der Linse, die die Spaltenfilter der Tabelle übrig lassen, nicht nur die in
 der Tabelle geladenen, und
-wird mit der Linse gespeichert. Beträge in einer anderen als der Hauptwährung bleiben außen vor und
-werden unter dem Diagramm genannt, ebenso Beträge ohne Währung. **Diagramm entfernen** entfernt es.
+wird mit der Linse gespeichert. Beträge in verschiedenen Währungen werden nie zusammengezählt: Jede Währung erhält eigene
+Balken, nebeneinander und in eigener Farbe, bis zu drei; Beträge in weiteren Währungen bleiben
+außen vor und werden unter dem Diagramm genannt, ebenso Beträge ohne Währung. **Diagramm entfernen** entfernt es.
 
 <!-- claim:ai-lenses-6 -->
 Eine Linse liest die E-Mail und den Text der angehängten PDFs, die bereits auf diesem Computer liegen

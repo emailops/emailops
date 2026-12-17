@@ -145,14 +145,26 @@ describe('LensChartPanel', () => {
     expect(container.textContent).toContain('lenses:chart.total(value=7)');
   });
 
-  it('names the rows in other currencies that the bars leave out', async () => {
+  it('totals each currency on its own, never adding them up', async () => {
     vi.mocked(api.getLensChartData).mockResolvedValue([
       bucket('2026-01-01', 10, 'EUR'),
-      { period: '2026-01-01', currency: 'EUR', value: 5, rows: 2 },
       bucket('2026-01-01', 99, 'USD'),
+      bucket('2026-02-01', 5, 'USD'),
     ]);
     await render(lens({ aggregate: 'sum', valueKey: 'amount', period: 'month' }));
-    expect(container.textContent).toContain('lenses:chart.otherCurrencies(count=1,codes=USD)');
+    expect(container.textContent).toContain('lenses:chart.total(value=10 EUR · 104 USD)');
+    expect(bars()).toHaveLength(4);
+  });
+
+  it('names the rows in currencies beyond the three drawn', async () => {
+    vi.mocked(api.getLensChartData).mockResolvedValue([
+      { period: '2026-01-01', currency: 'EUR', value: 5, rows: 4 },
+      { period: '2026-01-01', currency: 'USD', value: 5, rows: 3 },
+      { period: '2026-01-01', currency: 'GBP', value: 5, rows: 2 },
+      bucket('2026-01-01', 99, 'CHF'),
+    ]);
+    await render(lens({ aggregate: 'sum', valueKey: 'amount', period: 'month' }));
+    expect(container.textContent).toContain('lenses:chart.otherCurrencies(count=1,codes=CHF)');
   });
 
   it('says a Lens with a unique key counts one row per value', async () => {

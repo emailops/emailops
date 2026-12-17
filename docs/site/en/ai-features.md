@@ -394,8 +394,9 @@ Clicking the subject of a row opens its email beside the table, in the same read
 **Chart** draws a bar chart above the table: one bar per week, month or year (month by default, in
 your local time), counting the rows or adding up a number or currency column, optionally only the
 rows where a text or choice column has one value. It covers every row of the Lens that the table's column filters keep, not only the rows loaded in
-the table, and is saved with the Lens. Amounts in another currency than the main one
-are left out and named below the chart, and so are amounts without a currency.
+the table, and is saved with the Lens. Amounts in different currencies are never added up: each currency gets its own bars, side by
+side in its own colour, up to three; amounts in further currencies are left out and named below
+the chart, and so are amounts without a currency.
 **Remove chart** takes it away.
 
 <!-- claim:ai-lenses-6 -->

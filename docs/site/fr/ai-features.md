@@ -429,9 +429,9 @@ boîte de réception**, en haut du volet, l'affiche dans la boîte de réception
 année (mois par défaut, à votre heure locale), qui compte les lignes ou additionne une colonne de
 nombre ou de devise, éventuellement seulement pour les lignes où une colonne de texte ou de choix a
 une valeur donnée. Il couvre toutes les lignes du filtre dynamique que gardent les filtres de colonne du tableau, pas
-seulement celles chargées dans le tableau, et il est enregistré avec lui. Les montants dans une autre devise que la principale
-sont laissés de côté et indiqués sous le graphique,
-tout comme les montants sans devise. **Retirer le graphique** le supprime.
+seulement celles chargées dans le tableau, et il est enregistré avec lui. Les montants dans des devises différentes ne sont jamais additionnés : chaque devise a ses propres
+barres, côte à côte et dans sa couleur, jusqu'à trois ; les montants dans d'autres devises sont
+laissés de côté et indiqués sous le graphique, tout comme les montants sans devise. **Retirer le graphique** le supprime.
 
 <!-- claim:ai-lenses-6 -->
 Un filtre dynamique lit l'e-mail et le texte des PDF joints déjà présents sur cet ordinateur
