@@ -261,7 +261,7 @@
     "filter": "仅限",
     "noFilter": "不筛选",
     "filterValue": "值",
-    "pickValue": "选择一个值",
+    "pickValue": "选择值",
     "noValues": "没有值",
     "total": "合计：{{value}}",
     "otherCurrencies_one": "{{count}} 行其他货币（{{codes}}）未计入",

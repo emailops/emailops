@@ -5457,7 +5457,7 @@ Pushing to the contributor's fork (force-push over a branch 458 commits behind).
 
 **Decision:** A Lens can carry one bar chart, saved in `lenses.chart_json`: count the rows or sum
 a number/currency column, per week, month (default) or year of the email's local date, with an
-optional "column = value" filter of its own. The backend aggregates over every visible row with
+optional filter of its own that keeps the rows where a column has one of the ticked values. The backend aggregates over every visible row with
 the same definition the table uses (`visible_rows_cte`: status ok, mail not deleted, one row per
 unique-key value — the most recent email's), narrowed by the column filters the table has at that
 moment, which the client sends, and by the chart's own filter on top. The chart command reads the

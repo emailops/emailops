@@ -32,7 +32,8 @@
     "src-tauri/src/db/lenses.rs::a_row_reextract_does_not_join_a_running_backfill": "Comprueba que re-extraer una fila no se suma a un reproceso completo en marcha.",
     "src-tauri/src/services/lenses/runner.rs::row_reextracts_clicked_together_count_in_one_run": "Comprueba que dos filas re-extraídas seguidas cuentan en una sola ejecución: 1/2 y luego completa.",
     "src-tauri/src/db/lenses.rs::the_table_column_filters_narrow_the_chart": "Comprueba que la gráfica cuenta solo las filas que dejan los filtros de columna de la tabla.",
-    "src-tauri/src/db/lenses.rs::the_chart_filter_and_the_table_filters_both_apply": "Comprueba que el filtro propio de la gráfica y los filtros de la tabla se aplican a la vez."
+    "src-tauri/src/db/lenses.rs::the_chart_filter_and_the_table_filters_both_apply": "Comprueba que el filtro propio de la gráfica y los filtros de la tabla se aplican a la vez.",
+    "src-tauri/src/db/lenses.rs::the_filter_keeps_the_rows_with_any_of_its_values": "Comprueba que el filtro de la gráfica con dos valores marcados cuenta las filas que tienen cualquiera de ellos."
   },
   "vitest": {
     "src/components/Lenses/lensChart.test.ts::draws every month between the first and the last with rows, empty months at zero": "Comprueba que el gráfico dibuja todos los meses entre el primero y el último con filas, los vacíos a cero.",
@@ -90,6 +91,10 @@
     "src/components/Lenses/LensChartBars.test.tsx::LensChartBars has no legend for a single series": "Comprueba que con una sola serie no hay leyenda.",
     "src/components/Lenses/LensChartPanel.test.tsx::LensChartPanel totals each currency on its own, never adding them up": "Comprueba que el total de la cabecera da una cifra por moneda, sin sumarlas.",
     "src/components/Lenses/LensChartPanel.test.tsx::LensChartPanel names the rows in currencies beyond the three drawn": "Comprueba que la nota nombra las filas en monedas más allá de las tres dibujadas.",
-    "src/components/Lenses/LensChartBars.test.tsx::LensChartBars draws one bar per currency side by side in each period, each with its own figure": "Comprueba que cada período muestra una barra por moneda, juntas, con su cifra encima y la moneda en el tooltip."
+    "src/components/Lenses/LensChartBars.test.tsx::LensChartBars draws one bar per currency side by side in each period, each with its own figure": "Comprueba que cada período muestra una barra por moneda, juntas, con su cifra encima y la moneda en el tooltip.",
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor asks for the values of a filter column and saves nothing until one is ticked": "Comprueba que al elegir la columna de filtro se piden sus valores y no se guarda nada hasta marcar uno.",
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor keeps every ticked value, in the order of the list": "Comprueba que marcar otro valor guarda el filtro con todos los valores marcados, en el orden de la lista.",
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor removes the filter when its last value is unticked": "Comprueba que desmarcar el último valor quita el filtro de la gráfica.",
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor names the ticked values on the button": "Comprueba que el botón del filtro muestra los valores marcados."
   }
 }

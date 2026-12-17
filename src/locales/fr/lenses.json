@@ -261,7 +261,7 @@
     "filter": "Seulement les lignes où",
     "noFilter": "Sans filtre",
     "filterValue": "Valeur",
-    "pickValue": "Choisir une valeur",
+    "pickValue": "Choisir des valeurs",
     "noValues": "aucune valeur",
     "total": "Total : {{value}}",
     "otherCurrencies_one": "{{count}} ligne dans d’autres devises ({{codes}}) non incluse",

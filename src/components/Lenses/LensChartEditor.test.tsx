@@ -69,6 +69,20 @@ async function choose(label: string, value: string) {
 }
 
 const optionValues = (label: string) => [...select(label).querySelectorAll('option')].map((o) => o.value);
+const valueButton = () => container.querySelector('button[aria-label="lenses:chart.filterValue"]') as HTMLButtonElement;
+async function openValues() {
+  await act(async () => valueButton().click());
+}
+const valueBoxes = () =>
+  [...container.querySelectorAll('[data-testid="lens-chart-filter-values"] label')].map(
+    (l) => [l.textContent, (l.querySelector('input') as HTMLInputElement).checked] as const,
+  );
+async function tick(value: string) {
+  const box = [...container.querySelectorAll('[data-testid="lens-chart-filter-values"] label')]
+    .find((l) => l.textContent?.startsWith(`${value} (`))
+    ?.querySelector('input') as HTMLInputElement;
+  await act(async () => box.click());
+}
 
 const COUNT: LensChart = { aggregate: 'count', period: 'month' };
 
@@ -95,14 +109,15 @@ describe('LensChartEditor', () => {
     expect(optionValues('lenses:chart.filter')).toEqual(['', 'vendor', 'kind']);
   });
 
-  it('asks for the values of a filter column and saves nothing until one is picked', async () => {
+  it('asks for the values of a filter column and saves nothing until one is ticked', async () => {
     const onChange = await render(COUNT);
     await choose('lenses:chart.filter', 'kind');
     expect(api.getLensColumnValues).toHaveBeenCalledWith('lens-1', 'kind');
     expect(onChange).not.toHaveBeenCalled();
-    expect(optionValues('lenses:chart.filterValue')).toEqual(['', 'new_invoice', 'reminder']);
+    await openValues();
+    expect(valueBoxes().map(([label]) => label)).toEqual(['new_invoice (3)', 'reminder (2)']);
 
-    await choose('lenses:chart.filterValue', 'new_invoice');
+    await tick('new_invoice');
     expect(onChange).toHaveBeenCalledWith({
       aggregate: 'count',
       period: 'month',
@@ -110,17 +125,43 @@ describe('LensChartEditor', () => {
     });
   });
 
+  it('keeps every ticked value, in the order of the list', async () => {
+    const onChange = await render({ ...COUNT, filter: { key: 'kind', values: ['reminder'], includeEmpty: false } });
+    await openValues();
+    expect(valueBoxes()).toEqual([
+      ['new_invoice (3)', false],
+      ['reminder (2)', true],
+    ]);
+
+    await tick('new_invoice');
+    expect(onChange).toHaveBeenCalledWith({
+      ...COUNT,
+      filter: { key: 'kind', values: ['new_invoice', 'reminder'], includeEmpty: false },
+    });
+  });
+
+  it('removes the filter when its last value is unticked', async () => {
+    const onChange = await render({ ...COUNT, filter: { key: 'kind', values: ['reminder'], includeEmpty: false } });
+    await openValues();
+    await tick('reminder');
+    expect(onChange).toHaveBeenCalledWith({ ...COUNT, filter: null });
+  });
+
+  it('names the ticked values on the button', async () => {
+    await render({ ...COUNT, filter: { key: 'kind', values: ['new_invoice', 'reminder'], includeEmpty: false } });
+    expect(valueButton().textContent).toBe('new_invoice, reminder');
+  });
+
   it('disables the value list of a column without values', async () => {
     vi.mocked(api.getLensColumnValues).mockResolvedValueOnce([{ value: null, count: 4 }]);
     await render(COUNT);
     await choose('lenses:chart.filter', 'vendor');
-    expect(select('lenses:chart.filterValue').disabled).toBe(true);
+    expect(valueButton().disabled).toBe(true);
     expect(container.textContent).toContain('lenses:chart.noValues');
   });
 
   it('removes the filter with "No filter"', async () => {
     const onChange = await render({ ...COUNT, filter: { key: 'kind', values: ['reminder'], includeEmpty: false } });
-    expect(select('lenses:chart.filterValue').value).toBe('reminder');
     await choose('lenses:chart.filter', '');
     expect(onChange).toHaveBeenCalledWith({ ...COUNT, filter: null });
   });

@@ -1,8 +1,8 @@
 // The settings of a Lens's bar chart: what each bar measures, how long a
-// period is, and an optional "column = value" filter. Every complete change
-// goes to `onChange`, which saves it.
+// period is, and an optional filter keeping the rows where a column has one of
+// the ticked values. Every complete change goes to `onChange`, which saves it.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Select } from '@/components/shared/Select';
@@ -24,7 +24,7 @@ const PERIODS: LensChartPeriod[] = ['week', 'month', 'year'];
 
 export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartEditorProps) {
   const { t } = useTranslation(['common', 'lenses']);
-  // The filter column lives here until a value is picked: a filter without a
+  // The filter column lives here until a value is ticked: a filter without a
   // value would keep no rows, so it is never saved.
   const [filterKey, setFilterKey] = useState(chart.filter?.key ?? '');
   const [values, setValues] = useState<LensColumnValueCount[] | null>(null);
@@ -58,8 +58,39 @@ export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartE
   }, [lensId, filterKey]);
 
   const measure = chart.aggregate === 'sum' && chart.valueKey ? `sum:${chart.valueKey}` : 'count';
-  const savedValue = chart.filter?.key === filterKey ? (chart.filter.values[0] ?? '') : '';
+  const ticked = chart.filter?.key === filterKey ? chart.filter.values : [];
   const noValues = values !== null && values.length === 0;
+  const [valuesOpen, setValuesOpen] = useState(false);
+  const valuesRef = useRef<HTMLDivElement>(null);
+
+  // Escape or a click outside closes the value list; each tick is already saved.
+  useEffect(() => {
+    if (!valuesOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setValuesOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (valuesRef.current && !valuesRef.current.contains(e.target as Node)) setValuesOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [valuesOpen]);
+
+  // Ticking keeps the list's order; unticking the last value removes the
+  // filter, which would otherwise keep no rows.
+  const toggleValue = (value: string) => {
+    const next = (values ?? [])
+      .map((v) => v.value ?? '')
+      .filter((v) => (v === value ? !ticked.includes(v) : ticked.includes(v)));
+    onChange({
+      ...chart,
+      filter: next.length > 0 ? { key: filterKey, values: next, includeEmpty: false } : null,
+    });
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-gray-600">
@@ -112,21 +143,40 @@ export function LensChartEditor({ lensId, columns, chart, onChange }: LensChartE
         />
       </label>
       {filterKey && (
-        <label className="flex items-center gap-1">
+        <div ref={valuesRef} className="relative flex items-center gap-1">
           =
-          <Select
-            value={savedValue}
-            placeholder={noValues ? t('lenses:chart.noValues') : t('lenses:chart.pickValue')}
-            options={(values ?? []).map((v) => ({ value: v.value ?? '', label: `${v.value} (${v.count})` }))}
-            onChange={(value) =>
-              onChange({ ...chart, filter: { key: filterKey, values: [value], includeEmpty: false } })
-            }
-            ariaLabel={t('lenses:chart.filterValue')}
+          <button
+            type="button"
+            aria-label={t('lenses:chart.filterValue')}
+            aria-expanded={valuesOpen}
             disabled={values === null || noValues}
-            size="xs"
-          />
+            onClick={() => setValuesOpen((o) => !o)}
+            className="max-w-[16rem] truncate rounded border border-gray-300 px-2 py-0.5 text-left text-[11px] text-gray-800 hover:bg-gray-100 disabled:opacity-50"
+          >
+            {ticked.length > 0 ? ticked.join(', ') : t('lenses:chart.pickValue')}
+          </button>
           {noValues && <span className="text-gray-500">{t('lenses:chart.noValues')}</span>}
-        </label>
+          {valuesOpen && values && (
+            <div
+              data-testid="lens-chart-filter-values"
+              className="absolute top-full left-3 z-30 mt-1 max-h-64 min-w-[12rem] overflow-auto rounded border border-gray-300 bg-white p-1 shadow-xl"
+            >
+              {values.map((v) => (
+                <label
+                  key={v.value}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[11px] text-gray-800 hover:bg-gray-100"
+                >
+                  <input
+                    type="checkbox"
+                    checked={ticked.includes(v.value ?? '')}
+                    onChange={() => toggleValue(v.value ?? '')}
+                  />
+                  {`${v.value} (${v.count})`}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

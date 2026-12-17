@@ -261,7 +261,7 @@
     "filter": "Nur Zeilen mit",
     "noFilter": "Kein Filter",
     "filterValue": "Wert",
-    "pickValue": "Wert wählen",
+    "pickValue": "Werte wählen",
     "noValues": "keine Werte",
     "total": "Summe: {{value}}",
     "otherCurrencies_one": "{{count}} Zeile in anderen Währungen ({{codes}}) nicht enthalten",

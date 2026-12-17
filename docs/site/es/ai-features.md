@@ -412,7 +412,7 @@ entrada**, arriba del panel, lo muestra en la bandeja de entrada.
 <!-- claim:ai-lenses-5 -->
 **Gráfico** dibuja un gráfico de barras encima de la tabla: una barra por semana, mes o año (mes
 por defecto, en tu hora local), que cuenta las filas o suma una columna de número o moneda,
-opcionalmente solo de las filas en las que una columna de texto u opciones tiene un valor. Abarca todas las filas de la lente que dejan los filtros de columna de la tabla, no solo las
+opcionalmente solo de las filas en las que una columna de texto u opciones tiene alguno de los valores que marques. Abarca todas las filas de la lente que dejan los filtros de columna de la tabla, no solo las
 cargadas en la tabla, y se guarda con la lente. Los importes en monedas distintas nunca se suman: cada moneda tiene sus propias barras, una al
 lado de otra y en su color, hasta tres; los importes en más monedas se dejan fuera y se indican
 bajo el gráfico, igual que los importes sin moneda.

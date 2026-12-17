@@ -2530,6 +2530,25 @@ mod chart_tests {
     }
 
     #[test]
+    fn the_filter_keeps_the_rows_with_any_of_its_values() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({"kind": "new_invoice"}));
+        seed(&db, &lens, "b", MAR_20, serde_json::json!({"kind": "renewal"}));
+        seed(&db, &lens, "c", MAR_20, serde_json::json!({"kind": "reminder"}));
+        let mut chart = count(ChartPeriod::Month);
+        chart.filter = Some(ColumnFilter {
+            key: "kind".into(),
+            values: vec!["new_invoice".into(), "renewal".into()],
+            include_empty: false,
+        });
+
+        let data = chart_data(&db, &lens, &chart);
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 2.0, 2)]);
+    }
+
+    #[test]
     fn a_unique_key_counts_one_row_per_value_like_the_table() {
         let db = Database::new_for_testing().expect("test db");
         let mut input = sample_input();

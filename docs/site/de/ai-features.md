@@ -420,7 +420,7 @@ zeigt sie im Posteingang.
 **Diagramm** zeichnet ein Balkendiagramm über der Tabelle: ein Balken pro Woche, Monat oder Jahr
 (standardmäßig Monat, in Ihrer Ortszeit), der die Zeilen zählt oder eine Zahlen- oder
 Währungsspalte summiert, wahlweise nur für Zeilen, in denen eine Text- oder Auswahlspalte einen
-bestimmten Wert hat. Es umfasst alle Zeilen der Linse, die die Spaltenfilter der Tabelle übrig lassen, nicht nur die in
+der angekreuzten Werte hat. Es umfasst alle Zeilen der Linse, die die Spaltenfilter der Tabelle übrig lassen, nicht nur die in
 der Tabelle geladenen, und
 wird mit der Linse gespeichert. Beträge in verschiedenen Währungen werden nie zusammengezählt: Jede Währung erhält eigene
 Balken, nebeneinander und in eigener Farbe, bis zu drei; Beträge in weiteren Währungen bleiben

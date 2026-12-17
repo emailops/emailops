@@ -261,7 +261,7 @@
     "filter": "Only rows where",
     "noFilter": "No filter",
     "filterValue": "Value",
-    "pickValue": "Pick a value",
+    "pickValue": "Pick values",
     "noValues": "no values",
     "total": "Total: {{value}}",
     "otherCurrencies_one": "{{count}} row in other currencies ({{codes}}) not included",

@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lens charts.** **Chart** in a Lens's header draws a bar chart above the
   table: one bar per week, month or year, counting the rows or adding up a
   number or currency column, optionally only the rows where a text or choice
-  column has one value (for example, monthly spend on new invoices). It covers
+  column has one of the ticked values (for example, monthly spend on new invoices). It covers
   every row the table's column filters keep, not only the loaded page, and is
   saved with the Lens. Amounts in different currencies are never added up:
   each currency gets its own bars, side by side, up to three.

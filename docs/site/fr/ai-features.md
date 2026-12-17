@@ -428,7 +428,7 @@ boîte de réception**, en haut du volet, l'affiche dans la boîte de réception
 **Graphique** trace un graphique en barres au-dessus du tableau : une barre par semaine, mois ou
 année (mois par défaut, à votre heure locale), qui compte les lignes ou additionne une colonne de
 nombre ou de devise, éventuellement seulement pour les lignes où une colonne de texte ou de choix a
-une valeur donnée. Il couvre toutes les lignes du filtre dynamique que gardent les filtres de colonne du tableau, pas
+l'une des valeurs cochées. Il couvre toutes les lignes du filtre dynamique que gardent les filtres de colonne du tableau, pas
 seulement celles chargées dans le tableau, et il est enregistré avec lui. Les montants dans des devises différentes ne sont jamais additionnés : chaque devise a ses propres
 barres, côte à côte et dans sa couleur, jusqu'à trois ; les montants dans d'autres devises sont
 laissés de côté et indiqués sous le graphique, tout comme les montants sans devise. **Retirer le graphique** le supprime.
