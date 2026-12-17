@@ -7,7 +7,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key),
+    i18n: { language: 'en' },
+  }),
 }));
 vi.mock('@/components/shared/RichTextEditor', () => ({
   RichTextEditor: ({ value, onChange }: { value: string; onChange: (html: string) => void }) => (
@@ -59,7 +62,8 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await act(async () => root.unmount());
   container.remove();
 });
 
@@ -167,6 +171,56 @@ describe('moving the reply to another message', () => {
     expect(chips('to')).toEqual(['someone@example.com']);
   });
 
+  it('readdresses a draft restored onto another message, and moves the draft there', async () => {
+    // Written as a Reply to m4 (Alice), reopened on m2 (Bob).
+    const draft = {
+      id: 'draft-1',
+      emailId: 'm4',
+      accountId: 'a1',
+      toAddresses: ['alice@example.com'],
+      ccAddresses: [],
+      bccAddresses: [],
+      subject: 'Re: Plans',
+      body: 'Hi',
+      bodyHtml: '<p>Hi</p>',
+    } as unknown as Draft;
+    await render({ email: m2, restoredDraft: draft });
+
+    expect(chips('to')).toEqual(['bob@example.com']);
+    expect(scopeLine()).toContain('compose:scope.reply');
+    expect(scopeLine()).not.toContain('compose:scope.draft');
+
+    await render({ email: m3, restoredDraft: draft });
+    expect(chips('to')).toEqual(['dave@example.com']);
+
+    await act(async () => root.unmount());
+    expect(api.saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'draft-1', emailId: 'm3', toAddresses: ['dave@example.com'] }),
+    );
+  });
+
+  it('saves the new recipients when a saved draft switches to Reply all on the same message', async () => {
+    const draft = {
+      id: 'draft-1',
+      emailId: 'm3',
+      accountId: 'a1',
+      toAddresses: ['dave@example.com'],
+      ccAddresses: [],
+      bccAddresses: [],
+      subject: 'Re: Plans',
+      body: 'Hi',
+      bodyHtml: '<p>Hi</p>',
+    } as unknown as Draft;
+    await render({ email: m3, restoredDraft: draft });
+
+    await render({ email: m3, mode: 'reply-all', restoredDraft: draft });
+
+    await act(async () => root.unmount());
+    expect(api.saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'draft-1', emailId: 'm3', ccAddresses: ['carol@example.com'] }),
+    );
+  });
+
   it('says which message it answers, and follows the target', async () => {
     await render({ email: m2 });
     expect(scopeLine()).toContain('compose:scope.reply');
@@ -178,6 +232,33 @@ describe('moving the reply to another message', () => {
   it('warns when the message it answered is gone', async () => {
     await render({ email: m4, targetMissing: true });
     expect(scopeLine()).toContain('compose:scope.targetGone');
+  });
+});
+
+describe('the scope line', () => {
+  it('names the sender of the message it answers', async () => {
+    await render({ email: m3 });
+    expect(scopeLine()).toContain('"sender":"dave@example.com"');
+  });
+
+  it('counts who a Reply all of the conversation reaches, after an edit too', async () => {
+    await render({ email: m4, mode: 'reply-all', scope: 'thread' });
+    const reached = chips('to').length + chips('cc').length;
+    expect(reached).toBeGreaterThan(1);
+    expect(scopeLine()).toContain(`"count":${reached}`);
+
+    await removeChip(chips('to')[0] ?? '');
+
+    expect(scopeLine()).toContain(`"count":${reached - 1}`);
+  });
+
+  it('counts the messages a conversation forward opened with, when one leaves the thread', async () => {
+    await render({ email: m4, mode: 'forward', scope: 'thread' });
+    expect(scopeLine()).toContain('"count":3');
+
+    await render({ email: m4, mode: 'forward', scope: 'thread', threadEmails: [m2, m4] });
+
+    expect(scopeLine()).toContain('"count":3');
   });
 });
 

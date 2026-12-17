@@ -292,6 +292,30 @@ export function inferDraftAddressing(
   );
 }
 
+/**
+ * How a panel opening on a restored draft is addressed. Its recipients count
+ * as defaults while they are still those of a mode on the message the draft
+ * answers; then they follow the panel's own message and mode (`recipients`)
+ * and stay readdressable (`addressedAs`). Otherwise the user chose them: kept,
+ * and `addressedAs` is null. Without a draft, the panel's defaults.
+ */
+export function openingAddressing(
+  restoredDraft: { emailId: string | null; toAddresses: string[]; ccAddresses: string[] } | null,
+  email: Email,
+  threadEmails: Email[],
+  selfEmails: string[],
+  replyTo: Record<string, string[]>,
+  defaults: Addressing,
+): { recipients: Addressing; addressedAs: Addressing | null } {
+  if (!restoredDraft) return { recipients: defaults, addressedAs: defaults };
+  const saved = { to: restoredDraft.toAddresses, cc: restoredDraft.ccAddresses };
+  const answered = threadEmails.find((e) => e.id === restoredDraft.emailId) ?? email;
+  const writtenAs = inferDraftAddressing(restoredDraft, answered, threadEmails, selfEmails, replyTo);
+  if (!writtenAs) return { recipients: saved, addressedAs: null };
+  const draftDefaults = defaultAddressing(answered, threadEmails, selfEmails, replyTo, writtenAs.mode, writtenAs.scope);
+  return { recipients: planReaddress(saved, draftDefaults, defaults) ?? saved, addressedAs: defaults };
+}
+
 type RecipientField = 'to' | 'cc' | 'bcc';
 
 function dedupe(values: string[]): string[] {
@@ -395,16 +419,14 @@ export function ReplyCompose({
 
   // Who the panel is addressed to unless the user changes it.
   const defaults = defaultAddressing(email, threadEmails, selfEmails, replyTo, mode, scope);
-  const [toRecipients, setToRecipients] = useState<string[]>(() => restoredDraft?.toAddresses ?? defaults.to);
-  const [ccRecipients, setCcRecipients] = useState<string[]>(() => restoredDraft?.ccAddresses ?? defaults.cc);
-  // The defaults the recipients on screen came from, so moving to another mode
-  // or message can readdress them. A restored draft's recipients count as
-  // defaults only while they still are; otherwise the user chose them (null).
-  const addressedAs = useRef<Addressing | null>(
-    restoredDraft
-      ? planReaddress({ to: restoredDraft.toAddresses, cc: restoredDraft.ccAddresses }, defaults, defaults)
-      : defaults,
+  const [opening] = useState(() =>
+    openingAddressing(restoredDraft, email, threadEmails, selfEmails, replyTo, defaults),
   );
+  const [toRecipients, setToRecipients] = useState<string[]>(opening.recipients.to);
+  const [ccRecipients, setCcRecipients] = useState<string[]>(opening.recipients.cc);
+  // The defaults the recipients on screen came from, so moving to another mode
+  // or message can readdress them; null when the user chose them.
+  const addressedAs = useRef<Addressing | null>(opening.addressedAs);
   // The chat panel reads this reply as the draft on screen. A forward never:
   // its body carries someone else's message.
   useDraftContextSource(mode !== 'forward', {
@@ -417,7 +439,7 @@ export function ReplyCompose({
     replyToEmailId: email.id,
   });
   // Never a hidden Cc: whatever is in it goes out.
-  const [showCc, setShowCc] = useState(() => (restoredDraft?.ccAddresses ?? defaults.cc).length > 0);
+  const [showCc, setShowCc] = useState(() => opening.recipients.cc.length > 0);
   const [bccRecipients, setBccRecipients] = useState<string[]>(() => restoredDraft?.bccAddresses ?? []);
   const [showBcc, setShowBcc] = useState(() => (restoredDraft?.bccAddresses?.length ?? 0) > 0);
   // Prefilled as it will go out; the user may edit it. The threading headers
@@ -477,34 +499,23 @@ export function ReplyCompose({
   // Reply and Reply All, and every message of the thread, share this panel:
   // moving between them readdresses it, unless the user already chose the
   // recipients. A readdress is not an edit (`openedWith` follows it), but a
-  // draft already saved moves to the new message with it.
+  // draft already saved takes it, and moves to the new message with it. A
+  // draft restored onto another message than the one it answers moves on
+  // opening.
   const addressKey = `${mode}:${scope}:${email.id}`;
-  const addressedKey = useRef(addressKey);
-  const addressedEmailId = useRef(email.id);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on a change of mode, scope or target only
-  useEffect(() => {
-    if (addressedKey.current === addressKey) return;
-    addressedKey.current = addressKey;
-    const next = planReaddress({ to: toRecipients, cc: ccRecipients }, addressedAs.current, defaults);
-    if (next) {
-      addressedAs.current = next;
-      openedWith.current = { ...openedWith.current, to: next.to, cc: next.cc };
-      setToRecipients(next.to);
-      setCcRecipients(next.cc);
-      if (next.cc.length > 0) setShowCc(true);
-    }
-    if (addressedEmailId.current === email.id) return;
-    addressedEmailId.current = email.id;
-    if (isForward || !autosaverRef.current?.currentId()) return;
-    const state = { ...draftState(), toAddresses: next?.to ?? toRecipients, ccAddresses: next?.cc ?? ccRecipients };
-    if (shouldAutosaveDraft(state)) debouncedRef.current.schedule(state);
-  }, [addressKey]);
+  const draftElsewhere = restoredDraft !== null && restoredDraft.emailId !== email.id;
+  const addressedKey = useRef(draftElsewhere ? '' : addressKey);
+  const addressedEmailId = useRef(draftElsewhere ? restoredDraft.emailId : email.id);
 
+  // A conversation forward carries the messages it opened with, whatever
+  // leaves the thread afterwards.
+  const [forwardedCount] = useState(threadEmails.length);
   const scopeKey = composerScopeKey({ mode, scope, restoredUnmatched: addressedAs.current === null });
   const scopeLine = t(`compose:scope.${scopeKey}`, {
     sender: email.sender || email.senderEmail,
     date: fmt.date(email.timestamp, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-    count: scopeKey === 'forwardThread' ? threadEmails.length : defaults.to.length + defaults.cc.length,
+    count:
+      scopeKey === 'forwardThread' ? forwardedCount : toRecipients.length + ccRecipients.length + bccRecipients.length,
   });
 
   /** The draft as the panel holds it now. */
@@ -554,6 +565,30 @@ export function ReplyCompose({
     email,
     restoredDraft,
   ]);
+
+  // After the autosave above: in the render that moves the panel, that one
+  // still sees the old recipients, and must not take them for an edit.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on a change of mode, scope or target only
+  useEffect(() => {
+    if (addressedKey.current === addressKey) return;
+    addressedKey.current = addressKey;
+    const current = { to: toRecipients, cc: ccRecipients };
+    const next = planReaddress(current, addressedAs.current, defaults);
+    if (next) {
+      addressedAs.current = next;
+      openedWith.current = { ...openedWith.current, to: next.to, cc: next.cc };
+      setToRecipients(next.to);
+      setCcRecipients(next.cc);
+      if (next.cc.length > 0) setShowCc(true);
+    }
+    const readdressed = next !== null && !sameAddressing(next, current);
+    const moved = addressedEmailId.current !== email.id;
+    addressedEmailId.current = email.id;
+    if (!readdressed && !moved) return;
+    if (isForward || !autosaverRef.current?.currentId()) return;
+    const state = { ...draftState(), toAddresses: next?.to ?? toRecipients, ccAddresses: next?.cc ?? ccRecipients };
+    if (shouldAutosaveDraft(state)) debouncedRef.current.schedule(state);
+  }, [addressKey]);
 
   // Leaving the thread must not drop the edit still inside the quiet period.
   useEffect(() => {
