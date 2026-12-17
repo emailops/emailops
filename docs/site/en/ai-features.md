@@ -387,8 +387,8 @@ In a Lens's settings, **Test** shows how many emails the filters you are editing
 three most recent ones, before you save. Changing the columns or the prompt marks the extracted
 rows as out of date, and the next **Run backfill** extracts them again, keeping the values you
 edited by hand. Long values are cut to three lines in the table; **more** shows the rest.
-Clicking the subject of a row opens its email beside the table, in the same reading pane as the
-inbox, attachments included.
+Clicking the subject of a row opens its email beside the table, in the same reading pane as the inbox, attachments included;
+**Open in the inbox** at the top of the pane shows it in the inbox instead.
 
 <!-- claim:ai-lenses-5 -->
 **Chart** draws a bar chart above the table: one bar per week, month or year (month by default, in

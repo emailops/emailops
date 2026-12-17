@@ -421,8 +421,8 @@ filtres en cours de modification et affiche les trois plus récents, avant d'enr
 les colonnes ou le prompt marque les lignes extraites comme périmées, et le prochain **Lancer le retraitement** les
 extrait à nouveau en conservant les valeurs modifiées à la main. Les valeurs longues sont coupées
 à trois lignes dans le tableau ; **plus** affiche la suite. Cliquer sur l'objet d'une ligne ouvre
-son e-mail à côté du tableau, dans le même volet de lecture que la boîte de réception, pièces
-jointes comprises.
+son e-mail à côté du tableau, dans le même volet de lecture que la boîte de réception, pièces jointes comprises ; **Ouvrir dans la
+boîte de réception**, en haut du volet, l'affiche dans la boîte de réception.
 
 <!-- claim:ai-lenses-5 -->
 **Graphique** trace un graphique en barres au-dessus du tableau : une barre par semaine, mois ou

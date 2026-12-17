@@ -78,6 +78,8 @@
     "src/components/Lenses/LensChartPanel.test.tsx::LensChartPanel draws only the rows the table's column filters keep": "Comprueba que el panel pide la gráfica con los filtros de columna de la tabla.",
     "src/components/Lenses/LensTable.selection.test.tsx::LensTable row selection opens the email of the row whose subject is clicked": "Comprueba que pulsar el asunto de una fila abre su email.",
     "src/components/Lenses/LensTable.selection.test.tsx::LensTable row selection marks the row whose email is open": "Comprueba que la fila cuyo email está abierto queda marcada.",
-    "src/lib/viewNavigation.test.ts::planViewChange closes the open email when switching to Lenses, whose pane shows only a row the user opens": "Comprueba que entrar en Lentes cierra el email abierto en otra vista."
+    "src/lib/viewNavigation.test.ts::planViewChange closes the open email when switching to Lenses, whose pane shows only a row the user opens": "Comprueba que entrar en Lentes cierra el email abierto en otra vista.",
+    "src/components/EmailView/EmailView.expand.test.tsx::EmailView expand to the inbox opens the email in the inbox from the toolbar": "Comprueba que el botón «Abrir en la bandeja de entrada» del panel abre el email en la bandeja.",
+    "src/components/EmailView/EmailView.expand.test.tsx::EmailView expand to the inbox has no expand button where the pane is already the inbox reader": "Comprueba que el botón no aparece cuando el panel ya es el lector de la bandeja."
   }
 }

@@ -406,7 +406,8 @@ que estás editando y los tres más recientes, antes de guardar. Cambiar las col
 marca las filas extraídas como desactualizadas, y el siguiente **Ejecutar reproceso** las vuelve a extraer
 conservando los valores que editaste a mano. Los valores largos se recortan a tres líneas en la
 tabla; **más** muestra el resto. Al pulsar el asunto de una fila, su correo se abre junto a la
-tabla, en el mismo panel de lectura que la bandeja de entrada, con sus adjuntos.
+tabla, en el mismo panel de lectura que la bandeja de entrada, con sus adjuntos; **Abrir en la bandeja de
+entrada**, arriba del panel, lo muestra en la bandeja de entrada.
 
 <!-- claim:ai-lenses-5 -->
 **Gráfico** dibuja un gráfico de barras encima de la tabla: una barra por semana, mes o año (mes

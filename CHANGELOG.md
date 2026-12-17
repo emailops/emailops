@@ -39,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A Lens row opens its email beside the table.** Clicking a row's subject
   shows the email in the same reading pane as the inbox, attachments
-  included, instead of a preview drawer.
+  included, instead of a preview drawer. **Open in the inbox** moves it to the
+  inbox's reader.
 - **`emailops-cli doctor` shows the database schema version** next to the
   newest migration the CLI ships (`schemaVersion` and `latestMigration` with
   `--json`). When the database is older, doctor warns that a write command

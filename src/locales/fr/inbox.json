@@ -130,6 +130,7 @@
     "aiDraft": "Brouillon IA",
     "aiDraftTitle": "Générer une réponse avec l'IA (utilise les destinataires de Répondre à tous)",
     "openInNewTab": "Ouvrir dans un nouvel onglet",
+    "openInInbox": "Ouvrir dans la boîte de réception",
     "deleteThread": "Supprimer le fil",
     "closeTab": "Fermer l'onglet",
     "trustSender": "Toujours faire confiance à cet expéditeur",

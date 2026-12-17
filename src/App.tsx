@@ -1514,6 +1514,16 @@ function AppInner() {
     [addLog, selectEmail, setActiveTab],
   );
 
+  // Expand from a Lens: the inbox's own reader takes the open email. The
+  // inbox filters reset as on any switch to the inbox, but unlike the sidebar
+  // switch the email stays open, also in the full-width layout.
+  const handleExpandToInbox = useCallback(() => {
+    clearSearchQuery();
+    clearActiveFilter();
+    setSelectedCategories(new Set<EmailCategory>(['primary']));
+    setViewMode('inbox');
+  }, [clearSearchQuery, clearActiveFilter, setSelectedCategories]);
+
   const navigateToEmail = useEmailStore((s) => s.navigateToEmail);
   const handleViewAttachmentEmail = useCallback(
     async (accountId: string, emailId: string) => {
@@ -1703,6 +1713,7 @@ function AppInner() {
       onSelectTab={setActiveTab}
       onCloseTab={closeTab}
       onCloseMain={() => void selectEmail(null)}
+      onExpand={viewMode === 'lenses' ? handleExpandToInbox : undefined}
       onChatAboutThread={aiEnabled ? handleChatAboutThread : undefined}
       className="flex w-[42%] min-w-[20rem] max-w-[46rem] flex-col border-l border-gray-200 overflow-hidden"
     />

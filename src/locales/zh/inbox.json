@@ -130,6 +130,7 @@
     "aiDraft": "AI 草稿",
     "aiDraftTitle": "用 AI 生成回复（使用「全部回复」的收件人）",
     "openInNewTab": "在新标签页中打开",
+    "openInInbox": "在收件箱中打开",
     "deleteThread": "删除会话",
     "closeTab": "关闭标签页",
     "trustSender": "始终信任此发件人",

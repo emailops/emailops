@@ -58,6 +58,9 @@ interface EmailViewProps {
   /** When true, renders at full width (used in full-width inbox layout). */
   fullWidth?: boolean;
   onOpenInTab?: () => void;
+  /** Beside a list that is not the inbox (a Lens): open the email in the
+   *  inbox's own reader. */
+  onExpand?: () => void;
   /** Open a chat seeded with this thread. */
   onChatAboutThread?: (email: Email) => void;
   /** The email to expand and keep visible; a thread tab passes its own,
@@ -116,6 +119,7 @@ export function EmailView({
   activeAccountId,
   fullWidth,
   onOpenInTab,
+  onExpand,
   onChatAboutThread,
   focusEmailId: focusEmailIdProp,
 }: EmailViewProps) {
@@ -883,6 +887,23 @@ export function EmailView({
                 />
               </svg>
             </button>
+            {onExpand && (
+              <button
+                type="button"
+                onClick={onExpand}
+                className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded transition-colors"
+                title={t('inbox:emailView.openInInbox')}
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"
+                  />
+                </svg>
+              </button>
+            )}
             {onOpenInTab && (
               <button
                 onClick={onOpenInTab}

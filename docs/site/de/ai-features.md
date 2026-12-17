@@ -413,7 +413,8 @@ gerade bearbeiteten Filter zutreffen, und die drei neuesten davon. Wer die Spalt
 ändert, markiert die extrahierten Zeilen als veraltet; das nächste **Backfill ausführen** extrahiert sie erneut
 und behält die von Hand bearbeiteten Werte. Lange Werte werden in der Tabelle auf drei Zeilen
 gekürzt; **mehr** zeigt den Rest. Ein Klick auf den Betreff einer Zeile öffnet ihre E-Mail neben
-der Tabelle, im selben Lesebereich wie im Posteingang, samt Anhängen.
+der Tabelle, im selben Lesebereich wie im Posteingang, samt Anhängen; **Im Posteingang öffnen** oben im Bereich
+zeigt sie im Posteingang.
 
 <!-- claim:ai-lenses-5 -->
 **Diagramm** zeichnet ein Balkendiagramm über der Tabelle: ein Balken pro Woche, Monat oder Jahr
