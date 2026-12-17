@@ -416,6 +416,11 @@ export async function getThreadMarkdown(accountId: string, threadId: string, nam
   return invoke('get_thread_markdown', { accountId, threadId, nameless });
 }
 
+/** One message's whole body as plain text, quotes included: what forwarding it alone carries. */
+export async function getEmailText(accountId: string, emailId: string): Promise<string> {
+  return invoke('get_email_text', { accountId, emailId });
+}
+
 export async function getEmailBody(accountId: string, emailId: string): Promise<string> {
   return invoke('get_email_body', { accountId, emailId });
 }

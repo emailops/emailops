@@ -211,6 +211,17 @@ pub async fn get_thread_markdown(
     services::thread_reader::thread_markdown(&state.db, &account_id, &thread_id, nameless)
 }
 
+/// One message's whole body as plain text, for forwarding that message alone.
+#[tauri::command]
+pub async fn get_email_text(
+    state: State<'_, AppState>,
+    account_id: String,
+    email_id: String,
+) -> Result<String, AppError> {
+    services::ownership::email_in_account(&state.db, &account_id, &email_id)?;
+    services::thread_reader::message_text(&state.db, &email_id)
+}
+
 #[tauri::command]
 pub async fn get_email_body(
     state: State<'_, AppState>,
