@@ -393,6 +393,32 @@ const INDENT_STEP_PX = 40;
 /** Blocks that take a left margin. A list item nests instead. */
 const INDENTABLE = new Set(['paragraph', 'heading']);
 
+/** Lists: their paragraphs nest with the list, so a margin never goes inside. */
+const LISTS = new Set(['bulletList', 'orderedList', 'listItem']);
+
+/** Pixels per unit of the absolute CSS lengths, and of `em`/`rem` at the
+ *  16px body size, for margins a draft brought from another mail client. */
+const PX_PER_UNIT: Record<string, number> = {
+  px: 1,
+  pt: 4 / 3,
+  pc: 16,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  em: 16,
+  rem: 16,
+};
+
+/** A `margin-left` in pixels: 0 when absent, null for a unit we cannot
+ *  convert (a percentage), which is then left as it is. */
+function marginPx(value: string | null): number | null {
+  if (!value) return 0;
+  const match = /^(-?\d*\.?\d+)\s*([a-z]*)$/i.exec(value.trim());
+  if (!match) return null;
+  const perUnit = PX_PER_UNIT[(match[2] || 'px').toLowerCase()];
+  return perUnit === undefined ? null : Math.round(Number(match[1]) * perUnit);
+}
+
 /**
  * Move every paragraph and heading the selection touches one step right
  * (`step` 1) or left (-1), as a `margin-left` in its own inline style, which
@@ -404,9 +430,11 @@ function shiftIndent(step: 1 | -1) {
     const { from, to } = tr.selection;
     let changed = false;
     state.doc.nodesBetween(from, to, (node, pos) => {
+      if (LISTS.has(node.type.name)) return false;
       if (!INDENTABLE.has(node.type.name)) return true;
       const style = (node.attrs.style as string | null) ?? null;
-      const current = Number.parseInt(styleProperty(style, 'margin-left') ?? '0', 10) || 0;
+      const current = marginPx(styleProperty(style, 'margin-left'));
+      if (current === null) return false;
       const next = Math.max(0, current + step * INDENT_STEP_PX);
       if (next !== current) {
         const value = next > 0 ? `${next}px` : null;

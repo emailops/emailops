@@ -640,6 +640,24 @@ describe('composeEditorExtensions — indentation', () => {
     editor.destroy();
   });
 
+  it('reads a margin written in other units as its pixels', () => {
+    // 0.5in is 48px; 2em is 32px at the 16px body size.
+    expect(edit('<p style="margin-left: 0.5in">Hello</p>', (e) => e.commands.outdent())).toBe(
+      '<p style="margin-left: 8px;">Hello</p>',
+    );
+    expect(edit('<p style="margin-left: 2em">Hello</p>', (e) => e.commands.indent())).toBe(
+      '<p style="margin-left: 72px;">Hello</p>',
+    );
+  });
+
+  it('leaves the list items of a mixed selection without a margin', () => {
+    const editor = createEditor('<p>A</p><ul><li><p>B</p></li></ul>');
+    editor.commands.setTextSelection({ from: 2, to: 8 });
+    editor.commands.indent();
+    expect(editor.getHTML()).toBe('<p style="margin-left: 40px;">A</p><ul><li><p>B</p></li></ul>');
+    editor.destroy();
+  });
+
   it('nests a list item under the one above instead of adding a margin', () => {
     const editor = createEditor('<ul><li><p>One</p></li><li><p>Two</p></li></ul>');
     editor.commands.setTextSelection(10);
