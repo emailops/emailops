@@ -68,7 +68,12 @@ direkt in der App anlegen, umbenennen, löschen und Nachrichten per Drag-and-dro
 Antwort oder Weiterleitung kann man vor dem Senden ändern, und die Antwort bleibt in ihrer
 Unterhaltung. Jedes Verfassen-Fenster hat **Cc** und **Bcc**: Blindkopien erreichen ihre
 Empfänger, ohne dass die anderen sie sehen, und eine Nachricht kann auch nur an Cc oder Bcc
-gehen.
+gehen. Jede aufgeklappte Nachricht einer Unterhaltung hat ihre eigene Schaltfläche
+**Antworten** und ein ⋮-Menü mit **Antworten**, **Allen antworten**, **Weiterleiten** und
+**Löschen**, sodass man auf jede Nachricht antworten kann, nicht nur auf die letzte. **Allen
+antworten** an einer Nachricht behält deren An und Cc; **Allen antworten** in der Symbolleiste
+schreibt an alle in der Unterhaltung. Eine Zeile über der Antwort nennt die Nachricht, auf die
+sie antwortet.
 
 <!-- claim:compose-drafts-keep-files -->
 Was du schreibst, wird beim Tippen als Entwurf gespeichert, Anhänge eingeschlossen: Schließt du
@@ -90,7 +95,8 @@ du hier löschst oder sendest, bleibt für deine anderen Mailprogramme im Ordner
 öffnet sich ohne Empfänger und enthält die ganze Unterhaltung, älteste Nachricht zuerst: jede
 Nachricht unter ihrer eigenen Kopfzeile *Weitergeleitete Nachricht* mit Absender, Datum und
 Empfängern, ohne den Verlauf, den eine frühere Nachricht schon zeigt, dazu die ursprünglichen
-Anhänge (bis zu 20 MB insgesamt). Sie wird als neue Nachricht gesendet und landet daher nicht
+Anhänge (bis zu 20 MB insgesamt). **Weiterleiten** im ⋮-Menü einer Nachricht enthält nur diese
+Nachricht und ihre Anhänge. Sie wird als neue Nachricht gesendet und landet daher nicht
 in bestehenden Unterhaltungen des Empfängers.
 
 <!-- claim:feat-copy-markdown -->
@@ -134,7 +140,9 @@ verschieben**.
 Archivieren oder Löschen nimmt die Konversationen sofort aus der Liste und zeigt 6 Sekunden lang
 einen Hinweis mit **Rückgängig**. Ihr E-Mail-Anbieter erfährt erst davon, wenn diese Sekunden
 vorbei sind (oder früher, wenn Sie etwas anderes archivieren oder löschen oder eine andere
-Ansicht öffnen) — Rückgängig legt sie also einfach zurück.
+Ansicht öffnen) — Rückgängig legt sie also einfach zurück. **Löschen** im ⋮-Menü einer
+Nachricht funktioniert genauso für diese eine Nachricht; wer die einzige Nachricht einer
+Unterhaltung löscht, löscht die Unterhaltung.
 
 <!-- claim:feat-organize-undo-window -->
 **Einstellungen → Erscheinungsbild → Archivieren und Löschen rückgängig machen** legt diese

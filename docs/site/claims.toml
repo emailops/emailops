@@ -592,6 +592,7 @@ checks = [
 checks = [
   { tests = ['services::emails::reply_to::tests::a_thread_answers_each_message_at_its_reply_to', 'sync::mime_builder::tests::a_blind_copy_is_delivered_without_a_header_by_default', 'sync::gmail::tests::a_send_hands_gmail_the_bcc_header', 'sync::outlook_payload::tests::every_payload_carries_the_blind_copies'], covers = ["the address the message names in its *Reply-To* header", "blind copies reach their recipients without the others seeing them"] },
   { manual = 'The composer side (Reply-To in the To field, Bcc alone, the edited subject) is covered by src/components/EmailView/ReplyCompose.bccSubject.test.tsx and replyRecipients.test.ts (vitest); the demo has no message with a Reply-To.' },
+  { manual = 'The per-message buttons, Reply all of one message and the scope line are covered by src/components/EmailView/ThreadEmailItem.actions.test.tsx, MessageActionsMenu.test.tsx, EmailView.messageActions.test.tsx, ReplyCompose.retarget.test.tsx and replyRecipients.test.ts (vitest); the make verify sweep opens a message menu on the demo.', covers = ["Every open message of a conversation has its own **Reply** button and a ⋮ menu with **Reply**, **Reply all**, **Forward** and **Delete**, so any message can be answered, not only the latest.", "**Reply all** on a message keeps that message's To and Cc; **Reply all** in the toolbar writes to everyone in the conversation.", "A line above the reply names the message it answers."] },
 ]
 
 [compose-drafts-keep-files]
@@ -611,7 +612,7 @@ checks = [
 [reading-pane-forward]
 checks = [
   { app = true },
-  { manual = 'The forwarded draft itself (no recipients, every message of the thread under its own Forwarded message header, attachments up to 20 MB, sent as a new message) is not exercised; the quote shape is covered by src/components/EmailView/forward.test.ts.' },
+  { manual = 'The forwarded draft itself (no recipients, the whole conversation from the toolbar or one message from its menu, each under its own Forwarded message header, attachments up to 20 MB, sent as a new message) is not exercised; the quote shape is covered by src/components/EmailView/forward.test.ts and forwarding one message by EmailView.messageActions.test.tsx (vitest).', covers = ["**Forward** in a message's ⋮ menu carries that message and its attachments only."] },
 ]
 
 [feat-copy-markdown]
@@ -889,6 +890,7 @@ checks = [
 checks = [
   { app = true },
   { manual = 'The 6-second length and the early commit when another archive/delete starts or another view opens are covered by src/lib/pendingActions.test.ts and src/stores/emailStore tests (vitest), not by a check this harness runs.', covers = ["(or sooner, if you archive or delete something else or open another view)"] },
+  { manual = 'Deleting one message with Undo is covered by src/stores/emailStore.messageDelete.test.ts and EmailView.messageActions.test.tsx (vitest); the demo accounts are offline, so the delete there ends in a rollback.', covers = ["**Delete** in a message's ⋮ menu works the same way for that message alone; deleting a conversation's only message deletes the conversation."] },
 ]
 
 [feat-organize-delete-forever]

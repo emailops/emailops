@@ -63,6 +63,10 @@ mailing list or a shop's no-reply address does. **Reply all** adds everyone else
 conversation. The subject of a reply or a forward can be edited before it goes, and a reply
 stays in its conversation. Every composer has **Cc** and **Bcc**: blind copies reach their
 recipients without the others seeing them, and a message can go to Cc or Bcc alone.
+Every open message of a conversation has its own **Reply** button and a ⋮ menu with **Reply**,
+**Reply all**, **Forward** and **Delete**, so any message can be answered, not only the latest.
+**Reply all** on a message keeps that message's To and Cc; **Reply all** in the toolbar writes
+to everyone in the conversation. A line above the reply names the message it answers.
 
 <!-- claim:compose-drafts-keep-files -->
 What you write is saved as a draft as you type, attached files included, so closing a composer
@@ -83,7 +87,7 @@ send here stays in the folder for your other mail clients.
 no recipients and carries the whole conversation, oldest message first: each message under
 its own *Forwarded message* header with its sender, date and recipients, without the history
 an earlier message already shows, together with the original attachments (up to 20 MB in
-total).
+total). **Forward** in a message's ⋮ menu carries that message and its attachments only.
 It goes out as a new message, so it does not join the recipient's existing conversations.
 
 <!-- claim:feat-copy-markdown -->
@@ -122,6 +126,8 @@ list acts on all of them at once — archive, snooze, delete, mark as read or un
 Archiving or deleting removes the conversations from the list at once and shows a notice with
 **Undo** for 6 seconds. Your mail provider is only told when those seconds are up (or sooner, if
 you archive or delete something else or open another view), so Undo simply puts them back.
+**Delete** in a message's ⋮ menu works the same way for that message alone; deleting a
+conversation's only message deletes the conversation.
 
 <!-- claim:feat-organize-undo-window -->
 **Settings → Appearance → Undo archive and delete** sets that wait: off, 6, 10, 20 or 30 seconds,

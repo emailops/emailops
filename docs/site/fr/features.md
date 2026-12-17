@@ -69,7 +69,12 @@ l'application.
 réponse ou d'un transfert se modifie avant l'envoi, et la réponse reste dans sa conversation.
 Chaque fenêtre de rédaction propose **Cc** et **Cci** : les copies cachées parviennent à leurs
 destinataires sans que les autres les voient, et un message peut partir uniquement en Cc ou en
-Cci.
+Cci. Chaque message déplié d'une conversation a son propre bouton **Répondre** et un menu ⋮
+avec **Répondre**, **Répondre à tous**, **Transférer** et **Supprimer** : on peut répondre à
+n'importe quel message, pas seulement au dernier. **Répondre à tous** sur un message garde le
+À et le Cc de ce message ; **Répondre à tous** dans la barre d'outils écrit à tous les
+participants de la conversation. Une ligne au-dessus de la réponse indique à quel message elle
+répond.
 
 <!-- claim:compose-drafts-keep-files -->
 Ce que vous écrivez est enregistré comme brouillon au fil de la saisie, pièces jointes
@@ -92,7 +97,8 @@ logiciels de messagerie.
 lecture. Le brouillon s'ouvre sans destinataire et contient toute la conversation, du message
 le plus ancien au plus récent : chaque message sous son propre en-tête *Message transféré*
 avec son expéditeur, sa date et ses destinataires, sans l'historique qu'un message précédent
-montre déjà, ainsi que les pièces jointes d'origine (jusqu'à 20 Mo au total). Il part comme un nouveau message et ne
+montre déjà, ainsi que les pièces jointes d'origine (jusqu'à 20 Mo au total). **Transférer**
+dans le menu ⋮ d'un message ne contient que ce message et ses pièces jointes. Il part comme un nouveau message et ne
 rejoint donc pas les conversations existantes du destinataire.
 
 <!-- claim:feat-copy-markdown -->
@@ -137,7 +143,9 @@ attente, supprimer, marquer comme lu ou non lu, ajouter aux favoris — et
 Archiver ou supprimer retire aussitôt les conversations de la liste et affiche un avis avec
 **Annuler** pendant 6 secondes. Votre fournisseur de messagerie n'est prévenu qu'une fois ces
 secondes écoulées (ou plus tôt, si vous archivez ou supprimez autre chose ou ouvrez une autre
-vue) : Annuler se contente donc de les remettre en place.
+vue) : Annuler se contente donc de les remettre en place. **Supprimer** dans le menu ⋮ d'un
+message fonctionne de la même façon pour ce seul message ; supprimer l'unique message d'une
+conversation supprime la conversation.
 
 <!-- claim:feat-organize-undo-window -->
 **Paramètres → Apparence → Annuler l’archivage et la suppression** règle ce délai : désactivé, 6,
