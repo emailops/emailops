@@ -753,7 +753,7 @@ export function EmailView({
         key={email.id}
         email={email}
         isExpanded={isExpanded}
-        isLast={pinnedOpen}
+        pinnedOpen={pinnedOpen}
         isFocused={isFocused}
         isSearchMatch={isSearchMatch}
         highlightQuery={threadSearchActive ? threadSearchQuery : searchQuery}
@@ -761,6 +761,7 @@ export function EmailView({
         onSearchMatches={threadSearchActive ? handleSearchMatches : undefined}
         onToggle={() => toggleEmailExpanded(email.id)}
         onOpenAttachment={handleOpenAttachment}
+        onMessageAction={() => {}}
       />
     );
   };
