@@ -420,7 +420,23 @@ Dans les réglages d'un filtre dynamique, **Tester** indique combien d'e-mails c
 filtres en cours de modification et affiche les trois plus récents, avant d'enregistrer. Modifier
 les colonnes ou le prompt marque les lignes extraites comme périmées, et le prochain **Lancer le retraitement** les
 extrait à nouveau en conservant les valeurs modifiées à la main. Les valeurs longues sont coupées
-à trois lignes dans le tableau ; **plus** affiche la suite.
+à trois lignes dans le tableau ; **plus** affiche la suite. Cliquer sur l'objet d'une ligne ouvre
+son e-mail à côté du tableau, dans le même volet de lecture que la boîte de réception, pièces jointes comprises ; **Ouvrir dans la
+boîte de réception**, en haut du volet, l'affiche dans la boîte de réception.
+
+<!-- claim:ai-lenses-5 -->
+**Graphique** trace un graphique en barres au-dessus du tableau : une barre par semaine, mois ou
+année (mois par défaut, à votre heure locale), qui compte les lignes ou additionne une colonne de
+nombre ou de devise, éventuellement seulement pour les lignes où une colonne de texte ou de choix a
+l'une des valeurs cochées. Il couvre toutes les lignes du filtre dynamique que gardent les filtres de colonne du tableau, pas
+seulement celles chargées dans le tableau, et il est enregistré avec lui. Les montants dans des devises différentes ne sont jamais additionnés : chaque devise a ses propres
+barres, côte à côte et dans sa couleur, jusqu'à trois ; les montants dans d'autres devises sont
+laissés de côté et indiqués sous le graphique, tout comme les montants sans devise. **Retirer le graphique** le supprime.
+
+<!-- claim:ai-lenses-6 -->
+Un filtre dynamique lit l'e-mail et le texte des PDF joints déjà présents sur cet ordinateur
+(téléchargés, enregistrés avec l'e-mail ou par une règle de pièces jointes) : une facture dont le montant ne figure que dans le PDF
+joint remplit quand même ses colonnes. Pour relire une ligne extraite auparavant, utilisez **↻** au bout de la ligne.
 
 ## Skills {#skills}
 

@@ -58,6 +58,8 @@
     "purple": "Morado"
   },
   "clearFormatting": "Borrar formato",
+  "indent": "Aumentar sangría",
+  "outdent": "Reducir sangría",
   "showCc": "Añadir Cc",
   "showBcc": "Añadir Cco",
   "minimize": "Minimizar",

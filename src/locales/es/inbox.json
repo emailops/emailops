@@ -130,6 +130,7 @@
     "aiDraft": "Borrador con IA",
     "aiDraftTitle": "Generar una respuesta con IA (usa los destinatarios de Responder a todos)",
     "openInNewTab": "Abrir en una pestaña nueva",
+    "openInInbox": "Abrir en la bandeja de entrada",
     "deleteThread": "Eliminar hilo",
     "closeTab": "Cerrar pestaña",
     "trustSender": "Confiar siempre en este remitente",

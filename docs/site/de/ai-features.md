@@ -412,7 +412,24 @@ In den Einstellungen einer Linse zeigt **Testen** vor dem Speichern, auf wie vie
 gerade bearbeiteten Filter zutreffen, und die drei neuesten davon. Wer die Spalten oder den Prompt
 ändert, markiert die extrahierten Zeilen als veraltet; das nächste **Backfill ausführen** extrahiert sie erneut
 und behält die von Hand bearbeiteten Werte. Lange Werte werden in der Tabelle auf drei Zeilen
-gekürzt; **mehr** zeigt den Rest.
+gekürzt; **mehr** zeigt den Rest. Ein Klick auf den Betreff einer Zeile öffnet ihre E-Mail neben
+der Tabelle, im selben Lesebereich wie im Posteingang, samt Anhängen; **Im Posteingang öffnen** oben im Bereich
+zeigt sie im Posteingang.
+
+<!-- claim:ai-lenses-5 -->
+**Diagramm** zeichnet ein Balkendiagramm über der Tabelle: ein Balken pro Woche, Monat oder Jahr
+(standardmäßig Monat, in Ihrer Ortszeit), der die Zeilen zählt oder eine Zahlen- oder
+Währungsspalte summiert, wahlweise nur für Zeilen, in denen eine Text- oder Auswahlspalte einen
+der angekreuzten Werte hat. Es umfasst alle Zeilen der Linse, die die Spaltenfilter der Tabelle übrig lassen, nicht nur die in
+der Tabelle geladenen, und
+wird mit der Linse gespeichert. Beträge in verschiedenen Währungen werden nie zusammengezählt: Jede Währung erhält eigene
+Balken, nebeneinander und in eigener Farbe, bis zu drei; Beträge in weiteren Währungen bleiben
+außen vor und werden unter dem Diagramm genannt, ebenso Beträge ohne Währung. **Diagramm entfernen** entfernt es.
+
+<!-- claim:ai-lenses-6 -->
+Eine Linse liest die E-Mail und den Text der angehängten PDFs, die bereits auf diesem Computer liegen
+(heruntergeladen, mit der E-Mail gespeichert oder von einer Anhangregel abgelegt). So füllt auch eine Rechnung, deren Betrag nur im
+angehängten PDF steht, ihre Spalten. Eine früher extrahierte Zeile liest **↻** am Ende der Zeile erneut.
 
 ## Skills {#skills}
 

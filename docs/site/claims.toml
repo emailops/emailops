@@ -1447,6 +1447,24 @@ checks = [
   { tests = ['services::lenses::scope::tests::sample_counts_matches_and_returns_the_most_recent_first'], covers = ["In a Lens's settings, Test shows how many emails the filters you are editing match and the three most recent ones, before you save."] },
   { tests = ['services::lenses::runner::tests::backfill_after_adding_a_column_fills_it_for_already_extracted_emails'], covers = ['Changing the columns or the prompt marks the extracted rows as out of date, and the next Run backfill extracts them again, keeping the values you edited by hand.'] },
   { manual = 'The Test button and the clamped cells are covered by src/components/Lenses/LensConfigModal.scopeTest.test.tsx and src/components/Lenses/LensLongText.test.tsx (vitest); no docClaim case drives them yet.', covers = ['Long values are cut to three lines in the table; more shows the rest.'] },
+  { manual = 'Opening a row is covered by src/components/Lenses/LensTable.selection.test.tsx and the expand button by src/components/EmailView/EmailView.expand.test.tsx (vitest); the reading pane beside the table was checked over WebDriver on the demo DB; no docClaim case drives it yet.', covers = ['Clicking the subject of a row opens its email beside the table, in the same reading pane as the inbox, attachments included; Open in the inbox at the top of the pane shows it in the inbox instead.'] },
+]
+
+[ai-lenses-5]
+checks = [
+  { tests = ['db::lenses::chart_tests::counting_by_month_groups_rows_by_the_month_they_arrived_in', 'db::lenses::chart_tests::a_week_is_keyed_by_its_monday', 'db::lenses::chart_tests::a_year_is_keyed_by_its_first_day'], covers = ['one bar per week, month or year (month by default, in your local time)'] },
+  { tests = ['db::lenses::chart_tests::a_number_sum_uses_the_hand_edited_value_and_skips_empty_cells', 'db::lenses::chart_tests::the_filter_keeps_only_rows_with_the_chosen_value', 'db::lenses::chart_tests::the_filter_keeps_the_rows_with_any_of_its_values'], covers = ['counting the rows or adding up a number or currency column, optionally only the rows where a text or choice column has one of the values you tick'] },
+  { tests = ['db::lenses::chart_tests::the_chart_counts_more_rows_than_the_table_loads', 'db::lenses::chart_tests::a_saved_chart_comes_back_with_the_lens_and_can_be_removed'], covers = ['**Remove chart** takes it away.'] },
+  { tests = ['db::lenses::chart_tests::the_chart_counts_more_rows_than_the_table_loads', 'db::lenses::chart_tests::the_table_column_filters_narrow_the_chart', 'db::lenses::chart_tests::the_chart_filter_and_the_table_filters_both_apply', 'db::lenses::chart_tests::a_saved_chart_comes_back_with_the_lens_and_can_be_removed'], covers = ["It covers every row of the Lens that the table's column filters keep, not only the rows loaded in the table, and is saved with the Lens."] },
+  { tests = ['db::lenses::chart_tests::a_currency_sum_keeps_each_currency_apart', 'db::lenses::chart_tests::amounts_without_a_currency_are_a_bucket_of_their_own'], covers = ['Amounts in different currencies are never added up: each currency gets its own bars, side by side in its own colour, up to three; amounts in further currencies are left out and named below the chart, and so are amounts without a currency.'] },
+  { manual = 'The Chart button, the bars per currency with their legend and the notes under them (further currencies, no currency) are covered by src/components/Lenses/LensChartPanel.test.tsx, LensChartBars.test.tsx, LensChartEditor.test.tsx and lensChart.test.ts (vitest); no docClaim case drives them yet.', covers = ['**Chart** draws a bar chart above the table'] },
+]
+
+[ai-lenses-6]
+checks = [
+  { tests = ['services::lenses::extractor::tests::a_lens_reads_the_text_of_a_pdf_the_email_carries', 'services::lenses::extractor::tests::a_lens_reads_a_pdf_downloaded_to_the_data_dir', 'services::attachments::tests::local_meta_bytes_reads_the_copy_an_attachment_rule_saved'], covers = ['A Lens reads the email and the text of the PDFs attached to it that are already on this computer (downloaded, stored with the email, or saved by an attachment rule)'] },
+  { tests = ['services::lenses::extractor::tests::a_short_body_leaves_the_rest_of_the_budget_to_the_pdf'], covers = ['so an invoice whose amount is only in the attached PDF still fills its columns.'] },
+  { manual = 'The ↻ button is the existing per-row re-extract (reextract_lens_row, LensTable.tsx); a backfill skips rows that are current and not failed (completed_or_excluded_lens_email_ids). The eval case invoice_amount_only_in_the_attached_pdf (make eval-lenses) checks the amount end to end.', covers = ['To read a row extracted earlier again, use **↻** at the end of the row.'] },
 ]
 
 [ai-skills-1]

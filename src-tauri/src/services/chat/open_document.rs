@@ -952,6 +952,6 @@ mod tests {
     }
 
     fn pdf_bytes() -> Vec<u8> {
-        crate::services::pdf_text::tests::pdf_with_lines(&["Total due: 1,250.00 EUR"])
+        crate::services::pdf_text::fixture::pdf_with_lines(&["Total due: 1,250.00 EUR"])
     }
 }

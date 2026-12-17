@@ -134,6 +134,60 @@ pub struct Lens {
     pub sort_order: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The bar chart drawn above the table; `None` = no chart.
+    #[serde(default)]
+    pub chart: Option<LensChart>,
+}
+
+// ── Chart ──────────────────────────────────────────────────────────────────
+
+/// What each bar measures.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartAggregate {
+    /// How many rows fall in the period.
+    Count,
+    /// The total of a `number` or `currency` column over the period.
+    Sum,
+}
+
+/// How long each bar is, in the user's local time.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartPeriod {
+    /// Monday to Sunday.
+    Week,
+    Month,
+    Year,
+}
+
+/// A Lens's bar chart, saved with the Lens (`lenses.chart_json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LensChart {
+    pub aggregate: ChartAggregate,
+    /// The column summed when `aggregate` is `Sum`; ignored for `Count`.
+    #[serde(default)]
+    pub value_key: Option<String>,
+    pub period: ChartPeriod,
+    /// Only rows matching this filter count.
+    #[serde(default)]
+    pub filter: Option<ColumnFilter>,
+}
+
+/// One bar's worth of data: a period, and for a currency sum one currency.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LensChartBucket {
+    /// First day of the period in local time, `YYYY-MM-DD` (a week starts on
+    /// Monday).
+    pub period: String,
+    /// Upper-case currency code of a currency sum; `None` otherwise.
+    pub currency: Option<String>,
+    /// The row count, or the sum.
+    pub value: f64,
+    /// Rows behind `value` (for a sum, the rows that had a value).
+    pub rows: i64,
 }
 
 /// Compact list-view summary returned by `list_lenses`.
@@ -186,7 +240,7 @@ pub struct LensRowsPage {
 /// Excel-style filter on one column: keep rows whose value is one of
 /// `values` (compared as text), plus empty cells when `include_empty`.
 /// Nothing selected keeps no rows.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ColumnFilter {
     pub key: String,

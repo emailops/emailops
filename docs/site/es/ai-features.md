@@ -405,7 +405,23 @@ En la configuración de una lente, **Probar** muestra cuántos correos coinciden
 que estás editando y los tres más recientes, antes de guardar. Cambiar las columnas o el prompt
 marca las filas extraídas como desactualizadas, y el siguiente **Ejecutar reproceso** las vuelve a extraer
 conservando los valores que editaste a mano. Los valores largos se recortan a tres líneas en la
-tabla; **más** muestra el resto.
+tabla; **más** muestra el resto. Al pulsar el asunto de una fila, su correo se abre junto a la
+tabla, en el mismo panel de lectura que la bandeja de entrada, con sus adjuntos; **Abrir en la bandeja de
+entrada**, arriba del panel, lo muestra en la bandeja de entrada.
+
+<!-- claim:ai-lenses-5 -->
+**Gráfico** dibuja un gráfico de barras encima de la tabla: una barra por semana, mes o año (mes
+por defecto, en tu hora local), que cuenta las filas o suma una columna de número o moneda,
+opcionalmente solo de las filas en las que una columna de texto u opciones tiene alguno de los valores que marques. Abarca todas las filas de la lente que dejan los filtros de columna de la tabla, no solo las
+cargadas en la tabla, y se guarda con la lente. Los importes en monedas distintas nunca se suman: cada moneda tiene sus propias barras, una al
+lado de otra y en su color, hasta tres; los importes en más monedas se dejan fuera y se indican
+bajo el gráfico, igual que los importes sin moneda.
+**Quitar gráfico** lo elimina.
+
+<!-- claim:ai-lenses-6 -->
+Una lente lee el correo y el texto de los PDF adjuntos que ya están en este ordenador (descargados,
+guardados con el correo o por una regla de adjuntos), así que una factura cuyo importe solo está en el PDF adjunto también
+rellena sus columnas. Para volver a leer una fila extraída antes, usa **↻** al final de la fila.
 
 ## Skills {#skills}
 

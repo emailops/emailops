@@ -27,6 +27,8 @@ interface ReadingPaneProps {
   fullWidth?: boolean;
   /** Only meaningful for the main email; omitted where tabs don't apply. */
   onOpenInTab?: () => void;
+  /** Main email only: open it in the inbox's own reader (from a Lens). */
+  onExpand?: () => void;
   /** Header chat icon: open a chat seeded with the shown thread. */
   onChatAboutThread?: (email: Email) => void;
   className?: string;
@@ -56,6 +58,7 @@ export function ReadingPane({
   onCloseMain,
   fullWidth = false,
   onOpenInTab,
+  onExpand,
   onChatAboutThread,
   className = 'flex flex-col flex-1 overflow-hidden',
 }: ReadingPaneProps) {
@@ -139,6 +142,7 @@ export function ReadingPane({
             activeAccountId={activeAccountId}
             fullWidth={fullWidth}
             onOpenInTab={onOpenInTab}
+            onExpand={activeTab ? undefined : onExpand}
             onChatAboutThread={onChatAboutThread}
             focusEmailId={activeTab?.type === 'thread' ? activeTab.focusEmailId : undefined}
           />

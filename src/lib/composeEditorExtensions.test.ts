@@ -591,3 +591,78 @@ describe('composeEditorExtensions — security hardening', () => {
     editor.destroy();
   });
 });
+
+describe('composeEditorExtensions — indentation', () => {
+  function edit(html: string, run: (editor: Editor) => void): string {
+    const editor = createEditor(html);
+    editor.commands.setTextSelection(2);
+    run(editor);
+    const out = editor.getHTML();
+    editor.destroy();
+    return out;
+  }
+
+  it('indents a paragraph by one step', () => {
+    expect(edit('<p>Hello</p>', (e) => e.commands.indent())).toBe('<p style="margin-left: 40px;">Hello</p>');
+  });
+
+  it('indents further on each step', () => {
+    const out = edit('<p>Hello</p>', (e) => {
+      e.commands.indent();
+      e.commands.indent();
+    });
+    expect(out).toBe('<p style="margin-left: 80px;">Hello</p>');
+  });
+
+  it('outdents back to no indentation', () => {
+    expect(edit('<p style="margin-left: 40px">Hello</p>', (e) => e.commands.outdent())).toBe('<p>Hello</p>');
+  });
+
+  it('does nothing when outdenting text that has no indentation', () => {
+    const editor = createEditor('<p>Hello</p>');
+    editor.commands.setTextSelection(2);
+    expect(editor.commands.outdent()).toBe(false);
+    expect(editor.getHTML()).toBe('<p>Hello</p>');
+    editor.destroy();
+  });
+
+  it('keeps the paragraph’s other styles', () => {
+    expect(edit('<p style="text-align: center">Hello</p>', (e) => e.commands.indent())).toBe(
+      '<p style="text-align: center; margin-left: 40px;">Hello</p>',
+    );
+  });
+
+  it('indents every paragraph the selection touches', () => {
+    const editor = createEditor('<p>One</p><p>Two</p>');
+    editor.commands.setTextSelection({ from: 2, to: 8 });
+    editor.commands.indent();
+    expect(editor.getHTML()).toBe('<p style="margin-left: 40px;">One</p><p style="margin-left: 40px;">Two</p>');
+    editor.destroy();
+  });
+
+  it('reads a margin written in other units as its pixels', () => {
+    // 0.5in is 48px; 2em is 32px at the 16px body size.
+    expect(edit('<p style="margin-left: 0.5in">Hello</p>', (e) => e.commands.outdent())).toBe(
+      '<p style="margin-left: 8px;">Hello</p>',
+    );
+    expect(edit('<p style="margin-left: 2em">Hello</p>', (e) => e.commands.indent())).toBe(
+      '<p style="margin-left: 72px;">Hello</p>',
+    );
+  });
+
+  it('leaves the list items of a mixed selection without a margin', () => {
+    const editor = createEditor('<p>A</p><ul><li><p>B</p></li></ul>');
+    editor.commands.setTextSelection({ from: 2, to: 8 });
+    editor.commands.indent();
+    expect(editor.getHTML()).toBe('<p style="margin-left: 40px;">A</p><ul><li><p>B</p></li></ul>');
+    editor.destroy();
+  });
+
+  it('nests a list item under the one above instead of adding a margin', () => {
+    const editor = createEditor('<ul><li><p>One</p></li><li><p>Two</p></li></ul>');
+    editor.commands.setTextSelection(10);
+    editor.commands.indent();
+    expect(editor.getHTML()).toBe('<ul><li><p>One</p><ul><li><p>Two</p></li></ul></li></ul>');
+    editor.destroy();
+  });
+});

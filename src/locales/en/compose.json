@@ -58,6 +58,8 @@
     "purple": "Purple"
   },
   "clearFormatting": "Clear formatting",
+  "indent": "Increase indent",
+  "outdent": "Decrease indent",
   "showCc": "Add Cc",
   "showBcc": "Add Bcc",
   "minimize": "Minimize",

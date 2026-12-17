@@ -58,6 +58,8 @@
     "purple": "Lila"
   },
   "clearFormatting": "Formatierung entfernen",
+  "indent": "Einzug vergrößern",
+  "outdent": "Einzug verkleinern",
   "showCc": "Cc hinzufügen",
   "showBcc": "Bcc hinzufügen",
   "minimize": "Minimieren",

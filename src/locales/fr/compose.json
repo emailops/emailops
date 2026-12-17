@@ -58,6 +58,8 @@
     "purple": "Violet"
   },
   "clearFormatting": "Effacer la mise en forme",
+  "indent": "Augmenter le retrait",
+  "outdent": "Diminuer le retrait",
   "showCc": "Ajouter Cc",
   "showBcc": "Ajouter Cci",
   "minimize": "Réduire",

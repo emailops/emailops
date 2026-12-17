@@ -130,6 +130,7 @@
     "aiDraft": "KI-Entwurf",
     "aiDraftTitle": "Antwort mit KI erzeugen (verwendet die Empfänger von Allen antworten)",
     "openInNewTab": "In neuem Tab öffnen",
+    "openInInbox": "Im Posteingang öffnen",
     "deleteThread": "Thread löschen",
     "closeTab": "Tab schließen",
     "trustSender": "Diesem Absender immer vertrauen",

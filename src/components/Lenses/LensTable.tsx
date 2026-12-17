@@ -1,7 +1,7 @@
 // Lens table — renders rows grouped or flat, with sortable column headers
 // and inline-editable cells. Extracted from LensesView.tsx.
 
-import { Fragment, useCallback, useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLinkDialog } from '@/components/shared/ExternalLinkDialog';
 import { Select } from '@/components/shared/Select';
@@ -11,62 +11,9 @@ import { LensColumnFilterMenu } from './LensColumnFilterMenu';
 import { LongText } from './LensLongText';
 import { DATE_SORT_KEY, nextSort } from './lensSort';
 import { planUrlCell } from './lensUrlCell';
+import { useColumnLabel } from './useColumnLabel';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-// Column keys used by the built-in Lens templates (src-tauri/.../templates.rs).
-// Their headers are localized at display time via `lenses:columns.builtin.*`.
-// User-defined columns (and built-in columns the user has renamed) fall back
-// to the label stored on the Lens.
-const BUILTIN_COLUMN_KEYS = [
-  'amount',
-  'by_when',
-  'cadence',
-  'cancel_url',
-  'client',
-  'company',
-  'confidence',
-  'confirmation_code',
-  'contact_email',
-  'contact_name',
-  'currency',
-  'days_overdue',
-  'days_silent',
-  'destination',
-  'due_date',
-  'end_date',
-  'invoice_number',
-  'newsletter',
-  'next_renewal',
-  'paid',
-  'phone',
-  'priority_guess',
-  'promise',
-  'provider',
-  'question_summary',
-  'received_date',
-  'recipient',
-  'reference',
-  'request_type',
-  'sender_name',
-  'sent_date',
-  'service',
-  'start_date',
-  'status',
-  'subject',
-  'summary',
-  'top_topic',
-  'transfer_id',
-  'travel_type',
-  'vendor',
-  'worth_clicking',
-] as const;
-
-type BuiltinColumnKey = (typeof BUILTIN_COLUMN_KEYS)[number];
-
-function isBuiltinColumnKey(key: string): key is BuiltinColumnKey {
-  return (BUILTIN_COLUMN_KEYS as readonly string[]).includes(key);
-}
 
 const EMAIL_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   month: 'short',
@@ -303,6 +250,8 @@ interface LensTableRowProps {
   /** Showing excluded rows: the row action puts a row back instead of removing it. */
   isExcludedView: boolean;
   onOpenRow: (row: LensRow) => void;
+  /** The row's email is open in the reading pane. */
+  selected: boolean;
 }
 
 function LensTableRow({
@@ -314,11 +263,15 @@ function LensTableRow({
   onInclude,
   isExcludedView,
   onOpenRow,
+  selected,
 }: LensTableRowProps) {
   const { t } = useTranslation(['lenses']);
   const fmt = useFormatters();
   return (
-    <tr className="group border-b border-gray-200 hover:bg-gray-50">
+    <tr
+      aria-selected={selected}
+      className={`group border-b border-gray-200 ${selected ? 'bg-blue-50' : 'hover:bg-gray-50'}`}
+    >
       <td className="px-3 py-2 align-top whitespace-nowrap text-gray-800">
         {fmt.date(row.emailTimestamp, EMAIL_DATE_OPTIONS)}
       </td>
@@ -396,6 +349,8 @@ export interface LensTableProps {
   /** Showing excluded rows: the row action puts a row back instead of removing it. */
   isExcludedView: boolean;
   onOpenRow: (row: LensRow) => void;
+  /** The email open in the reading pane; its row is marked. */
+  selectedEmailId: string | null;
   groupBy?: string | null;
   /** Lens the rows belong to — the column filter asks the backend for values. */
   lensId: string;
@@ -414,24 +369,14 @@ export function LensTable({
   onInclude,
   isExcludedView,
   onOpenRow,
+  selectedEmailId,
   groupBy,
   lensId,
   columnFilters,
   onColumnFilter,
 }: LensTableProps) {
-  const { t, i18n } = useTranslation(['lenses']);
-  const enT = useMemo(() => i18n.getFixedT('en', 'lenses'), [i18n]);
-  // Localize built-in column headers, but only when the stored label still
-  // matches the English default — if the user renamed the column, keep theirs.
-  const columnHeader = useCallback(
-    (c: LensColumn): string => {
-      if (isBuiltinColumnKey(c.key) && enT(`columns.builtin.${c.key}`) === c.label) {
-        return t(`lenses:columns.builtin.${c.key}`);
-      }
-      return c.label;
-    },
-    [t, enT],
-  );
+  const { t } = useTranslation(['lenses']);
+  const columnHeader = useColumnLabel();
   // Columns start descending; the date starts ascending because the default
   // order is already newest-first.
   const toggleSort = (key: string) => onSortChange(nextSort(sort, key, key === DATE_SORT_KEY ? 'asc' : 'desc'));
@@ -543,6 +488,7 @@ export function LensTable({
                     onInclude={onInclude}
                     isExcludedView={isExcludedView}
                     onOpenRow={onOpenRow}
+                    selected={row.emailId === selectedEmailId}
                   />
                 ))}
               </Fragment>
@@ -558,6 +504,7 @@ export function LensTable({
                 onInclude={onInclude}
                 isExcludedView={isExcludedView}
                 onOpenRow={onOpenRow}
+                selected={row.emailId === selectedEmailId}
               />
             ))}
       </tbody>
