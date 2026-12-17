@@ -719,6 +719,7 @@ impl Database {
             "SELECT id FROM emails
              WHERE account_id = ?1
                AND is_deleted = 0
+               AND mailbox NOT IN ('spam', 'trash')
                AND NOT EXISTS (
                    SELECT 1 FROM email_extraction_status s
                    WHERE s.email_id = emails.id AND s.pipeline = ?2
@@ -778,6 +779,7 @@ impl Database {
             "SELECT COUNT(*) FROM emails
              WHERE account_id = ?1
                AND is_deleted = 0
+               AND mailbox NOT IN ('spam', 'trash')
                AND NOT EXISTS (
                    SELECT 1 FROM email_extraction_status s
                    WHERE s.email_id = emails.id AND s.pipeline = ?2
@@ -1483,5 +1485,42 @@ mod tests {
         let hits = db.vec_search_memory_facts(&fact_emb(0.0), "a1", 1).unwrap();
         let ids: Vec<&str> = hits.iter().map(|(f, _)| f.id.as_str()).collect();
         assert_eq!(ids, vec!["mine"]);
+    }
+
+    #[test]
+    fn unextracted_queries_exclude_spam_and_trash() {
+        let db = Database::new_for_testing().unwrap();
+        db.seed_test_account("a1");
+        let conn = db.connection();
+        for (id, mailbox, ts) in [
+            ("e-inbox", "inbox", 100),
+            ("e-sent", "sent", 200),
+            ("e-archive", "archive", 300),
+            ("e-spam", "spam", 400),
+            ("e-trash", "trash", 500),
+        ] {
+            conn.execute(
+                "INSERT INTO emails
+                 (id, account_id, thread_id, subject, sender, sender_email, sender_domain,
+                  recipients_json, cc_json, snippet, timestamp, is_read, category, mailbox, is_deleted, created_at)
+                 VALUES (?1, 'a1', ?1, 'Subj', 'Sender', 's@example.test', 'example.test',
+                         '[]', '[]', 'body snippet', ?2, 0, 'primary', ?3, 0, 0)",
+                params![id, ts, mailbox],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let expected = vec!["e-archive".to_string(), "e-sent".to_string(), "e-inbox".to_string()];
+        assert_eq!(
+            db.get_task_unextracted_email_ids("a1", 50, &[], None).unwrap(),
+            expected
+        );
+        assert_eq!(db.count_task_unextracted_emails("a1", &[], None).unwrap(), 3);
+        assert_eq!(
+            db.get_memory_unextracted_email_ids("a1", 50, &[], None).unwrap(),
+            expected
+        );
+        assert_eq!(db.count_memory_unextracted_emails("a1", &[], None).unwrap(), 3);
     }
 }

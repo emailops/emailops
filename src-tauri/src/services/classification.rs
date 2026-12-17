@@ -734,11 +734,30 @@ fn normalise_one(value: String, allowed: &[String], fallback: &str) -> (String, 
 /// configurable, so search filters can offer them as a closed set.
 pub const PRIORITY_LEVELS: &[&str] = &["urgent", "normal", "low"];
 
+/// Pick the fallback label for a dimension when the model returned a value
+/// outside the configured taxonomy:
+/// - Prefer `default` (`"notification"` / `"operations"`) when the active
+///   taxonomy includes it (preserves shipped default behaviour).
+/// - When the user replaced the taxonomy and removed that default, mark the
+///   email `"unclassified"` rather than silently assigning the first real
+///   category in `allowed` (which would hide a prompt/settings mismatch behind
+///   a plausible-looking label).
+const UNCLASSIFIED_FALLBACK: &str = "unclassified";
+
+fn fallback_for<'a>(allowed: &'a [String], default: &'a str) -> &'a str {
+    if let Some(exact) = allowed.iter().find(|a| a.eq_ignore_ascii_case(default)) {
+        return exact.as_str();
+    }
+    UNCLASSIFIED_FALLBACK
+}
+
 /// Validate the parsed response against the configured lists, repairing or
 /// falling back where it drifted.
 fn normalise_labels(parsed: ClassificationResponse, config: &ClassificationConfig) -> (Classified, LabelRepairs) {
-    let (intent, intent_repair) = normalise_one(parsed.intent, &config.intents, "notification");
-    let (topic, topic_repair) = normalise_one(parsed.topic, &config.topics, "operations");
+    let intent_fallback = fallback_for(&config.intents, "notification");
+    let topic_fallback = fallback_for(&config.topics, "operations");
+    let (intent, intent_repair) = normalise_one(parsed.intent, &config.intents, intent_fallback);
+    let (topic, topic_repair) = normalise_one(parsed.topic, &config.topics, topic_fallback);
     let (urgency, urgency_repair) = if PRIORITY_LEVELS.contains(&parsed.urgency.as_str()) {
         (parsed.urgency, Repair::Exact)
     } else {
@@ -803,6 +822,22 @@ async fn classify_email(
             )),
             other => AppError::from(other),
         })?;
+    if run.repairs.intent == Repair::Fallback || run.repairs.topic == Repair::Fallback {
+        let mut notes = Vec::new();
+        if run.repairs.intent == Repair::Fallback {
+            notes.push(format!("intent -> '{}'", run.classified.intent));
+        }
+        if run.repairs.topic == Repair::Fallback {
+            notes.push(format!("topic -> '{}'", run.classified.topic));
+        }
+        emit_log(
+            "warn",
+            &format!(
+                "Classification fallback applied ({}): model returned a value outside the configured tag list (check your prompt vs Settings → Classification)",
+                notes.join(", ")
+            ),
+        );
+    }
     Ok(run.classified)
 }
 
@@ -1092,7 +1127,12 @@ pub async fn reclassify_all_emails(db: &Arc<Database>, account_id: &str) -> Resu
             String::new()
         };
         let sql = format!(
-            "SELECT id FROM emails WHERE account_id = ?1 AND LENGTH(snippet) > 20{cat_filter}{ts_filter} ORDER BY timestamp DESC",
+            "SELECT id FROM emails
+             WHERE account_id = ?1
+               AND is_deleted = 0
+               AND mailbox NOT IN ('spam', 'trash')
+               AND LENGTH(snippet) > 20{cat_filter}{ts_filter}
+             ORDER BY timestamp DESC",
         );
         let mut stmt = conn.prepare(&sql)?;
         let refs: Vec<&dyn ToSql> = params.iter().map(|p| p.as_ref()).collect();
@@ -1973,7 +2013,38 @@ mod tests {
 
     #[test]
     fn normalise_labels_falls_back_when_nothing_matches() {
+        // Custom taxonomy without "notification"/"operations" must not silently
+        // mislabel with the first real category (e.g. "request"); it marks the
+        // email "unclassified" so a prompt/settings mismatch is visible.
         let (classified, repairs) = normalise_labels(response("banana", "zeppelin", "normal"), &taxonomy_config());
+
+        assert_eq!(classified.intent, UNCLASSIFIED_FALLBACK);
+        assert_eq!(classified.topic, UNCLASSIFIED_FALLBACK);
+        assert_eq!(repairs.intent, Repair::Fallback);
+        assert_eq!(repairs.topic, Repair::Fallback);
+    }
+
+    #[test]
+    fn normalise_labels_marks_unconfigured_custom_label_unclassified() {
+        let custom = ClassificationConfig {
+            enabled: true,
+            classify_previous: false,
+            intents: vec!["anfrage".to_string(), "sonstiges".to_string()],
+            topics: vec!["finanzen".to_string(), "allgemein".to_string()],
+            categories: vec!["primary".to_string()],
+        };
+        let (classified, repairs) = normalise_labels(response("rechnungen", "unbekannt", "normal"), &custom);
+
+        assert_eq!(classified.intent, UNCLASSIFIED_FALLBACK);
+        assert_eq!(classified.topic, UNCLASSIFIED_FALLBACK);
+        assert_eq!(repairs.intent, Repair::Fallback);
+        assert_eq!(repairs.topic, Repair::Fallback);
+    }
+
+    #[test]
+    fn normalise_labels_keeps_default_fallbacks_when_present_in_taxonomy() {
+        let defaults = ClassificationConfig::built_in();
+        let (classified, repairs) = normalise_labels(response("banana", "zeppelin", "normal"), &defaults);
 
         assert_eq!(classified.intent, "notification");
         assert_eq!(classified.topic, "operations");
@@ -2320,12 +2391,12 @@ mod tests {
 
     #[test]
     fn normalise_labels_falls_back_on_an_empty_label() {
-        // An empty string is a substring of every label; it used to "match"
-        // whichever configured label came first.
+        // An empty string is a substring of every label; it must still fall
+        // back to "unclassified" rather than matching as `Matched`.
         let (classified, repairs) = normalise_labels(response("", "  ", "normal"), &taxonomy_config());
 
-        assert_eq!(classified.intent, "notification");
-        assert_eq!(classified.topic, "operations");
+        assert_eq!(classified.intent, UNCLASSIFIED_FALLBACK);
+        assert_eq!(classified.topic, UNCLASSIFIED_FALLBACK);
         assert_eq!(repairs.intent, Repair::Fallback);
         assert_eq!(repairs.topic, Repair::Fallback);
     }

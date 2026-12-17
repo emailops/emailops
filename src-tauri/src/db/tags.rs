@@ -236,6 +236,8 @@ impl Database {
             // them is wasted compute on a doomed row.
             "SELECT e.id FROM emails e
              WHERE e.account_id = ?1
+               AND e.is_deleted = 0
+               AND e.mailbox NOT IN ('spam', 'trash')
                AND NOT EXISTS (
                    SELECT 1 FROM email_tags t WHERE t.email_id = e.id AND t.tag_type = 'intent'
                )
@@ -260,6 +262,8 @@ impl Database {
         conn.query_row(
             "SELECT COUNT(*) FROM emails e
              WHERE e.account_id = ?1
+               AND e.is_deleted = 0
+               AND e.mailbox NOT IN ('spam', 'trash')
                AND NOT EXISTS (
                    SELECT 1 FROM email_tags t WHERE t.email_id = e.id AND t.tag_type = 'intent'
                )
@@ -983,5 +987,27 @@ mod tests {
             .unwrap();
         let values: Vec<&str> = rows.iter().map(|r| r.tag_value.as_str()).collect();
         assert_eq!(values, vec!["initech"]);
+    }
+
+    #[test]
+    fn unclassified_queries_exclude_spam_trash_and_deleted() {
+        let db = Database::new_for_testing().unwrap();
+        let account = "acc1";
+        insert_email_with_mailbox(&db, "e-inbox", account, "t1", 100, "inbox", 0);
+        insert_email_with_mailbox(&db, "e-archive", account, "t2", 200, "archive", 0);
+        insert_email_with_mailbox(&db, "e-spam", account, "t3", 300, "spam", 0);
+        insert_email_with_mailbox(&db, "e-trash", account, "t4", 400, "trash", 0);
+        insert_email_with_mailbox(&db, "e-del", account, "t5", 500, "inbox", 1);
+        // Ensure snippet length > 20 so only mailbox/deletion decide eligibility.
+        db.connection()
+            .execute(
+                "UPDATE emails SET snippet = 'This snippet is comfortably longer than twenty characters.'",
+                [],
+            )
+            .unwrap();
+
+        let ids = db.get_unclassified_email_ids(account, 50, &[], None).unwrap();
+        assert_eq!(ids, vec!["e-archive".to_string(), "e-inbox".to_string()]);
+        assert_eq!(db.count_unclassified_emails(account).unwrap(), 2);
     }
 }
