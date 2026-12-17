@@ -24,7 +24,13 @@
     "src-tauri/src/services/lenses/extractor.rs::a_lens_reads_a_pdf_downloaded_to_the_data_dir": "Comprueba que la lente lee el texto de un PDF descargado en la carpeta de datos.",
     "src-tauri/src/services/lenses/extractor.rs::a_pdf_that_cannot_be_read_leaves_the_body_to_the_lens": "Comprueba que un PDF ilegible se omite y la lente sigue leyendo el cuerpo.",
     "src-tauri/src/evals/lenses/metrics.rs::a_number_matches_the_amount_of_a_currency_cell": "Comprueba que en el eval de lentes un número esperado se compara con el importe de una celda de moneda.",
-    "src-tauri/src/services/attachments.rs::local_meta_bytes_reads_the_copy_an_attachment_rule_saved": "Comprueba que un adjunto guardado por una regla de adjuntos cuenta como disponible en local, así que la lente lee ese PDF."
+    "src-tauri/src/services/attachments.rs::local_meta_bytes_reads_the_copy_an_attachment_rule_saved": "Comprueba que un adjunto guardado por una regla de adjuntos cuenta como disponible en local, así que la lente lee ese PDF.",
+    "src-tauri/src/db/lenses.rs::a_second_row_reextract_joins_the_running_single_run": "Comprueba que un segundo clic en re-extraer fila suma 1 al total de la ejecución en curso en vez de abrir otra.",
+    "src-tauri/src/db/lenses.rs::the_single_run_counts_each_row_and_ends_with_the_last": "Comprueba que la ejecución de filas cuenta cada fila terminada y se cierra con la última.",
+    "src-tauri/src/db/lenses.rs::a_row_that_errors_marks_the_single_run_failed_when_it_ends": "Comprueba que una fila con error deja la ejecución como fallida al terminar, con su mensaje.",
+    "src-tauri/src/db/lenses.rs::a_row_reextract_after_the_run_ended_starts_a_new_run": "Comprueba que re-extraer una fila tras acabar la ejecución abre una nueva de una fila.",
+    "src-tauri/src/db/lenses.rs::a_row_reextract_does_not_join_a_running_backfill": "Comprueba que re-extraer una fila no se suma a un reproceso completo en marcha.",
+    "src-tauri/src/services/lenses/runner.rs::row_reextracts_clicked_together_count_in_one_run": "Comprueba que dos filas re-extraídas seguidas cuentan en una sola ejecución: 1/2 y luego completa."
   },
   "vitest": {
     "src/components/Lenses/lensChart.test.ts::draws every month between the first and the last with rows, empty months at zero": "Comprueba que el gráfico dibuja todos los meses entre el primero y el último con filas, los vacíos a cero.",

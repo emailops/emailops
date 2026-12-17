@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A Lens column filter read a cell emptied by hand as its extracted value.**
   Filtering a column by its values now matches what the table shows: a cell
   you cleared counts as empty.
+- **Re-extracting several Lens rows showed 0/1 and a still progress bar.**
+  Each row you re-extract now counts in one run, so the header reads 0/3,
+  1/3… and the bar moves as each row finishes.
 
 ### Changed
 

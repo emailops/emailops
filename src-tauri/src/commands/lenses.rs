@@ -357,6 +357,9 @@ pub async fn reextract_lens_row(
         e
     })?;
     let label = format!("lens:single:{lens_id}");
+    // Counted at the click, not when the queue reaches it, so the header
+    // shows every row still waiting.
+    let run_id = db.enqueue_single_lens_run(&lens_id)?;
     let lens_id_owned = lens_id.clone();
     let email_id_owned = email_id.clone();
 
@@ -367,7 +370,8 @@ pub async fn reextract_lens_row(
     state
         .ai_background
         .submit_priority(&label, async move {
-            if let Err(e) = runner::reextract_row(db, provider, lens_id_owned, email_id_owned, Some(app.clone())).await
+            if let Err(e) =
+                runner::reextract_row(db, provider, lens_id_owned, email_id_owned, run_id, Some(app.clone())).await
             {
                 let _ = app.emit(
                     "app-log",

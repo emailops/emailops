@@ -825,6 +825,61 @@ impl Database {
         Ok(id)
     }
 
+    /// The run a row re-extract counts in: the Lens's running single run,
+    /// one more row to do, or a new single run of one row. Called when the
+    /// user clicks, so the header counts every click still waiting in the
+    /// queue (0/3, 1/3…) instead of showing a fresh 0/1 per row.
+    pub fn enqueue_single_lens_run(&self, lens_id: &str) -> Result<String> {
+        let mut conn = self.connection();
+        let tx = conn.transaction()?;
+        let running: Option<String> = tx
+            .query_row(
+                "SELECT id FROM lens_runs WHERE lens_id = ?1 AND kind = ?2 AND status = 'running' \
+                 ORDER BY started_at DESC LIMIT 1",
+                params![lens_id, LensRunKind::Single.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = match running {
+            Some(id) => {
+                tx.execute("UPDATE lens_runs SET total = total + 1 WHERE id = ?1", params![id])?;
+                id
+            }
+            None => {
+                let id = uuid::Uuid::new_v4().to_string();
+                tx.execute(
+                    "INSERT INTO lens_runs (id, lens_id, kind, started_at, status, processed, total, succeeded, failed) \
+                     VALUES (?1, ?2, ?3, ?4, 'running', 0, 1, 0, 0)",
+                    params![id, lens_id, LensRunKind::Single.as_str(), now_secs()],
+                )?;
+                id
+            }
+        };
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Count one finished row of a single run; the row that reaches the
+    /// run's total ends it, `failed` if any of its rows errored.
+    pub fn record_single_lens_row(&self, run_id: &str, succeeded: bool, error: Option<&str>) -> Result<()> {
+        let conn = self.connection();
+        conn.execute(
+            "UPDATE lens_runs SET processed = processed + 1, \
+                                  succeeded = succeeded + ?2, \
+                                  failed = failed + ?3, \
+                                  error_message = COALESCE(?4, error_message) \
+             WHERE id = ?1",
+            params![run_id, i64::from(succeeded), i64::from(!succeeded), error],
+        )?;
+        conn.execute(
+            "UPDATE lens_runs SET finished_at = ?2, \
+                                  status = CASE WHEN error_message IS NULL THEN 'complete' ELSE 'failed' END \
+             WHERE id = ?1 AND status = 'running' AND processed >= total",
+            params![run_id, now_secs()],
+        )?;
+        Ok(())
+    }
+
     pub fn update_lens_run_progress(&self, run_id: &str, processed: i64, succeeded: i64, failed: i64) -> Result<()> {
         let conn = self.connection();
         conn.execute(
@@ -1316,6 +1371,80 @@ mod tests {
             model_provider: None,
             model_name: None,
         }
+    }
+
+    #[test]
+    fn a_second_row_reextract_joins_the_running_single_run() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+
+        let first = db.enqueue_single_lens_run(&lens.id).expect("first");
+        let second = db.enqueue_single_lens_run(&lens.id).expect("second");
+
+        assert_eq!(first, second);
+        let (_, kind, processed, total, _, _) = db.current_lens_run(&lens.id).expect("read").expect("running");
+        assert_eq!((kind.as_str(), processed, total), ("single", 0, 2));
+    }
+
+    #[test]
+    fn the_single_run_counts_each_row_and_ends_with_the_last() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+        let run = db.enqueue_single_lens_run(&lens.id).expect("enqueue");
+        db.enqueue_single_lens_run(&lens.id).expect("enqueue again");
+
+        db.record_single_lens_row(&run, true, None).expect("first row");
+        let (_, _, processed, total, _, _) = db.current_lens_run(&lens.id).expect("read").expect("still running");
+        assert_eq!((processed, total), (1, 2));
+
+        db.record_single_lens_row(&run, false, None).expect("second row");
+        assert!(db.current_lens_run(&lens.id).expect("read").is_none());
+        let done = &db.list_lens_runs(&lens.id, 1).expect("runs")[0];
+        assert_eq!(
+            (done.status.as_str(), done.processed, done.succeeded, done.failed),
+            ("complete", 2, 1, 1)
+        );
+    }
+
+    #[test]
+    fn a_row_that_errors_marks_the_single_run_failed_when_it_ends() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+        let run = db.enqueue_single_lens_run(&lens.id).expect("enqueue");
+
+        db.record_single_lens_row(&run, false, Some("model error"))
+            .expect("row");
+
+        let done = &db.list_lens_runs(&lens.id, 1).expect("runs")[0];
+        assert_eq!(done.status, "failed");
+        assert_eq!(done.error_message.as_deref(), Some("model error"));
+    }
+
+    #[test]
+    fn a_row_reextract_after_the_run_ended_starts_a_new_run() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+        let first = db.enqueue_single_lens_run(&lens.id).expect("enqueue");
+        db.record_single_lens_row(&first, true, None).expect("row");
+
+        let next = db.enqueue_single_lens_run(&lens.id).expect("enqueue again");
+
+        assert_ne!(first, next);
+        let (_, _, _, total, _, _) = db.current_lens_run(&lens.id).expect("read").expect("running");
+        assert_eq!(total, 1);
+    }
+
+    #[test]
+    fn a_row_reextract_does_not_join_a_running_backfill() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+        let backfill = db
+            .insert_lens_run(&lens.id, LensRunKind::Backfill, 10)
+            .expect("backfill");
+
+        let single = db.enqueue_single_lens_run(&lens.id).expect("enqueue");
+
+        assert_ne!(backfill, single);
     }
 
     #[test]
