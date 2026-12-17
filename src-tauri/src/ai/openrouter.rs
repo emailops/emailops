@@ -374,6 +374,9 @@ struct OpenRouterModelInfo {
     /// vLLM's name for the context length.
     #[serde(default)]
     max_model_len: Option<u32>,
+    /// Mistral's `/v1/models` name for the context length.
+    #[serde(default)]
+    max_context_length: Option<u32>,
     #[serde(default)]
     top_provider: Option<OpenRouterTopProvider>,
 }
@@ -403,6 +406,25 @@ fn refused_temperature() -> &'static std::sync::Mutex<std::collections::HashSet<
     REFUSED.get_or_init(Default::default)
 }
 
+/// Models that refused `chat_template_kwargs`, by (base URL, model id). Only
+/// populated after a retry *without* the field succeeds (HTTP 2xx), so an
+/// unrelated 400/422 (bad model id, schema error) never disables thinking
+/// suppression for the server or for sibling models behind the same endpoint.
+fn refused_chat_template_kwargs() -> &'static std::sync::Mutex<std::collections::HashSet<(String, String)>> {
+    static REFUSED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, String)>>> =
+        std::sync::OnceLock::new();
+    REFUSED.get_or_init(Default::default)
+}
+
+/// Probe URLs (`/api/v0/models`, `/props`) that answered HTTP 404/405 for a
+/// server this session. Only negative (404/405) probes are cached so LM Studio
+/// and llama-server (which return 200) still re-read their live window.
+fn missing_probe_urls() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static MISSING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    MISSING.get_or_init(Default::default)
+}
+
 /// The context window of `model_id` according to the model catalogue: the
 /// smaller of the model's own length and its top provider's, so a prompt sized
 /// to it fits wherever the request lands. A routing suffix (`:nitro`,
@@ -415,7 +437,7 @@ fn model_context_length(models: &[OpenRouterModelInfo], model_id: &str) -> Optio
         .find(|m| m.id == model_id)
         .or_else(|| models.iter().find(|m| m.id == base_id))?;
     let top = model.top_provider.as_ref().and_then(|p| p.context_length);
-    [model.context_length, model.max_model_len, top]
+    [model.context_length, model.max_model_len, model.max_context_length, top]
         .into_iter()
         .flatten()
         .filter(|n| *n > 0)
@@ -790,9 +812,24 @@ impl OpenRouterClient {
         wanted.filter(|_| !refused)
     }
 
+    /// Whether `chat_template_kwargs` should be attached for `options`: only on
+    /// OpenAI-compatible servers where this model has not rejected it this session.
+    fn chat_template_kwargs(&self, options: &CompletionOptions) -> Option<serde_json::Value> {
+        if self.endpoint != Endpoint::OpenAiCompatible || options.think != Some(false) {
+            return None;
+        }
+        let key = (self.base_url.clone(), self.model.clone());
+        let refused = refused_chat_template_kwargs()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&key);
+        (!refused).then(|| serde_json::json!({ "enable_thinking": false }))
+    }
+
     /// Log that the server refused `field` and the request goes again
-    /// without it; a refused temperature is also remembered (see
-    /// [`refused_temperature`]).
+    /// without it. `Temperature` is remembered immediately (the error body
+    /// explicitly named it); `ChatTemplateKwargs` is only remembered via
+    /// [`Self::confirm_dropped_fields`] once the retry actually succeeds (2xx).
     fn note_dropped_field(&self, field: OptionalField, status: u16) {
         if field == OptionalField::Temperature {
             refused_temperature()
@@ -811,6 +848,18 @@ impl OpenRouterClient {
         );
     }
 
+    /// Record optional fields whose removal turned a 400/422 into a 2xx
+    /// response so subsequent calls for this `(base_url, model)` skip the
+    /// wasted round-trip.
+    fn confirm_dropped_fields(&self, dropped: &[OptionalField]) {
+        if dropped.contains(&OptionalField::ChatTemplateKwargs) {
+            refused_chat_template_kwargs()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert((self.base_url.clone(), self.model.clone()));
+        }
+    }
+
     fn chat_request(&self, prompt: &str, options: &CompletionOptions) -> OpenRouterChatRequest {
         OpenRouterChatRequest {
             model: self.model.clone(),
@@ -821,8 +870,7 @@ impl OpenRouterClient {
             response_format: response_format(options.json_shape.as_ref()),
             tools: None,
             provider: self.provider_preferences(),
-            chat_template_kwargs: (self.endpoint == Endpoint::OpenAiCompatible && options.think == Some(false))
-                .then(|| serde_json::json!({ "enable_thinking": false })),
+            chat_template_kwargs: self.chat_template_kwargs(options),
         }
     }
 
@@ -1069,6 +1117,7 @@ impl OpenRouterClient {
         let idle = self.stream_idle_timeout;
         let first_token = self.first_token_timeout.unwrap_or(idle);
         let mut request = self.stream_request(messages, tools);
+        let mut dropped_fields = Vec::new();
         let response = loop {
             let send = self
                 .authorized(self.client.post(format!("{}/chat/completions", self.base_url)))
@@ -1080,6 +1129,7 @@ impl OpenRouterClient {
                 .map_err(|_| stream_stalled(first_token, self.server_name()))?
                 .map_err(|e| AppError::AiError(format!("Failed to connect to {}: {e}", self.server_name())))?;
             if response.status().is_success() {
+                self.confirm_dropped_fields(&dropped_fields);
                 break response;
             }
             let status = response.status().as_u16();
@@ -1092,6 +1142,7 @@ impl OpenRouterClient {
                     self.server_name(),
                 ));
             };
+            dropped_fields.push(field);
             self.note_dropped_field(field, status);
         };
 
@@ -1225,8 +1276,16 @@ impl OpenRouterClient {
     }
 
     /// `GET url` as JSON; `None` when the server has no such route or the
-    /// body is not JSON.
+    /// body is not JSON. A 404/405 is remembered for the session so cloud
+    /// endpoints that lack local-server routes aren't probed on every turn.
     async fn get_json(&self, url: &str) -> Option<serde_json::Value> {
+        if missing_probe_urls()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(url)
+        {
+            return None;
+        }
         let response = match self
             .authorized(self.client.get(url))
             .timeout(CONNECT_TIMEOUT)
@@ -1235,7 +1294,14 @@ impl OpenRouterClient {
         {
             Ok(response) if response.status().is_success() => response,
             Ok(response) => {
-                crate::services::logger::log("debug", "ai", format!("GET {url}: HTTP {}", response.status()));
+                let status = response.status();
+                if matches!(status.as_u16(), 404 | 405) {
+                    missing_probe_urls()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(url.to_string());
+                }
+                crate::services::logger::log("debug", "ai", format!("GET {url}: HTTP {status}"));
                 return None;
             }
             Err(e) => {
@@ -1390,9 +1456,11 @@ impl AIProvider for OpenRouterClient {
         let url = format!("{}/chat/completions", self.base_url);
 
         let mut request = self.chat_request(prompt, &options);
+        let mut dropped_fields = Vec::new();
         let response = loop {
             let response = self.send_chat_request(&url, &request).await?;
             if response.status().is_success() {
+                self.confirm_dropped_fields(&dropped_fields);
                 break response;
             }
             let status = response.status().as_u16();
@@ -1405,6 +1473,7 @@ impl AIProvider for OpenRouterClient {
                     &format!("{} error (HTTP {status})", self.server_name()),
                 ));
             };
+            dropped_fields.push(field);
             self.note_dropped_field(field, status);
         };
 
@@ -3760,6 +3829,149 @@ mod compatible_server_tests {
         let client = compatible(&server).with_context_window(Some(32_768));
 
         assert_eq!(client.resolve_context_window().await, Some(4096));
+    }
+
+    #[tokio::test]
+    async fn mistral_max_context_length_in_models_skips_local_probes() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{ "id": "local-model", "max_context_length": 131_072 }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v0/models"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/props"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        assert_eq!(compatible(&server).resolve_context_window().await, Some(131_072));
+    }
+
+    #[tokio::test]
+    async fn missing_probe_routes_are_only_requested_once_per_server() {
+        let server = MockServer::start().await;
+        silent_models(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v0/models"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/props"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = compatible(&server);
+        assert_eq!(client.resolve_context_window().await, None);
+        assert_eq!(client.resolve_context_window().await, None);
+    }
+
+    #[tokio::test]
+    async fn refused_chat_template_kwargs_is_remembered_for_the_server() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(422)
+                    .set_body_string(r#"{"error":{"message":"Extra inputs are not permitted: chat_template_kwargs"}}"#),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{ "message": { "content": "en" }, "finish_reason": "stop" }]
+            })))
+            .mount(&server)
+            .await;
+
+        let opts = CompletionOptions {
+            think: Some(false),
+            ..CompletionOptions::default()
+        };
+        let c1 = compatible(&server);
+        c1.complete("hello", opts.clone()).await.expect("first retry succeeds");
+        // Fresh client on the same server omits chat_template_kwargs up front.
+        let c2 = compatible(&server);
+        c2.complete("world", opts).await.expect("second call succeeds");
+
+        let received = server.received_requests().await.expect("requests");
+        assert_eq!(received.len(), 3, "1 refused + 1 retry + 1 clean call");
+        let last_body: serde_json::Value = serde_json::from_slice(&received[2].body).expect("json");
+        assert!(last_body.get("chat_template_kwargs").is_none());
+
+        // Another model on the same server still sends chat_template_kwargs.
+        let other_model = OpenRouterClient::openai_compatible(
+            &server.uri(),
+            String::new(),
+            "sibling-model".to_string(),
+            String::new(),
+        );
+        other_model
+            .complete(
+                "sibling",
+                CompletionOptions {
+                    think: Some(false),
+                    ..CompletionOptions::default()
+                },
+            )
+            .await
+            .expect("sibling succeeds");
+        let received = server.received_requests().await.expect("requests");
+        let sibling_body: serde_json::Value = serde_json::from_slice(&received[3].body).expect("json");
+        assert_eq!(
+            sibling_body["chat_template_kwargs"],
+            json!({ "enable_thinking": false })
+        );
+    }
+
+    #[tokio::test]
+    async fn unrelated_400_whose_retry_also_fails_does_not_disable_chat_template_kwargs() {
+        let server = MockServer::start().await;
+        // Both initial attempt and retry fail with an unrelated 400 (bad model id).
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(400).set_body_string(r#"{"error":{"message":"invalid model"}}"#))
+            .up_to_n_times(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{ "message": { "content": "ok" }, "finish_reason": "stop" }]
+            })))
+            .mount(&server)
+            .await;
+
+        let opts = CompletionOptions {
+            think: Some(false),
+            ..CompletionOptions::default()
+        };
+        let c1 = compatible(&server);
+        assert!(c1.complete("first", opts.clone()).await.is_err());
+
+        // Next call on the same server + model MUST still include chat_template_kwargs.
+        let c2 = compatible(&server);
+        c2.complete("second", opts).await.expect("second call succeeds");
+
+        let received = server.received_requests().await.expect("requests");
+        assert_eq!(received.len(), 3);
+        let third_body: serde_json::Value = serde_json::from_slice(&received[2].body).expect("json");
+        assert_eq!(third_body["chat_template_kwargs"], json!({ "enable_thinking": false }));
     }
 
     #[tokio::test]

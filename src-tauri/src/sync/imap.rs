@@ -85,6 +85,29 @@ const DRAFT_FETCH_CHUNK: usize = 20;
 /// one document (a scanner mail) is `application/*`.
 const ATTACHMENT_SEARCH_QUERY: &str = r#"OR HEADER Content-Type "multipart/mixed" HEADER Content-Type "application/""#;
 
+/// Consecutive rejections of [`ATTACHMENT_SEARCH_QUERY`] per
+/// `(host, username)` this session. Only once an account's server rejects the
+/// query [`ATTACHMENT_SEARCH_SKIP_THRESHOLD`] times in a row (e.g. iCloud's
+/// `NO [UNAVAILABLE] Unexpected exception` on `HEADER Content-Type`) do we
+/// stop retrying for the rest of the session — a single transient `[UNAVAILABLE]`
+/// throttle still retries on the next sync.
+const ATTACHMENT_SEARCH_SKIP_THRESHOLD: u32 = 2;
+
+fn attachment_search_rejections() -> &'static std::sync::Mutex<std::collections::HashMap<(String, String), u32>> {
+    static REJECTIONS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(String, String), u32>>> =
+        std::sync::OnceLock::new();
+    REJECTIONS.get_or_init(Default::default)
+}
+
+/// True when an IMAP `UID SEARCH` failure looks like a server-side rejection
+/// of `OR HEADER Content-Type` (e.g. iCloud's `"Unexpected exception"` or a
+/// `BAD` syntax rejection), as opposed to a generic transient `[UNAVAILABLE]`
+/// throttle or network timeout. Pure.
+fn is_attachment_search_rejected(err: &AppError) -> bool {
+    let msg = err.to_string().to_ascii_lowercase();
+    msg.contains("unexpected exception") || (msg.contains("imap search failed") && msg.contains("bad"))
+}
+
 /// The folders to search for messages with attachments, with the server path
 /// to `SELECT` for each: the inbox, the role folders and every filed folder —
 /// the same set the sync stores, so the ids found match stored rows.
@@ -2397,12 +2420,31 @@ impl EmailProvider for ImapClient {
 
     /// Search every stored folder for messages carrying attachments (see
     /// [`ATTACHMENT_SEARCH_QUERY`]). A folder that cannot be selected is
-    /// skipped; a search the server rejects fails the listing, so the backfill
-    /// is retried next sync instead of being marked done on a partial answer.
+    /// skipped; a transient search error fails the listing so the next sync
+    /// retries instead of marking backfill done on a partial answer. Once the
+    /// same account's server rejects the query [`ATTACHMENT_SEARCH_SKIP_THRESHOLD`]
+    /// times in a row (e.g. iCloud's `Unexpected exception`), the listing
+    /// degrades to `Ok(None)` (`Unsupported`) for the rest of the session so
+    /// subsequent syncs do not log repeated warnings.
     async fn list_message_ids_with_attachments(&self) -> Result<Option<Vec<String>>> {
+        let account_key = (
+            self.credentials.host.to_ascii_lowercase(),
+            self.credentials.username.to_ascii_lowercase(),
+        );
+        let already_skipped = attachment_search_rejections()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&account_key)
+            .copied()
+            .unwrap_or(0)
+            >= ATTACHMENT_SEARCH_SKIP_THRESHOLD;
+        if already_skipped {
+            return Ok(None);
+        }
         let creds = self.credentials.clone();
         let slot = Arc::clone(&self.session);
-        let hits = tokio::task::spawn_blocking(move || -> Result<Vec<(ImapFolder, Vec<u32>)>> {
+        let key_for_worker = account_key.clone();
+        let hits = tokio::task::spawn_blocking(move || -> Result<Option<Vec<(ImapFolder, Vec<u32>)>>> {
             let mut session = Self::checkout_session(&slot, &creds).map_err(|e| {
                 AppError::SyncError(format!("IMAP connect failed: {}", imap_search::describe_error(&e)))
             })?;
@@ -2414,15 +2456,44 @@ impl EmailProvider for ImapClient {
                     eprintln!("[imap] attachment search skipped folder {path}: {e}");
                     continue;
                 }
-                let uids = imap_search::uid_search(&mut session, ATTACHMENT_SEARCH_QUERY)?;
-                hits.push((folder, uids));
+                match imap_search::uid_search(&mut session, ATTACHMENT_SEARCH_QUERY) {
+                    Ok(uids) => hits.push((folder, uids)),
+                    Err(e) if is_attachment_search_rejected(&e) => {
+                        let count = {
+                            let mut map = attachment_search_rejections()
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let entry = map.entry(key_for_worker.clone()).or_insert(0);
+                            *entry += 1;
+                            *entry
+                        };
+                        slot.checkin(session);
+                        if count >= ATTACHMENT_SEARCH_SKIP_THRESHOLD {
+                            crate::services::logger::log(
+                                "debug",
+                                "sync",
+                                format!(
+                                    "IMAP server {} rejected attachment header SEARCH {count} times ({e}); skipping for this session",
+                                    creds.host
+                                ),
+                            );
+                            return Ok(None);
+                        }
+                        return Err(e);
+                    }
+                    Err(e) => return Err(e),
+                }
             }
+            attachment_search_rejections()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&key_for_worker);
             slot.checkin(session);
-            Ok(hits)
+            Ok(Some(hits))
         })
         .await
         .map_err(task_failed)??;
-        Ok(Some(self.attachment_hit_ids(hits)))
+        Ok(hits.map(|h| self.attachment_hit_ids(h)))
     }
 
     async fn list_folders(&self) -> Result<Vec<ListedFolder>> {
@@ -4490,6 +4561,19 @@ mod tests {
             ATTACHMENT_SEARCH_QUERY,
             r#"OR HEADER Content-Type "multipart/mixed" HEADER Content-Type "application/""#
         );
+    }
+
+    #[test]
+    fn icloud_unexpected_exception_is_classified_as_rejected_but_generic_unavailable_is_not() {
+        assert!(is_attachment_search_rejected(&AppError::SyncError(
+            "IMAP SEARCH failed: No(\"[UNAVAILABLE] Unexpected exception\")".into()
+        )));
+        assert!(!is_attachment_search_rejected(&AppError::SyncError(
+            "IMAP SEARCH failed: No(\"[UNAVAILABLE] temporary throttle\")".into()
+        )));
+        assert!(!is_attachment_search_rejected(&AppError::SyncError(
+            "IMAP SEARCH timed out".into()
+        )));
     }
 
     #[test]
