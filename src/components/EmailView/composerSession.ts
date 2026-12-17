@@ -50,7 +50,10 @@ export function planComposerOpen(current: ComposerSession | null, request: Compo
 export function resolveComposerTarget(
   session: ComposerSession,
   threadEmails: Email[],
+  forwarded: Email | null = null,
 ): { target: Email; missing: boolean } | null {
+  // A forward already carries its message: it stays on it, in the thread or not.
+  if (session.mode === 'forward' && forwarded?.id === session.targetId) return { target: forwarded, missing: false };
   const latest = threadEmails[threadEmails.length - 1];
   if (!latest) return null;
   const target = threadEmails.find((e) => e.id === session.targetId);

@@ -19,7 +19,7 @@ vi.mock('@/lib/api', () => ({
   currentPlatform: () => 'macos',
   getThreadReplyTo: vi.fn(async () => ({})),
   getThreadNewContent: vi.fn(async () => []),
-  getEmailBody: vi.fn(async () => '<p>Text of the third message</p>'),
+  getEmailText: vi.fn(async () => 'Text of the third message'),
   getEmailAttachmentMetas: vi.fn(async () => []),
   fetchEmailAttachmentBytes: vi.fn(async () => 'aGVsbG8='),
   generateDraft: vi.fn(async () => 'request-1'),
@@ -254,6 +254,7 @@ describe('answering one message of the conversation', () => {
     expect(attr('mode')).toBe('forward');
     expect(attr('scope')).toBe('message');
     expect(attr('target')).toBe('m3');
+    expect(api.getEmailText).toHaveBeenCalledWith('a1', 'm3');
     expect(attr('body')).toContain('Text of the third message');
     expect(attr('body')).toContain('dave@example.com');
     expect(api.getThreadNewContent).not.toHaveBeenCalled();
@@ -296,7 +297,54 @@ describe('answering one message of the conversation', () => {
   });
 });
 
+describe('a forward whose message leaves the thread', () => {
+  it('stays on the message it forwards', async () => {
+    await show(T4);
+    await click('act-forward-m2');
+
+    await act(async () => {
+      useEmailStore.setState({ pendingMessageRemovals: new Set(['m2']) });
+    });
+
+    expect(attr('mode')).toBe('forward');
+    expect(attr('target')).toBe('m2');
+    expect(attr('missing')).toBe('false');
+  });
+});
+
 describe('reopening a saved reply', () => {
+  it('reads the thread Reply-To before telling how a draft was written', async () => {
+    const { defaultAddressing } = await vi.importActual<typeof import('./ReplyCompose')>('./ReplyCompose');
+    const replyTo = { m3: ['help@shop.test'] };
+    const all = defaultAddressing(m3, T4, [], replyTo, 'reply-all', 'message');
+    vi.mocked(api.listDrafts).mockResolvedValue([
+      {
+        id: 'd1',
+        emailId: 'm3',
+        accountId: 'a1',
+        toAddresses: all.to,
+        ccAddresses: all.cc,
+        bccAddresses: [],
+        subject: 'Re: Plans',
+        body: 'Hi',
+      } as unknown as Draft,
+    ]);
+    let answerReplyTo: (map: Record<string, string[]>) => void = () => {};
+    vi.mocked(api.getThreadReplyTo).mockReturnValue(
+      new Promise((resolve) => {
+        answerReplyTo = resolve;
+      }),
+    );
+    await show(T4);
+    await act(async () => {});
+
+    await act(async () => answerReplyTo(replyTo));
+
+    expect(attr('target')).toBe('m3');
+    expect(attr('mode')).toBe('reply-all');
+    expect(attr('scope')).toBe('message');
+  });
+
   it('reopens a saved draft on the message it answers', async () => {
     vi.mocked(api.listDrafts).mockResolvedValue([
       {

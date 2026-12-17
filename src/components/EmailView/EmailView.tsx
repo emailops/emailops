@@ -10,7 +10,6 @@ import { useShortcutHint } from '@/hooks/useShortcutHint';
 import type { DraftFailedEvent, DraftGeneratedEvent, DraftSource, EmailAttachment, OutgoingMessage } from '@/lib/api';
 import * as api from '@/lib/api';
 import { findThreadReplyDraft } from '@/lib/composeDraft';
-import { htmlToPlainText } from '@/lib/composeHtml';
 import { planOwnFirst } from '@/lib/conversationView';
 import { AI_DRAFT_TIMEOUT_MS, createDraftRequestTracker, type DraftOutcome } from '@/lib/draftRequest';
 import { errorText } from '@/lib/errors';
@@ -189,6 +188,9 @@ export function EmailView({
   // reply panel is for takes a new id, and whatever the old forward still has
   // on its way is dropped: it must not land in another thread or composer.
   const forwardLoadRef = useRef(0);
+  // The message the open forward carries: it stays its target even once it
+  // leaves the thread.
+  const [forwardedEmail, setForwardedEmail] = useState<Email | null>(null);
   const dropForward = useCallback(() => {
     forwardLoadRef.current += 1;
     setForwardAttachments(EMPTY_ATTACHMENTS);
@@ -377,19 +379,25 @@ export function EmailView({
   // Where a reply to each message goes when it names a Reply-To. Read once
   // per thread; until it arrives (or if it fails) replies go to the senders.
   const [threadReplyTo, setThreadReplyTo] = useState<Record<string, string[]>>({});
-  const threadReplyToRef = useRef(threadReplyTo);
-  threadReplyToRef.current = threadReplyTo;
+  // The read in flight, so restoring a saved draft can wait for it: a draft
+  // answering a Reply-To is told apart only once it is known.
+  const threadReplyToLoad = useRef<Promise<Record<string, string[]>>>(Promise.resolve({}));
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per thread, keyed on threadKey
   useEffect(() => {
     setThreadReplyTo({});
+    threadReplyToLoad.current = Promise.resolve({});
     if (!latestEmailForEffect) return;
     let current = true;
-    api
+    threadReplyToLoad.current = api
       .getThreadReplyTo(latestEmailForEffect.accountId, latestEmailForEffect.threadId)
       .then((map) => {
         if (current) setThreadReplyTo(map);
+        return map;
       })
-      .catch((err) => addLog('error', 'sync', `Could not read the thread's Reply-To addresses: ${errorText(err)}`));
+      .catch((err) => {
+        addLog('error', 'sync', `Could not read the thread's Reply-To addresses: ${errorText(err)}`);
+        return {};
+      });
     return () => {
       current = false;
     };
@@ -558,9 +566,8 @@ export function EmailView({
     const latest = emails[emails.length - 1];
     if (!latest) return;
     let cancelled = false;
-    api
-      .listDrafts(latest.accountId)
-      .then((drafts) => {
+    Promise.all([api.listDrafts(latest.accountId), threadReplyToLoad.current])
+      .then(([drafts, replyTo]) => {
         if (cancelled) return;
         const draft = findThreadReplyDraft(
           drafts,
@@ -580,7 +587,7 @@ export function EmailView({
           target,
           emails,
           accountsRef.current.map((a) => a.email.toLowerCase()),
-          threadReplyToRef.current,
+          replyTo,
         ) ?? { mode: 'reply', scope: 'message' };
         setComposer({ ...addressing, targetId: target.id });
         setReplyBody('');
@@ -626,7 +633,7 @@ export function EmailView({
 
   // The message the panel answers; the latest when it is not in the thread
   // any more (deleted, or gone after a sync), and the panel says so.
-  const resolved = composer ? resolveComposerTarget(composer, threadEmails) : null;
+  const resolved = composer ? resolveComposerTarget(composer, threadEmails, forwardedEmail) : null;
   const target = resolved?.target ?? latestEmail;
 
   /** Put the panel on a new session (or close it). A reply the AI is still
@@ -687,15 +694,11 @@ export function EmailView({
           )
         : await loadForwardTexts(
             [forwarded],
-            async () => [
-              {
-                emailId: forwarded.id,
-                text: htmlToPlainText(forwarded.body || (await api.getEmailBody(forwarded.accountId, forwarded.id))),
-              },
-            ],
+            async () => [{ emailId: forwarded.id, text: await api.getEmailText(forwarded.accountId, forwarded.id) }],
             onError,
           );
     if (forwardLoadRef.current !== loadId) return;
+    setForwardedEmail(forwarded);
     moveComposer({ mode: 'forward', scope, targetId: forwarded.id });
     setReplyBody(
       forwardQuote(

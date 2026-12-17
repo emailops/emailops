@@ -116,6 +116,18 @@ describe('resolveComposerTarget', () => {
     expect(result).toEqual({ target: thread[2], missing: true });
   });
 
+  it('keeps a forward on the message it carries once that message is gone', () => {
+    const gone = email({ id: 'gone' });
+    const result = resolveComposerTarget({ mode: 'forward', scope: 'message', targetId: 'gone' }, thread, gone);
+    expect(result).toEqual({ target: gone, missing: false });
+  });
+
+  it('does not keep a reply on a message that is gone', () => {
+    const gone = email({ id: 'gone' });
+    const result = resolveComposerTarget({ mode: 'reply', scope: 'message', targetId: 'gone' }, thread, gone);
+    expect(result).toEqual({ target: thread[2], missing: true });
+  });
+
   it('has nothing to answer in an empty thread', () => {
     expect(resolveComposerTarget({ mode: 'reply', scope: 'message', targetId: 'm1' }, [])).toBeNull();
   });
