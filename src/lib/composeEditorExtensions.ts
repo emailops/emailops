@@ -376,6 +376,77 @@ function clearFormatting() {
   };
 }
 
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    indentation: {
+      /** Indent the selected blocks one step: see `Indentation`. */
+      indent: () => ReturnType;
+      /** Undo one step of `indent`. */
+      outdent: () => ReturnType;
+    };
+  }
+}
+
+/** One indentation step, as Gmail writes it. */
+const INDENT_STEP_PX = 40;
+
+/** Blocks that take a left margin. A list item nests instead. */
+const INDENTABLE = new Set(['paragraph', 'heading']);
+
+/**
+ * Move every paragraph and heading the selection touches one step right
+ * (`step` 1) or left (-1), as a `margin-left` in its own inline style, which
+ * the schema keeps and the outgoing sanitizer allows. False when nothing
+ * moves (outdenting text already at the margin).
+ */
+function shiftIndent(step: 1 | -1) {
+  return ({ tr, state, dispatch }: CommandProps) => {
+    const { from, to } = tr.selection;
+    let changed = false;
+    state.doc.nodesBetween(from, to, (node, pos) => {
+      if (!INDENTABLE.has(node.type.name)) return true;
+      const style = (node.attrs.style as string | null) ?? null;
+      const current = Number.parseInt(styleProperty(style, 'margin-left') ?? '0', 10) || 0;
+      const next = Math.max(0, current + step * INDENT_STEP_PX);
+      if (next !== current) {
+        const value = next > 0 ? `${next}px` : null;
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, style: withStyleProperty(style, 'margin-left', value) });
+        changed = true;
+      }
+      return false;
+    });
+    if (changed && dispatch) dispatch(tr);
+    return changed;
+  };
+}
+
+/**
+ * Indent and outdent, from the toolbar or with Mod-] / Mod-[ (Gmail's
+ * shortcuts). In a list they nest or un-nest the item, as Tab and Shift-Tab
+ * already do there; elsewhere they shift the blocks' left margin.
+ */
+const Indentation = Extension.create({
+  name: 'indentation',
+  addCommands() {
+    return {
+      indent:
+        () =>
+        ({ commands, editor }) =>
+          editor.isActive('listItem') ? commands.sinkListItem('listItem') : commands.command(shiftIndent(1)),
+      outdent:
+        () =>
+        ({ commands, editor }) =>
+          editor.isActive('listItem') ? commands.liftListItem('listItem') : commands.command(shiftIndent(-1)),
+    };
+  },
+  addKeyboardShortcuts() {
+    return {
+      'Mod-]': () => this.editor.commands.indent(),
+      'Mod-[': () => this.editor.commands.outdent(),
+    };
+  },
+});
+
 /** The toolbar's font, size and colour pickers and its Clear formatting button. */
 const FontControls = Extension.create({
   name: 'fontControls',
@@ -417,6 +488,7 @@ export const composeEditorExtensions: Extensions = [
     },
   }),
   Underline,
+  Indentation,
   // Align with docSchema.ts: strip `target` so tauri-plugin-shell cannot open
   // `<a target="_blank">` clicks directly without ExternalLinkDialog confirmation.
   Link.extend({

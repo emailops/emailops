@@ -59,6 +59,15 @@
     "src/components/Lenses/LensChartEditor.test.tsx::disables the value list of a column without values": "Comprueba que una columna sin valores deja el selector de valor deshabilitado con «sin valores».",
     "src/components/Lenses/LensChartEditor.test.tsx::removes the filter with \"No filter\"": "Comprueba que «Sin filtro» quita el filtro guardado.",
     "src/stores/lensStore.actions.test.ts::saves a chart on the open Lens, and leaves the open Lens alone when the user moved on": "Comprueba que guardar un gráfico actualiza la Lente abierta y no toca otra si el usuario cambió de Lente.",
-    "src/stores/lensStore.actions.test.ts::keeps the latest chart when an earlier save answers last": "Comprueba que un guardado anterior que responde el último no sobrescribe el gráfico más reciente."
+    "src/stores/lensStore.actions.test.ts::keeps the latest chart when an earlier save answers last": "Comprueba que un guardado anterior que responde el último no sobrescribe el gráfico más reciente.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation indents a paragraph by one step": "Comprueba que sangrar un párrafo le pone un margen izquierdo de 40 px.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation indents further on each step": "Comprueba que cada paso de sangría suma 40 px más.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation outdents back to no indentation": "Comprueba que reducir la sangría desde 40 px quita el margen.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation does nothing when outdenting text that has no indentation": "Comprueba que reducir la sangría de un texto sin sangría no cambia nada.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation keeps the paragraph’s other styles": "Comprueba que sangrar conserva los demás estilos del párrafo, como la alineación.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation indents every paragraph the selection touches": "Comprueba que se sangran todos los párrafos que toca la selección.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation nests a list item under the one above instead of adding a margin": "Comprueba que en una lista sangrar anida el elemento bajo el anterior.",
+    "src/components/shared/RichTextEditor.indent.test.tsx::RichTextEditor indentation indents and outdents the paragraph at the cursor from the toolbar": "Comprueba que los botones de la barra sangran y quitan la sangría del párrafo del cursor.",
+    "src/components/shared/RichTextEditor.indent.test.tsx::RichTextEditor indentation names the keyboard shortcut in the button title": "Comprueba que la ayuda de los botones muestra los atajos ⌘] y ⌘[."
   }
 }

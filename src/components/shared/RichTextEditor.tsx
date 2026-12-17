@@ -6,6 +6,7 @@
  *   - bold / italic / underline / strike
  *   - bullet + ordered lists
  *   - block quote
+ *   - indent / outdent (a left margin, or nesting in a list)
  *   - links (with prompt-based UI)
  *   - font family (email-safe stacks) and font size, written as inline styles
  *   - inline images via paste / drag-drop (stored as data: URLs in the
@@ -196,6 +197,9 @@ const ICONS = {
   ),
   /** A T struck through: the usual mark for clearing formatting. */
   clearFormatting: toolbarIcon(<path d="M3 3h10M8 3v10M2.5 13.5l11-11" />),
+  /** Lines with an arrow pointing into or out of the margin. */
+  indent: toolbarIcon(<path d="M7 4h6.5M7 8h6.5M7 12h6.5M2.5 5.5 4.5 8l-2 2.5" />),
+  outdent: toolbarIcon(<path d="M7 4h6.5M7 8h6.5M7 12h6.5M4.5 5.5 2.5 8l2 2.5" />),
 };
 
 /** The value of `property` at the cursor if the picker offers it, else '' (the default). */
@@ -305,6 +309,12 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
         editor.chain().focus().toggleOrderedList().run(),
       )}
       {btn('❝', 'Quote', format.blockquote, () => editor.chain().focus().toggleBlockquote().run())}
+      {btn(ICONS.outdent, `${t('compose:outdent')} (${formatShortcut(platform, '[')})`, false, () =>
+        editor.chain().focus().outdent().run(),
+      )}
+      {btn(ICONS.indent, `${t('compose:indent')} (${formatShortcut(platform, ']')})`, false, () =>
+        editor.chain().focus().indent().run(),
+      )}
       <span className="w-px h-4 bg-gray-300 mx-0.5" />
       {btn(ICONS.link, 'Insert link', format.link || linkPopoverOpen, openLinkPopover)}
       <span className="w-px h-4 bg-gray-300 mx-0.5" />
