@@ -5466,7 +5466,11 @@ currencies: each of the (at most three) currencies with the most rows gets its o
 as grouped bars side by side on one axis, in fixed colours (alphabetical by code) with a legend
 and a total each; rows in further currencies, and rows without a currency when some row has one,
 are left out and named under the chart. With a unique key the chart counts one row per value, like the table; counting
-every email is left for later.
+every email is left for later. A Number or Currency cell counts only when it holds a number or
+plain numeric text: "N/A" or "1,250" is skipped rather than read as 0 or 1 (table sorting reads
+the same value). A period whose sum is negative hangs below a zero line. Rows dated where SQLite's
+`date()` names no day are left out, and the bars are laid out back from the newest period, so one
+bad date never hides the recent ones.
 **Context:** The table loads at most 1000 rows, so totals computed in the frontend would be
 partial on large Lenses. Amounts in different currencies have no common unit. A unique key exists
 so an invoice and its reminders are not counted twice.

@@ -33,7 +33,12 @@
     "src-tauri/src/services/lenses/runner.rs::row_reextracts_clicked_together_count_in_one_run": "Comprueba que dos filas re-extraídas seguidas cuentan en una sola ejecución: 1/2 y luego completa.",
     "src-tauri/src/db/lenses.rs::the_table_column_filters_narrow_the_chart": "Comprueba que la gráfica cuenta solo las filas que dejan los filtros de columna de la tabla.",
     "src-tauri/src/db/lenses.rs::the_chart_filter_and_the_table_filters_both_apply": "Comprueba que el filtro propio de la gráfica y los filtros de la tabla se aplican a la vez.",
-    "src-tauri/src/db/lenses.rs::the_filter_keeps_the_rows_with_any_of_its_values": "Comprueba que el filtro de la gráfica con dos valores marcados cuenta las filas que tienen cualquiera de ellos."
+    "src-tauri/src/db/lenses.rs::the_filter_keeps_the_rows_with_any_of_its_values": "Comprueba que el filtro de la gráfica con dos valores marcados cuenta las filas que tienen cualquiera de ellos.",
+    "src-tauri/src/db/lenses.rs::a_row_dated_beyond_what_sqlite_can_name_is_left_out_of_the_chart": "Comprueba que una fila con una fecha fuera del rango de SQLite (más allá del año 9999) se deja fuera de la gráfica sin romperla.",
+    "src-tauri/src/db/lenses.rs::a_number_cell_holding_text_that_is_no_number_adds_nothing": "Comprueba que un texto que no es un número («N/A», «1,250») no suma nada ni cuenta como fila con valor.",
+    "src-tauri/src/db/lenses.rs::a_saturday_and_a_sunday_belong_to_the_week_of_the_monday_before": "Comprueba que el sábado y el domingo caen en la semana que empieza el lunes anterior.",
+    "src-tauri/src/services/lenses/runner.rs::a_row_queued_in_a_cancelled_run_is_not_re_extracted": "Comprueba que una fila en cola de un run de ↻ cancelado no llama al modelo y el run conserva sus contadores.",
+    "src-tauri/src/services/attachments.rs::local_meta_bytes_reads_a_later_saved_copy_when_the_first_is_gone": "Comprueba que, si la primera copia guardada por una regla ya no existe, se lee la siguiente."
   },
   "vitest": {
     "src/components/Lenses/lensChart.test.ts::draws every month between the first and the last with rows, empty months at zero": "Comprueba que el gráfico dibuja todos los meses entre el primero y el último con filas, los vacíos a cero.",
@@ -95,6 +100,23 @@
     "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor asks for the values of a filter column and saves nothing until one is ticked": "Comprueba que al elegir la columna de filtro se piden sus valores y no se guarda nada hasta marcar uno.",
     "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor keeps every ticked value, in the order of the list": "Comprueba que marcar otro valor guarda el filtro con todos los valores marcados, en el orden de la lista.",
     "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor removes the filter when its last value is unticked": "Comprueba que desmarcar el último valor quita el filtro de la gráfica.",
-    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor names the ticked values on the button": "Comprueba que el botón del filtro muestra los valores marcados."
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor names the ticked values on the button": "Comprueba que el botón del filtro muestra los valores marcados.",
+    "src/components/Lenses/lensChart.test.ts::planChartBars with dates far from today ends on the last period of year 9999 without stepping past it": "Comprueba que una fecha del año 9999 no hace iterar la gráfica sin fin y termina en su último período.",
+    "src/components/Lenses/lensChart.test.ts::planChartBars with dates far from today keeps the recent bars when one row is dated before the year 1000": "Comprueba que una fila anterior al año 1000 no expulsa las barras recientes.",
+    "src/components/Lenses/lensChart.test.ts::planChartBars with dates far from today steps the years before 100 as themselves, not as 19xx": "Comprueba que los años 0 a 99 no se leen como 1900 a 1999.",
+    "src/components/Lenses/LensChartBars.test.tsx::LensChartBars draws a negative period below a zero line, with its figure": "Comprueba que un período con suma negativa se dibuja bajo una línea de cero, con su cifra.",
+    "src/components/Lenses/LensChartPanel.test.tsx::LensChartPanel draws nothing of the old chart while the bars of new settings load": "Comprueba que al cambiar los ajustes no se pintan los datos de la gráfica anterior mientras cargan los nuevos.",
+    "src/components/Lenses/LensChartPanel.test.tsx::LensChartPanel keeps the bars on screen while the same chart reloads its rows": "Comprueba que una recarga de la misma gráfica mantiene las barras en pantalla.",
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor offers the summed column the Lens no longer has, so counting rows can replace it": "Comprueba que una columna sumada que ya no existe sigue en la lista, para poder cambiar a contar filas.",
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor offers the filter column the Lens no longer has, so \"No filter\" can replace it": "Comprueba que una columna de filtro que ya no existe sigue en la lista, para poder quitar el filtro.",
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor drops the saved filter when another filter column is chosen": "Comprueba que elegir otra columna de filtro quita el filtro guardado de la anterior.",
+    "src/components/Lenses/LensChartEditor.test.tsx::LensChartEditor keeps a ticked value that no row has any more, so it can be unticked": "Comprueba que un valor marcado sin filas sigue en la lista (con 0) y no se pierde al marcar otro.",
+    "src/components/Lenses/useColumnLabel.test.tsx::useColumnLabel translates a built-in column that keeps its English label": "Comprueba que una columna integrada con su etiqueta inglesa se muestra traducida.",
+    "src/components/Lenses/useColumnLabel.test.tsx::useColumnLabel keeps the label of a built-in column the user renamed": "Comprueba que una columna integrada renombrada conserva el nombre del usuario.",
+    "src/components/Lenses/useColumnLabel.test.tsx::useColumnLabel keeps the label of a column the user added": "Comprueba que una columna creada por el usuario conserva su etiqueta.",
+    "src/lib/viewNavigation.test.ts::showsReadingPane is true for the mail lists and the views that open an email beside them": "Comprueba que las listas de correo, Tag Board y Lentes cuentan como vistas con lector, para los atajos de conversación.",
+    "src/lib/viewNavigation.test.ts::showsReadingPane is false for views without a reading pane": "Comprueba que una vista sin lector, como el chat, no activa los atajos de conversación.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation reads a margin written in other units as its pixels": "Comprueba que un margen en in o em se convierte a píxeles al sangrar o quitar sangría.",
+    "src/lib/composeEditorExtensions.test.ts::composeEditorExtensions — indentation leaves the list items of a mixed selection without a margin": "Comprueba que, con una selección que cruza una lista, los elementos de la lista no reciben margen."
   }
 }

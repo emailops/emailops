@@ -540,7 +540,8 @@ impl Database {
     /// `table_filters` (its column filters) and the chart's own filter on top:
     /// one bucket per period (local time) and,
     /// for a currency sum, per currency, oldest first. Periods without rows
-    /// are absent. No saved chart → empty. A chart whose columns left the
+    /// are absent, and so are rows dated where SQLite's `date()` names no
+    /// day (past the year 9999). No saved chart → empty. A chart whose columns left the
     /// schema since it was saved is `InvalidInput`, never silently widened.
     pub fn get_lens_chart_data(&self, lens_id: &str, table_filters: &[ColumnFilter]) -> Result<Vec<LensChartBucket>> {
         let lens = self.get_lens(lens_id)?;
@@ -575,7 +576,7 @@ impl Database {
             "{visible} \
              SELECT p, cur, TOTAL(v), COUNT(v) FROM ( \
                SELECT {period} AS p, {currency} AS cur, {value} AS v FROM visible r \
-             ) WHERE v IS NOT NULL \
+             ) WHERE v IS NOT NULL AND p IS NOT NULL \
              GROUP BY p, cur ORDER BY p, cur"
         );
         let conn = self.reader();
@@ -860,8 +861,22 @@ impl Database {
         Ok(id)
     }
 
+    /// Whether `run_id` is still running (not finished, failed or cancelled).
+    pub fn lens_run_is_running(&self, run_id: &str) -> Result<bool> {
+        let conn = self.reader();
+        let running = conn
+            .query_row(
+                "SELECT 1 FROM lens_runs WHERE id = ?1 AND status = 'running'",
+                params![run_id],
+                |_| Ok(()),
+            )
+            .optional()?;
+        Ok(running.is_some())
+    }
+
     /// Count one finished row of a single run; the row that reaches the
-    /// run's total ends it, `failed` if any of its rows errored.
+    /// run's total ends it, `failed` if any of its rows errored. A run that
+    /// was cancelled meanwhile keeps the counts it had.
     pub fn record_single_lens_row(&self, run_id: &str, succeeded: bool, error: Option<&str>) -> Result<()> {
         let conn = self.connection();
         conn.execute(
@@ -869,7 +884,7 @@ impl Database {
                                   succeeded = succeeded + ?2, \
                                   failed = failed + ?3, \
                                   error_message = COALESCE(?4, error_message) \
-             WHERE id = ?1",
+             WHERE id = ?1 AND status = 'running'",
             params![run_id, i64::from(succeeded), i64::from(!succeeded), error],
         )?;
         conn.execute(
@@ -1216,14 +1231,22 @@ fn effective_value_sql(key: &str) -> String {
 }
 
 /// The value a Number or Currency column shows, as a number (a Currency's
-/// `amount`); an empty cell is `NULL`. Sorting and chart sums read the same
-/// number.
+/// `amount`). An empty cell, and text that is not a plain number ("N/A",
+/// "1,250"), is `NULL`: `CAST` would read it as 0 or as its leading digits.
+/// Sorting and chart sums read the same number.
 fn numeric_value_sql(key: &str, col_type: LensColumnType) -> String {
     let field = match col_type {
         LensColumnType::Currency => "'amount'",
         _ => "'$'",
     };
-    format!("CAST(NULLIF({} ->> {field}, '') AS REAL)", effective_cell_sql(key))
+    format!(
+        "(SELECT CASE \
+           WHEN typeof(x) IN ('integer', 'real') THEN CAST(x AS REAL) \
+           WHEN typeof(x) = 'text' AND TRIM(x) GLOB '*[0-9]*' AND TRIM(x) NOT GLOB '*[^0-9.eE+-]*' \
+             THEN CAST(TRIM(x) AS REAL) \
+         END FROM (SELECT {} ->> {field} AS x))",
+        effective_cell_sql(key)
+    )
 }
 
 /// `WITH visible AS (…)`: the rows a Lens shows, with the columns of
@@ -2335,6 +2358,18 @@ mod chart_tests {
     }
 
     #[test]
+    fn a_saturday_and_a_sunday_belong_to_the_week_of_the_monday_before() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "sat", MAR_20 + 86_400, serde_json::json!({})); // Sat 2026-03-21
+        seed(&db, &lens, "sun", MAR_20 + 2 * 86_400, serde_json::json!({})); // Sun 2026-03-22
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Week));
+
+        assert_eq!(data, vec![bucket("2026-03-16", None, 2.0, 2)]);
+    }
+
+    #[test]
     fn a_week_is_keyed_by_its_monday() {
         let db = Database::new_for_testing().expect("test db");
         let lens = lens(&db);
@@ -2380,6 +2415,21 @@ mod chart_tests {
         seed(&db, &lens, "c", MAR_20, serde_json::json!({"qty": null}));
         db.set_lens_row_override(&lens, "b", &serde_json::json!({"qty": 10}))
             .unwrap();
+
+        let data = chart_data(&db, &lens, &sum("qty"));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 12.0, 2)]);
+    }
+
+    #[test]
+    fn a_number_cell_holding_text_that_is_no_number_adds_nothing() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "number", MAR_18, serde_json::json!({"qty": 5}));
+        seed(&db, &lens, "numeric-text", MAR_18, serde_json::json!({"qty": " 7 "}));
+        seed(&db, &lens, "words", MAR_18, serde_json::json!({"qty": "N/A"}));
+        // A thousands separator is not read as the 1 before it.
+        seed(&db, &lens, "separator", MAR_18, serde_json::json!({"qty": "1,250"}));
 
         let data = chart_data(&db, &lens, &sum("qty"));
 
@@ -2525,6 +2575,19 @@ mod chart_tests {
         });
 
         let data = chart_data(&db, &lens, &chart);
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
+    }
+
+    #[test]
+    fn a_row_dated_beyond_what_sqlite_can_name_is_left_out_of_the_chart() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({}));
+        // A timestamp in milliseconds lands past the year 9999, where `date()` is NULL.
+        seed(&db, &lens, "b", MAR_18 * 1000, serde_json::json!({}));
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Month));
 
         assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
     }

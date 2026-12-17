@@ -222,6 +222,11 @@ pub async fn reextract_row(
     run_id: String,
     app: Option<AppHandle>,
 ) -> Result<()> {
+    // Cancel ends the run while clicks still wait in the queue: they spend no
+    // model call on a run nobody is waiting for.
+    if !db.lens_run_is_running(&run_id)? {
+        return Ok(());
+    }
     let result = match db.get_lens(&lens_id) {
         Ok(lens) => extract_one(&db, provider, &lens, &email_id, app.as_ref()).await,
         Err(e) => Err(e),
@@ -713,6 +718,46 @@ mod tests {
         let runs = db.list_lens_runs(&lens.id, 5).expect("list runs");
         assert_eq!(runs.len(), 1);
         assert_eq!((runs[0].status.as_str(), runs[0].succeeded), ("complete", 2));
+    }
+
+    /// Cancelling a run of row re-extracts stops the rows still queued: they
+    /// call no model, and the cancelled run keeps its counts.
+    #[tokio::test]
+    async fn a_row_queued_in_a_cancelled_run_is_not_re_extracted() {
+        let db = Arc::new(Database::new_for_testing().expect("test db"));
+        insert_account(&db, "acct1", "me@example.com");
+        insert_invoice_email(
+            &db,
+            "inv-a",
+            "acct1",
+            "Example Cloud",
+            "billing@cloud.example",
+            "Your invoice",
+            "Invoice EC-1 for 87.40 USD.",
+            "inbox",
+            "Primary",
+            now_secs() - 86_400,
+        );
+        let lens = db.create_lens(&invoices_lens_input("acct1")).expect("create lens");
+        let provider = Arc::new(MockProvider {
+            tool_args: serde_json::json!({ "vendor": "Example Cloud", "invoice_number": "EC-1" }),
+        });
+        let run = db.enqueue_single_lens_run(&lens.id).expect("click");
+        db.force_cancel_running_lens_runs(&lens.id).expect("cancel");
+
+        reextract_row(db.clone(), provider, lens.id.clone(), "inv-a".into(), run, None)
+            .await
+            .expect("skipped");
+
+        let extracted: i64 = db
+            .reader()
+            .query_row("SELECT COUNT(*) FROM lens_rows WHERE email_id = 'inv-a'", [], |r| {
+                r.get(0)
+            })
+            .expect("count rows");
+        assert_eq!(extracted, 0);
+        let runs = db.list_lens_runs(&lens.id, 5).expect("list runs");
+        assert_eq!((runs[0].status.as_str(), runs[0].processed), ("cancelled", 0));
     }
 
     /// Adding a column after a first backfill makes the existing rows stale;
