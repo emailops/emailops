@@ -204,5 +204,16 @@
     "failed": "„{{name}}“ konnte nicht angehängt werden: {{error}}"
   },
   "removeAttachment": "{{name}} entfernen",
-  "draftFilesNotSaved": "Der Entwurf mit den Anhängen konnte nicht gespeichert werden, deshalb wurde nichts gesendet. Versuche es erneut."
+  "draftFilesNotSaved": "Der Entwurf mit den Anhängen konnte nicht gespeichert werden, deshalb wurde nichts gesendet. Versuche es erneut.",
+  "scope": {
+    "reply": "Antwort an {{sender}} · {{date}}",
+    "replyAllMessage": "Allen antworten auf die Nachricht von {{sender}} · {{date}}",
+    "replyAllThread_one": "Allen in der Unterhaltung antworten ({{count}} Person)",
+    "replyAllThread_other": "Allen in der Unterhaltung antworten ({{count}} Personen)",
+    "forwardMessage": "Nachricht von {{sender}} weiterleiten · {{date}}",
+    "forwardThread_one": "Unterhaltung weiterleiten ({{count}} Nachricht)",
+    "forwardThread_other": "Unterhaltung weiterleiten ({{count}} Nachrichten)",
+    "draft": "Antwortentwurf an {{sender}} · {{date}}",
+    "targetGone": "Die Nachricht, auf die du geantwortet hast, ist nicht mehr da; Antwort auf die neueste."
+  }
 }

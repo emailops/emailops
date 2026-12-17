@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Email } from '@/types';
-import { computeReplyAllRecipients, computeReplyRecipients } from './ReplyCompose';
+import {
+  computeMessageReplyAllRecipients,
+  computeReplyAllRecipients,
+  computeReplyRecipients,
+  defaultAddressing,
+  inferDraftAddressing,
+  planReaddress,
+} from './ReplyCompose';
 
 const ME = 'me@mine.test';
 
@@ -108,5 +115,142 @@ describe('computeReplyAllRecipients', () => {
     // Regression: Reply All on such a note left To empty, like Reply did.
     const mine = email({ senderEmail: ME, recipients: [ME], isSent: true });
     expect(computeReplyAllRecipients(mine, [mine], [ME])).toEqual([ME]);
+  });
+});
+
+describe('computeMessageReplyAllRecipients', () => {
+  const m3 = email({
+    id: 'm3',
+    senderEmail: 'dave@example.test',
+    recipients: ['alice@example.test', 'Bob <bob@example.test>'],
+    cc: ['carol@example.test'],
+  });
+
+  it('keeps the message’s To and Cc apart, with its sender in To', () => {
+    expect(computeMessageReplyAllRecipients(m3, [m3], [ME])).toEqual({
+      to: ['dave@example.test', 'alice@example.test', 'bob@example.test'],
+      cc: ['carol@example.test'],
+    });
+  });
+
+  it('answers the Reply-To in place of the sender', () => {
+    expect(computeMessageReplyAllRecipients(m3, [m3], [ME], { m3: ['list@example.test'] }).to[0]).toBe(
+      'list@example.test',
+    );
+  });
+
+  it('leaves my addresses out, whatever their case', () => {
+    const toMe = email({ id: 'x', senderEmail: 'dave@example.test', recipients: ['ME@Mine.test'], cc: [ME] });
+    expect(computeMessageReplyAllRecipients(toMe, [toMe], [ME])).toEqual({ to: ['dave@example.test'], cc: [] });
+  });
+
+  it('lists each address once, in To before Cc', () => {
+    const repeated = email({
+      id: 'x',
+      senderEmail: 'dave@example.test',
+      recipients: ['dave@example.test', 'alice@example.test'],
+      cc: ['alice@example.test', 'carol@example.test'],
+    });
+    expect(computeMessageReplyAllRecipients(repeated, [repeated], [ME])).toEqual({
+      to: ['dave@example.test', 'alice@example.test'],
+      cc: ['carol@example.test'],
+    });
+  });
+
+  it('answers the people my own message went to', () => {
+    const mine = email({ id: 'x', senderEmail: ME, recipients: ['alice@example.test'], cc: ['carol@example.test'] });
+    expect(computeMessageReplyAllRecipients(mine, [mine], [ME])).toEqual({
+      to: ['alice@example.test'],
+      cc: ['carol@example.test'],
+    });
+  });
+
+  it('falls back to Reply when nobody else is left', () => {
+    const note = email({ id: 'x', senderEmail: ME, recipients: [ME], isSent: true });
+    expect(computeMessageReplyAllRecipients(note, [note], [ME])).toEqual({ to: [ME], cc: [] });
+  });
+});
+
+describe('defaultAddressing', () => {
+  const m1 = email({ id: 'm1', senderEmail: 'alice@example.test', recipients: [ME] });
+  const m2 = email({ id: 'm2', senderEmail: 'bob@example.test', recipients: [ME], cc: ['carol@example.test'] });
+  const thread = [m1, m2];
+
+  it('addresses nobody on a forward', () => {
+    expect(defaultAddressing(m2, thread, [ME], {}, 'forward', 'message')).toEqual({ to: [], cc: [] });
+  });
+
+  it('answers the sender on Reply', () => {
+    expect(defaultAddressing(m1, thread, [ME], {}, 'reply', 'message')).toEqual({
+      to: ['alice@example.test'],
+      cc: [],
+    });
+  });
+
+  it('puts the whole conversation in To on Reply all of the conversation', () => {
+    expect(defaultAddressing(m2, thread, [ME], {}, 'reply-all', 'thread')).toEqual({
+      to: ['alice@example.test', 'bob@example.test', 'carol@example.test'],
+      cc: [],
+    });
+  });
+
+  it('keeps one message’s To and Cc on Reply all of that message', () => {
+    expect(defaultAddressing(m2, thread, [ME], {}, 'reply-all', 'message')).toEqual({
+      to: ['bob@example.test'],
+      cc: ['carol@example.test'],
+    });
+  });
+});
+
+describe('planReaddress', () => {
+  const next = { to: ['new@example.test'], cc: [] };
+
+  it('readdresses recipients the user left as they were, in any order or case', () => {
+    const addressedAs = { to: ['a@example.test', 'b@example.test'], cc: ['c@example.test'] };
+    const current = { to: ['B@example.test', 'a@example.test'], cc: ['c@example.test'] };
+    expect(planReaddress(current, addressedAs, next)).toBe(next);
+  });
+
+  it('keeps recipients the user changed', () => {
+    const addressedAs = { to: ['a@example.test'], cc: [] };
+    expect(planReaddress({ to: ['a@example.test', 'x@example.test'], cc: [] }, addressedAs, next)).toBeNull();
+  });
+
+  it('keeps recipients that came from no default (a draft matching no mode)', () => {
+    expect(planReaddress({ to: ['a@example.test'], cc: [] }, null, next)).toBeNull();
+  });
+});
+
+describe('inferDraftAddressing', () => {
+  const m3 = email({
+    id: 'm3',
+    senderEmail: 'dave@example.test',
+    recipients: ['alice@example.test', ME],
+    cc: ['carol@example.test'],
+  });
+  const m1 = email({ id: 'm1', senderEmail: 'erin@example.test', recipients: [ME] });
+  const thread = [m1, m3];
+
+  it('recognises a Reply', () => {
+    const draft = { toAddresses: ['dave@example.test'], ccAddresses: [] };
+    expect(inferDraftAddressing(draft, m3, thread, [ME], {})).toEqual({ mode: 'reply', scope: 'message' });
+  });
+
+  it('recognises a Reply all of the message', () => {
+    const draft = { toAddresses: ['alice@example.test', 'dave@example.test'], ccAddresses: ['carol@example.test'] };
+    expect(inferDraftAddressing(draft, m3, thread, [ME], {})).toEqual({ mode: 'reply-all', scope: 'message' });
+  });
+
+  it('recognises a Reply all of the conversation', () => {
+    const draft = {
+      toAddresses: ['erin@example.test', 'dave@example.test', 'alice@example.test', 'carol@example.test'],
+      ccAddresses: [],
+    };
+    expect(inferDraftAddressing(draft, m3, thread, [ME], {})).toEqual({ mode: 'reply-all', scope: 'thread' });
+  });
+
+  it('matches nothing when the user changed the recipients', () => {
+    const draft = { toAddresses: ['someone-else@example.test'], ccAddresses: [] };
+    expect(inferDraftAddressing(draft, m3, thread, [ME], {})).toBeNull();
   });
 });

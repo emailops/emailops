@@ -204,5 +204,16 @@
     "failed": "\"{{name}}\" could not be attached: {{error}}"
   },
   "removeAttachment": "Remove {{name}}",
-  "draftFilesNotSaved": "The draft holding the attached files could not be saved, so nothing was sent. Try again."
+  "draftFilesNotSaved": "The draft holding the attached files could not be saved, so nothing was sent. Try again.",
+  "scope": {
+    "reply": "Replying to {{sender}} · {{date}}",
+    "replyAllMessage": "Replying to all on {{sender}}'s message · {{date}}",
+    "replyAllThread_one": "Replying to all in the conversation ({{count}} person)",
+    "replyAllThread_other": "Replying to all in the conversation ({{count}} people)",
+    "forwardMessage": "Forwarding {{sender}}'s message · {{date}}",
+    "forwardThread_one": "Forwarding the conversation ({{count}} message)",
+    "forwardThread_other": "Forwarding the conversation ({{count}} messages)",
+    "draft": "Draft reply to {{sender}} · {{date}}",
+    "targetGone": "The message you were answering is gone; replying to the latest one."
+  }
 }
