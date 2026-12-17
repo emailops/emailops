@@ -165,7 +165,9 @@
     "backLabel": "返回",
     "messageCount_one": "{{count}} 封",
     "messageCount_other": "{{count}} 封",
-    "messageCount_many": "{{count}} 封"
+    "messageCount_many": "{{count}} 封",
+    "replyAllThreadTitle": "全部回复：对话中的所有人",
+    "forwardThreadTitle": "转发整个会话"
   },
   "compose": {
     "open": "写邮件",
@@ -272,7 +274,8 @@
       "notSpam_one": "无法将 {{count}} 个会话移出垃圾邮件：{{detail}}",
       "notSpam_other": "无法将 {{count}} 个会话移出垃圾邮件：{{detail}}",
       "delete_one": "无法删除 {{count}} 个会话：{{detail}}",
-      "delete_other": "无法删除 {{count}} 个会话：{{detail}}"
+      "delete_other": "无法删除 {{count}} 个会话：{{detail}}",
+      "deleteMessage": "无法删除邮件：{{detail}}"
     }
   },
   "undo": {
@@ -281,13 +284,15 @@
       "archive_one": "已归档 {{count}} 个会话",
       "archive_other": "已归档 {{count}} 个会话",
       "delete_one": "已删除 {{count}} 个会话",
-      "delete_other": "已删除 {{count}} 个会话"
+      "delete_other": "已删除 {{count}} 个会话",
+      "deleteMessage": "已删除邮件"
     },
     "undone": {
       "archive_one": "已撤销 {{count}} 个会话的归档",
       "archive_other": "已撤销 {{count}} 个会话的归档",
       "delete_one": "已撤销 {{count}} 个会话的删除",
-      "delete_other": "已撤销 {{count}} 个会话的删除"
+      "delete_other": "已撤销 {{count}} 个会话的删除",
+      "deleteMessage": "已撤销邮件的删除"
     }
   },
   "bulk": {
@@ -424,5 +429,10 @@
     "startFailed": "无法开始永久删除：{{detail}}",
     "countFailed": "无法统计邮件：{{detail}}",
     "cancelFailed": "无法取消：{{detail}}"
+  },
+  "messageActions": {
+    "replyAria": "回复 {{sender}}，{{date}}",
+    "moreAria": "{{sender}} 这封邮件的更多操作，{{date}}",
+    "delete": "删除"
   }
 }
