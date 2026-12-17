@@ -384,26 +384,29 @@ impl Database {
         self.get_lens_rows_filtered(lens_id, sort, &[], limit, offset)
     }
 
-    /// Distinct values of one column across the Lens's visible (`ok`) rows,
-    /// with their row counts: empty cells first, then values A→Z. Feeds the
-    /// Excel-style column filter. An unknown key yields nothing.
+    /// Distinct values of one column across the Lens's visible rows (as the
+    /// table shows them, one per unique-key value), with their row counts:
+    /// empty cells first, then values A→Z. Feeds the Excel-style column
+    /// filter, so ticking one value keeps exactly its count of rows. An
+    /// unknown key yields nothing.
     pub fn get_lens_column_values(&self, lens_id: &str, key: &str) -> Result<Vec<ColumnValueCount>> {
-        let (_, schema_cols) = self.lens_schema_cols(lens_id)?;
+        let (unique_key, schema_cols) = self.lens_schema_cols(lens_id)?;
         if !schema_cols.iter().any(|(k, _)| k == key) {
             return Ok(Vec::new());
         }
         // `key` is whitelisted against the schema above.
         let value = effective_value_sql(key);
+        let mut binds: Vec<rusqlite::types::Value> = vec![lens_id.to_string().into()];
+        let visible = visible_rows_cte(None, &[], unique_key.as_deref(), &schema_cols, &mut binds)?;
         let sql = format!(
-            "SELECT NULLIF({value}, '') AS v, COUNT(*) FROM lens_rows r \
-             JOIN emails e ON e.id = r.email_id \
-             WHERE r.lens_id = ?1 AND r.status = 'ok' AND e.is_deleted = 0 \
+            "{visible} \
+             SELECT NULLIF({value}, '') AS v, COUNT(*) FROM visible r \
              GROUP BY v ORDER BY v IS NOT NULL, v COLLATE NOCASE"
         );
         let conn = self.reader();
         let mut stmt = conn.prepare(&sql)?;
         let values = stmt
-            .query_map(params![lens_id], |row| {
+            .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
                 Ok(ColumnValueCount {
                     value: row.get(0)?,
                     count: row.get(1)?,
@@ -1254,7 +1257,9 @@ fn numeric_value_sql(key: &str, col_type: LensColumnType) -> String {
 /// is visible when its extraction is `ok`, its email is not deleted, it
 /// belongs to `account_id` (when given) and it matches every column filter;
 /// with a unique key, only the newest email per value stays (empty values
-/// each keep their own row). Filters apply before deduplication.
+/// each keep their own row). Deduplication comes first and the column
+/// filters after it: a filter never brings back an email a newer one
+/// replaced (an invoice's "unpaid" reminder once its receipt says "paid").
 ///
 /// The table and the chart both read this, so their numbers agree. `binds`
 /// must already hold the lens id as `?1`; the CTE appends its own parameters.
@@ -1266,11 +1271,12 @@ fn visible_rows_cte(
     schema_cols: &[(String, LensColumnType)],
     binds: &mut Vec<rusqlite::types::Value>,
 ) -> Result<String> {
-    let mut filter_sql = String::new();
+    let mut account_sql = String::new();
     if let Some(acct) = account_id {
         binds.push(acct.to_string().into());
-        filter_sql.push_str(&format!(" AND r.account_id = ?{}", binds.len()));
+        account_sql.push_str(&format!(" AND r.account_id = ?{}", binds.len()));
     }
+    let mut filter_sql = String::new();
     for f in filters.iter().filter(|f| schema_cols.iter().any(|(k, _)| k == &f.key)) {
         // `f.key` is whitelisted against the schema above.
         let value = effective_value_sql(&f.key);
@@ -1313,12 +1319,14 @@ fn visible_rows_cte(
                 e.subject, e.sender, e.sender_email{rank} \
          FROM lens_rows r \
          JOIN emails e ON e.id = r.email_id \
-         WHERE r.lens_id = ?1 AND r.status = 'ok' AND e.is_deleted = 0{filter_sql}"
+         WHERE r.lens_id = ?1 AND r.status = 'ok' AND e.is_deleted = 0{account_sql}"
     );
+    // `ranked` keeps the column names of `lens_rows`, so the filters read
+    // `r.extracted_json` / `r.overrides_json` there as in the plain query.
     Ok(if unique_key.is_some() {
-        format!("WITH ranked AS ({rows}), visible AS (SELECT * FROM ranked WHERE rn = 1)")
+        format!("WITH ranked AS ({rows}), visible AS (SELECT * FROM ranked r WHERE rn = 1{filter_sql})")
     } else {
-        format!("WITH visible AS ({rows})")
+        format!("WITH visible AS ({rows}{filter_sql})")
     })
 }
 
@@ -2609,6 +2617,89 @@ mod chart_tests {
         let data = chart_data(&db, &lens, &chart);
 
         assert_eq!(data, vec![bucket("2026-03-01", None, 2.0, 2)]);
+    }
+
+    /// An invoice whose January email said "unpaid" and whose March email
+    /// says "paid": with `vendor` as the unique key, only March is the row.
+    fn invoice_paid_after_a_reminder(db: &Database) -> String {
+        let mut input = sample_input();
+        input.schema.columns = vec![col("vendor", LensColumnType::String), col("kind", LensColumnType::Enum)];
+        input.schema.columns[0].is_unique_key = true;
+        let lens = db.create_lens(&input).unwrap().id;
+        seed(
+            db,
+            &lens,
+            "reminder",
+            JAN_15,
+            serde_json::json!({"vendor": "Acme", "kind": "unpaid"}),
+        );
+        seed(
+            db,
+            &lens,
+            "receipt",
+            MAR_18,
+            serde_json::json!({"vendor": "Acme", "kind": "paid"}),
+        );
+        lens
+    }
+
+    fn kind_is(value: &str) -> ColumnFilter {
+        ColumnFilter {
+            key: "kind".into(),
+            values: vec![value.into()],
+            include_empty: false,
+        }
+    }
+
+    #[test]
+    fn a_filter_never_brings_back_an_email_a_newer_one_replaced() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = invoice_paid_after_a_reminder(&db);
+
+        let table = db
+            .get_lens_rows_filtered(&lens, None, &[kind_is("unpaid")], 100, 0)
+            .unwrap();
+        let mut chart = count(ChartPeriod::Month);
+        chart.filter = Some(kind_is("unpaid"));
+        let charted = chart_data(&db, &lens, &chart);
+
+        assert!(
+            table.rows.is_empty(),
+            "{:?}",
+            table.rows.iter().map(|r| &r.email_id).collect::<Vec<_>>()
+        );
+        assert!(charted.is_empty(), "{charted:?}");
+    }
+
+    #[test]
+    fn a_filter_keeps_the_newest_email_of_each_unique_value() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = invoice_paid_after_a_reminder(&db);
+
+        let table = db
+            .get_lens_rows_filtered(&lens, None, &[kind_is("paid")], 100, 0)
+            .unwrap();
+
+        assert_eq!(
+            table.rows.iter().map(|r| r.email_id.as_str()).collect::<Vec<_>>(),
+            ["receipt"]
+        );
+    }
+
+    #[test]
+    fn the_column_values_count_one_row_per_unique_value() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = invoice_paid_after_a_reminder(&db);
+
+        let values = db.get_lens_column_values(&lens, "kind").unwrap();
+
+        assert_eq!(
+            values,
+            vec![crate::models::lens::ColumnValueCount {
+                value: Some("paid".into()),
+                count: 1
+            }]
+        );
     }
 
     #[test]

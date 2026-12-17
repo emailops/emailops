@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Lens column filter could show an email a newer one had replaced.** With
+  a unique key, the table keeps the most recent email of each value, but a
+  filter used to pick among all of them first: filtering an invoice Lens on
+  "unpaid" listed an invoice whose latest email said "paid". Filters now apply
+  to the rows the table shows, and the counts in a column filter match them.
 - **A Lens column filter read a cell emptied by hand as its extracted value.**
   Filtering a column by its values now matches what the table shows: a cell
   you cleared counts as empty.

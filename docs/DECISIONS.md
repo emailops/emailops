@@ -5460,7 +5460,10 @@ a number/currency column, per week, month (default) or year of the email's local
 optional filter of its own that keeps the rows where a column has one of the ticked values. The backend aggregates over every visible row with
 the same definition the table uses (`visible_rows_cte`: status ok, mail not deleted, one row per
 unique-key value — the most recent email's), narrowed by the column filters the table has at that
-moment, which the client sends, and by the chart's own filter on top. The chart command reads the
+moment, which the client sends, and by the chart's own filter on top. Deduplication comes before
+every filter, in the table, the chart and the filter's value list alike (decided 17/12/2026, after
+review): filtering first let an invoice's older "unpaid" reminder stand for the invoice once its
+receipt said "paid". The chart command reads the
 saved chart rather than taking it from the client. A currency sum never adds up different
 currencies: each of the (at most three) currencies with the most rows gets its own series, drawn
 as grouped bars side by side on one axis, in fixed colours (alphabetical by code) with a legend

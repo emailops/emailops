@@ -38,7 +38,10 @@
     "src-tauri/src/db/lenses.rs::a_number_cell_holding_text_that_is_no_number_adds_nothing": "Comprueba que un texto que no es un número («N/A», «1,250») no suma nada ni cuenta como fila con valor.",
     "src-tauri/src/db/lenses.rs::a_saturday_and_a_sunday_belong_to_the_week_of_the_monday_before": "Comprueba que el sábado y el domingo caen en la semana que empieza el lunes anterior.",
     "src-tauri/src/services/lenses/runner.rs::a_row_queued_in_a_cancelled_run_is_not_re_extracted": "Comprueba que una fila en cola de un run de ↻ cancelado no llama al modelo y el run conserva sus contadores.",
-    "src-tauri/src/services/attachments.rs::local_meta_bytes_reads_a_later_saved_copy_when_the_first_is_gone": "Comprueba que, si la primera copia guardada por una regla ya no existe, se lee la siguiente."
+    "src-tauri/src/services/attachments.rs::local_meta_bytes_reads_a_later_saved_copy_when_the_first_is_gone": "Comprueba que, si la primera copia guardada por una regla ya no existe, se lee la siguiente.",
+    "src-tauri/src/db/lenses.rs::a_filter_never_brings_back_an_email_a_newer_one_replaced": "Comprueba que, con clave única, filtrar por un valor antiguo («unpaid») no devuelve el correo que uno más reciente («paid») ya sustituyó, ni en la tabla ni en el gráfico.",
+    "src-tauri/src/db/lenses.rs::a_filter_keeps_the_newest_email_of_each_unique_value": "Comprueba que filtrar por el valor del correo más reciente de una clave única muestra ese correo.",
+    "src-tauri/src/db/lenses.rs::the_column_values_count_one_row_per_unique_value": "Comprueba que la lista de valores del filtro de columna cuenta una fila por valor de clave única, como la tabla."
   },
   "vitest": {
     "src/components/Lenses/lensChart.test.ts::draws every month between the first and the last with rows, empty months at zero": "Comprueba que el gráfico dibuja todos los meses entre el primero y el último con filas, los vacíos a cero.",
