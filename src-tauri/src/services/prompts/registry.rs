@@ -64,6 +64,11 @@ const MEMORY_TASKS_VARS: &[VariableDef] = &[
         description: "Current date (UTC) as YYYY-MM-DD.",
     },
     VariableDef {
+        name: "owner_email",
+        description:
+            "The mailbox owner's email address, so tasks are scoped to the user rather than the sender/vendor.",
+    },
+    VariableDef {
         name: "language_clause",
         description: "Output-language instruction (empty when no preference is set).",
     },

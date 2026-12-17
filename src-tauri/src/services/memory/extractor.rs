@@ -196,18 +196,27 @@ pub async fn extract_for_eval(db: &Arc<Database>, ai: &AiService, email: &Email)
 async fn run_llm_extraction(db: &Arc<Database>, ai: &AiService, email: &Email) -> Result<ExtractedPayload> {
     let prompt = build_prompt(db, email)?;
     let res = ai
-        .complete(
+        .complete_with_prefix_result(
+            "",
             &prompt,
             "memory_extraction",
             Some(CompletionOptions {
                 temperature: Some(0.1),
-                max_tokens: Some(400),
-                think: None,
+                max_tokens: Some(1024),
+                think: Some(false),
                 json_shape: None,
             }),
         )
         .await?;
-    parse_payload(&res).ok_or_else(|| AppError::AiError("memory extraction reply held no JSON object".into()))
+    parse_payload(&res.text).ok_or_else(|| {
+        AppError::AiError(format!(
+            "memory extraction reply held no JSON object (chars={}, truncated={}, in_tokens={}, out_tokens={})",
+            res.text.chars().count(),
+            res.truncated,
+            res.prompt_tokens,
+            res.completion_tokens,
+        ))
+    })
 }
 
 fn parse_payload(raw: &str) -> Option<ExtractedPayload> {
