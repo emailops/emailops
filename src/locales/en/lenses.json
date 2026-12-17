@@ -195,11 +195,6 @@
     "showMore": "more",
     "showLess": "less"
   },
-  "row": {
-    "sourceEmail": "Source email",
-    "closeDrawer": "Close drawer",
-    "noEmail": "No email selected."
-  },
   "runHistory": {
     "loading": "Loading…",
     "empty": "No runs yet for this Lens.",

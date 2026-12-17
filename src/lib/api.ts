@@ -2529,8 +2529,8 @@ export async function setLensChart(lensId: string, chart: LensChart | null): Pro
 }
 
 /** The bars of the Lens's saved chart, over every visible row (none without a chart). */
-export async function getLensChartData(lensId: string): Promise<LensChartBucket[]> {
-  return invoke('get_lens_chart_data', { lensId });
+export async function getLensChartData(lensId: string, filters: LensColumnFilter[]): Promise<LensChartBucket[]> {
+  return invoke('get_lens_chart_data', { lensId, filters: filters.length ? filters : null });
 }
 
 export async function updateLensRowOverride(

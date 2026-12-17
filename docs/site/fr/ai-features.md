@@ -420,14 +420,16 @@ Dans les réglages d'un filtre dynamique, **Tester** indique combien d'e-mails c
 filtres en cours de modification et affiche les trois plus récents, avant d'enregistrer. Modifier
 les colonnes ou le prompt marque les lignes extraites comme périmées, et le prochain **Lancer le retraitement** les
 extrait à nouveau en conservant les valeurs modifiées à la main. Les valeurs longues sont coupées
-à trois lignes dans le tableau ; **plus** affiche la suite.
+à trois lignes dans le tableau ; **plus** affiche la suite. Cliquer sur l'objet d'une ligne ouvre
+son e-mail à côté du tableau, dans le même volet de lecture que la boîte de réception, pièces
+jointes comprises.
 
 <!-- claim:ai-lenses-5 -->
 **Graphique** trace un graphique en barres au-dessus du tableau : une barre par semaine, mois ou
 année (mois par défaut, à votre heure locale), qui compte les lignes ou additionne une colonne de
 nombre ou de devise, éventuellement seulement pour les lignes où une colonne de texte ou de choix a
-une valeur donnée. Il couvre toutes les lignes du filtre dynamique, pas seulement celles chargées
-dans le tableau, et il est enregistré avec lui. Les montants dans une autre devise que la principale
+une valeur donnée. Il couvre toutes les lignes du filtre dynamique que gardent les filtres de colonne du tableau, pas
+seulement celles chargées dans le tableau, et il est enregistré avec lui. Les montants dans une autre devise que la principale
 sont laissés de côté et indiqués sous le graphique,
 tout comme les montants sans devise. **Retirer le graphique** le supprime.
 

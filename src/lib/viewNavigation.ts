@@ -30,6 +30,8 @@ export function isEmailListView(mode: ViewMode): boolean {
 /**
  * Pure planner for a sidebar view switch. In full-width layout the email pane
  * replaces the list, so any open email must be closed for the chosen view to show.
+ * Lenses shows the reading pane only for a row the user opens there, so an
+ * email left open elsewhere closes too.
  *
  * Filters reset for every mailbox-backed view, not just the inbox: what a
  * smart filter or search query lists depends on the view it runs in, so
@@ -38,7 +40,7 @@ export function isEmailListView(mode: ViewMode): boolean {
 export function planViewChange(mode: ViewMode, layout: InboxLayout): ViewChangePlan {
   return {
     resetInboxFilters: isEmailListView(mode),
-    closeOpenEmail: layout === 'full-width',
+    closeOpenEmail: layout === 'full-width' || mode === 'lenses',
   };
 }
 

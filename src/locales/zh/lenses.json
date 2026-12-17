@@ -195,11 +195,6 @@
     "showMore": "更多",
     "showLess": "收起"
   },
-  "row": {
-    "sourceEmail": "来源邮件",
-    "closeDrawer": "关闭侧栏",
-    "noEmail": "未选择邮件。"
-  },
   "runHistory": {
     "loading": "正在加载…",
     "empty": "此视图还没有运行记录。",

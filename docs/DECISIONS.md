@@ -5453,14 +5453,15 @@ code (special case in i18next, `Intl` and `from_pref`; `zh-Hant` can be added be
 later). Mapping Traditional locales to Simplified (imposes a script the user did not choose).
 Pushing to the contributor's fork (force-push over a branch 458 commits behind).
 
-## 2026-12-16 — Lens charts aggregate in SQL and keep their own filter
+## 2026-12-16 — Lens charts aggregate in SQL and follow the table's filters
 
 **Decision:** A Lens can carry one bar chart, saved in `lenses.chart_json`: count the rows or sum
 a number/currency column, per week, month (default) or year of the email's local date, with an
 optional "column = value" filter of its own. The backend aggregates over every visible row with
 the same definition the table uses (`visible_rows_cte`: status ok, mail not deleted, one row per
-unique-key value — the most recent email's), and the chart command reads the saved chart rather
-than taking it from the client. A currency sum draws the currency with the most rows; rows in
+unique-key value — the most recent email's), narrowed by the column filters the table has at that
+moment, which the client sends, and by the chart's own filter on top. The chart command reads the
+saved chart rather than taking it from the client. A currency sum draws the currency with the most rows; rows in
 other currencies, and rows without a currency when some row has one, are left out and named
 under the chart. With a unique key the chart counts one row per value, like the table; counting
 every email is left for later.
@@ -5470,8 +5471,9 @@ so an invoice and its reminders are not counted twice.
 **Rejected:** Aggregating the loaded rows in TypeScript (partial totals). Returning every
 (date, value) point and grouping in TypeScript (`'localtime'` already gives the user's zone; it
 would duplicate the visible-rows rule). Storing the chart in `user_preferences` or `schema_json`
-(delete/duplicate need extra code; a schema change re-extracts every row). Following the table's
-column filters (not saved, change on every click). A chart library (new dependency for one
+(delete/duplicate need extra code; a schema change re-extracts every row). A chart that ignores
+the table's column filters (first version; on 17/12/2026 the developer asked for the bars to show
+only the rows left after filtering). A chart library (new dependency for one
 series). Counting every email under a unique key (double counts invoices with reminders).
 
 ## 2026-12-16 — Lenses read the PDFs an email carries

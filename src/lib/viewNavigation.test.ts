@@ -56,6 +56,11 @@ describe('planViewChange', () => {
     expect(planViewChange('dashboard', 'split').resetInboxFilters).toBe(false);
   });
 
+  it('closes the open email when switching to Lenses, whose pane shows only a row the user opens', () => {
+    expect(planViewChange('lenses', 'split').closeOpenEmail).toBe(true);
+    expect(planViewChange('tagboard', 'split').closeOpenEmail).toBe(false);
+  });
+
   it('closes the open email when switching views in full-width layout', () => {
     expect(planViewChange('sent', 'full-width').closeOpenEmail).toBe(true);
     expect(planViewChange('dashboard', 'full-width').closeOpenEmail).toBe(true);

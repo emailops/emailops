@@ -195,11 +195,6 @@
     "showMore": "más",
     "showLess": "menos"
   },
-  "row": {
-    "sourceEmail": "Correo de origen",
-    "closeDrawer": "Cerrar panel",
-    "noEmail": "Ningún correo seleccionado."
-  },
   "runHistory": {
     "loading": "Cargando…",
     "empty": "Aún no hay ejecuciones para esta lente.",

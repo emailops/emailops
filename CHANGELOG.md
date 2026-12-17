@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table: one bar per week, month or year, counting the rows or adding up a
   number or currency column, optionally only the rows where a text or choice
   column has one value (for example, monthly spend on new invoices). It covers
-  every row of the Lens, not only the loaded page, and is saved with the Lens.
+  every row the table's column filters keep, not only the loaded page, and is
+  saved with the Lens.
 - **Lenses read attached PDFs.** A Lens now reads the text of the PDFs an
   email carries that are already on this computer, so an invoice whose amount
   is only in the attached PDF fills its amount column. Re-extract a row
@@ -36,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A Lens row opens its email beside the table.** Clicking a row's subject
+  shows the email in the same reading pane as the inbox, attachments
+  included, instead of a preview drawer.
 - **`emailops-cli doctor` shows the database schema version** next to the
   newest migration the CLI ships (`schemaVersion` and `latestMigration` with
   `--json`). When the database is older, doctor warns that a write command

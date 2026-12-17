@@ -405,13 +405,14 @@ En la configuración de una lente, **Probar** muestra cuántos correos coinciden
 que estás editando y los tres más recientes, antes de guardar. Cambiar las columnas o el prompt
 marca las filas extraídas como desactualizadas, y el siguiente **Ejecutar reproceso** las vuelve a extraer
 conservando los valores que editaste a mano. Los valores largos se recortan a tres líneas en la
-tabla; **más** muestra el resto.
+tabla; **más** muestra el resto. Al pulsar el asunto de una fila, su correo se abre junto a la
+tabla, en el mismo panel de lectura que la bandeja de entrada, con sus adjuntos.
 
 <!-- claim:ai-lenses-5 -->
 **Gráfico** dibuja un gráfico de barras encima de la tabla: una barra por semana, mes o año (mes
 por defecto, en tu hora local), que cuenta las filas o suma una columna de número o moneda,
-opcionalmente solo de las filas en las que una columna de texto u opciones tiene un valor. Abarca
-todas las filas de la lente, no solo las cargadas en la tabla, y se guarda con la lente. Los
+opcionalmente solo de las filas en las que una columna de texto u opciones tiene un valor. Abarca todas las filas de la lente que dejan los filtros de columna de la tabla, no solo las
+cargadas en la tabla, y se guarda con la lente. Los
 importes en una moneda distinta de la principal se dejan fuera y se indican bajo el gráfico,
 igual que los importes sin moneda.
 **Quitar gráfico** lo elimina.

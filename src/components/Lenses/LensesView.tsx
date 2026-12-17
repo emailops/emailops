@@ -16,7 +16,6 @@ import { LensChartPanel } from './LensChartPanel';
 import { LensConfigModal } from './LensConfigModal';
 import { LensCreateChooser } from './LensCreateChooser';
 import { LensCreateModal } from './LensCreateModal';
-import { LensRowDrawer } from './LensRowDrawer';
 import { LensRunHistoryDialog } from './LensRunHistoryDialog';
 import { EmptyState, LensTable, NoRowsState } from './LensTable';
 import { DEFAULT_CHART, filterColumns } from './lensChart';
@@ -27,9 +26,13 @@ interface LensesViewProps {
   /** "New Lens → with the chat": open the chat panel on a new conversation
    *  with `prompt` in its input. */
   onCreateWithChat?: (prompt: string) => void;
+  /** A row's email was clicked: open it in the reading pane beside the table. */
+  onOpenRow: (row: LensRow) => void;
+  /** The email open in the reading pane; its row is marked. */
+  selectedEmailId: string | null;
 }
 
-export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps) {
+export function LensesView({ initialLensId, onCreateWithChat, onOpenRow, selectedEmailId }: LensesViewProps) {
   const { t } = useTranslation(['common', 'lenses']);
   const {
     lenses,
@@ -67,7 +70,6 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
   useEffect(() => {
     if (pendingLensFill) setCreateOpen(true);
   }, [pendingLensFill, setCreateOpen]);
-  const [drawerRow, setDrawerRow] = useState<LensRow | null>(null);
   // "quarter" is a synthetic group derived from the email timestamp; the rest
   // are schema column keys. Default to quarter so the table opens with a
   // useful chronological breakdown.
@@ -160,7 +162,7 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
   };
 
   return (
-    <div className="flex h-full flex-1 flex-col overflow-hidden bg-white text-gray-800">
+    <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-white text-gray-800">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 border-b border-gray-200 px-5 py-3">
         <div className="min-w-40 flex-1">
@@ -367,6 +369,7 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
           lens={activeLens}
           chart={activeLens.chart}
           rows={rows}
+          filters={columnFilters}
           editing={editingChart}
           onEditingChange={setEditingChart}
         />
@@ -398,7 +401,8 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
             onExclude={(emailId) => void useLensStore.getState().excludeRow(emailId)}
             onInclude={(emailId) => void useLensStore.getState().includeRow(emailId)}
             isExcludedView={showExcluded}
-            onOpenRow={setDrawerRow}
+            onOpenRow={onOpenRow}
+            selectedEmailId={selectedEmailId}
             groupBy={groupBy}
             lensId={activeLens.id}
             columnFilters={columnFilters}
@@ -406,8 +410,6 @@ export function LensesView({ initialLensId, onCreateWithChat }: LensesViewProps)
           />
         )}
       </div>
-
-      <LensRowDrawer row={drawerRow} onClose={() => setDrawerRow(null)} />
 
       <LensRunHistoryDialog
         lensId={activeLensId}

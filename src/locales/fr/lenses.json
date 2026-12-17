@@ -195,11 +195,6 @@
     "showMore": "plus",
     "showLess": "moins"
   },
-  "row": {
-    "sourceEmail": "E-mail source",
-    "closeDrawer": "Fermer le panneau",
-    "noEmail": "Aucun e-mail sélectionné."
-  },
   "runHistory": {
     "loading": "Chargement…",
     "empty": "Aucune exécution pour cette lentille.",

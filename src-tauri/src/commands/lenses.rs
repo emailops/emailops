@@ -130,10 +130,17 @@ pub async fn set_lens_chart(state: State<'_, AppState>, lens_id: String, chart: 
     state.db.set_lens_chart(&lens_id, chart.as_ref())
 }
 
-/// The bars of the Lens's saved chart, over every visible row.
+/// The bars of the Lens's saved chart, over the rows the table shows with
+/// `filters` (its column filters).
 #[tauri::command]
-pub async fn get_lens_chart_data(state: State<'_, AppState>, lens_id: String) -> Result<Vec<LensChartBucket>> {
-    state.db.get_lens_chart_data(&lens_id)
+pub async fn get_lens_chart_data(
+    state: State<'_, AppState>,
+    lens_id: String,
+    filters: Option<Vec<ColumnFilter>>,
+) -> Result<Vec<LensChartBucket>> {
+    state
+        .db
+        .get_lens_chart_data(&lens_id, filters.as_deref().unwrap_or_default())
 }
 
 // ── Rows ───────────────────────────────────────────────────────────────────

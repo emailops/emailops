@@ -195,11 +195,6 @@
     "showMore": "mehr",
     "showLess": "weniger"
   },
-  "row": {
-    "sourceEmail": "Quell-E-Mail",
-    "closeDrawer": "Bereich schließen",
-    "noEmail": "Keine E-Mail ausgewählt."
-  },
   "runHistory": {
     "loading": "Wird geladen…",
     "empty": "Noch keine Läufe für diese Linse.",

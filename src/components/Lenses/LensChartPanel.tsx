@@ -14,7 +14,7 @@ import * as api from '@/lib/api';
 import { errorText, isAppErrorPayload } from '@/lib/errors';
 import { useLensStore } from '@/stores/lensStore';
 import { useLogStore } from '@/stores/logStore';
-import type { Lens, LensChart, LensChartBucket, LensRow } from '@/types';
+import type { Lens, LensChart, LensChartBucket, LensColumnFilter, LensRow } from '@/types';
 
 import { LensChartBars } from './LensChartBars';
 import { LensChartEditor } from './LensChartEditor';
@@ -26,11 +26,13 @@ interface LensChartPanelProps {
   chart: LensChart;
   /** The table's rows: a new array means the Lens's rows changed. */
   rows: LensRow[];
+  /** The table's column filters: the chart draws only the rows they keep. */
+  filters: LensColumnFilter[];
   editing: boolean;
   onEditingChange: (editing: boolean) => void;
 }
 
-export function LensChartPanel({ lens, chart, rows, editing, onEditingChange }: LensChartPanelProps) {
+export function LensChartPanel({ lens, chart, rows, filters, editing, onEditingChange }: LensChartPanelProps) {
   const { t } = useTranslation(['common', 'lenses']);
   const fmt = useFormatters();
   const setLensChart = useLensStore((s) => s.setLensChart);
@@ -41,11 +43,12 @@ export function LensChartPanel({ lens, chart, rows, editing, onEditingChange }: 
 
   const chartKey = JSON.stringify(chart);
   const columnsKey = JSON.stringify(columns);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: chartKey, columnsKey and rows are refetch triggers — the backend reads the saved chart and the rows itself.
+  const filtersKey = JSON.stringify(filters);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: chartKey, columnsKey, filtersKey and rows are refetch triggers (filters is read through filtersKey) — the backend reads the saved chart and the rows itself.
   useEffect(() => {
     const seq = ++fetchSeq.current;
     api
-      .getLensChartData(lens.id)
+      .getLensChartData(lens.id, filters)
       .then((data) => {
         if (seq !== fetchSeq.current) return;
         setBuckets(data);
@@ -61,7 +64,7 @@ export function LensChartPanel({ lens, chart, rows, editing, onEditingChange }: 
           useLogStore.getState().addLog('error', 'system', `Lens chart failed: ${errorText(err)}`);
         }
       });
-  }, [lens.id, chartKey, columnsKey, rows]);
+  }, [lens.id, chartKey, columnsKey, filtersKey, rows]);
 
   const plan = useMemo(() => planChartBars(buckets ?? [], chart.period), [buckets, chart.period]);
   const valueColumn = columns.find((c) => c.key === chart.valueKey);

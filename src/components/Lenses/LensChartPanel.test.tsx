@@ -38,7 +38,7 @@ vi.mock('@/lib/api', () => ({
 
 import * as api from '@/lib/api';
 import { useLogStore } from '@/stores/logStore';
-import type { Lens, LensChart, LensChartBucket, LensRow } from '@/types';
+import type { Lens, LensChart, LensChartBucket, LensColumnFilter, LensRow } from '@/types';
 import { LensChartPanel } from './LensChartPanel';
 
 const COUNT: LensChart = { aggregate: 'count', period: 'month' };
@@ -89,10 +89,17 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function render(l: Lens, rows: LensRow[] = []) {
+async function render(l: Lens, rows: LensRow[] = [], filters: LensColumnFilter[] = []) {
   await act(async () => {
     root.render(
-      <LensChartPanel lens={l} chart={l.chart as LensChart} rows={rows} editing={false} onEditingChange={() => {}} />,
+      <LensChartPanel
+        lens={l}
+        chart={l.chart as LensChart}
+        rows={rows}
+        filters={filters}
+        editing={false}
+        onEditingChange={() => {}}
+      />,
     );
   });
 }
@@ -102,10 +109,16 @@ const bars = () => container.querySelectorAll('[data-testid="lens-chart-bar"]');
 describe('LensChartPanel', () => {
   it("draws the saved chart's bars with the empty months at zero, and the total", async () => {
     await render(lens(COUNT));
-    expect(api.getLensChartData).toHaveBeenCalledWith('lens-1');
+    expect(api.getLensChartData).toHaveBeenCalledWith('lens-1', []);
     expect(bars()).toHaveLength(3);
     expect(container.textContent).toContain('lenses:chart.titleCount_month');
     expect(container.textContent).toContain('lenses:chart.total(value=5)');
+  });
+
+  it("draws only the rows the table's column filters keep", async () => {
+    const filters: LensColumnFilter[] = [{ key: 'kind', values: ['new_invoice'], includeEmpty: false }];
+    await render(lens(COUNT), [], filters);
+    expect(api.getLensChartData).toHaveBeenCalledWith('lens-1', filters);
   });
 
   it('asks again when the rows of the table change', async () => {

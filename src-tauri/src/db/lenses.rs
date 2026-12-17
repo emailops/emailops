@@ -536,12 +536,13 @@ impl Database {
         self.get_lens(lens_id)
     }
 
-    /// The bars of the Lens's saved chart, over every row the table would show
-    /// without its own column filters: one bucket per period (local time) and,
+    /// The bars of the Lens's saved chart, over every row the table shows with
+    /// `table_filters` (its column filters) and the chart's own filter on top:
+    /// one bucket per period (local time) and,
     /// for a currency sum, per currency, oldest first. Periods without rows
     /// are absent. No saved chart → empty. A chart whose columns left the
     /// schema since it was saved is `InvalidInput`, never silently widened.
-    pub fn get_lens_chart_data(&self, lens_id: &str) -> Result<Vec<LensChartBucket>> {
+    pub fn get_lens_chart_data(&self, lens_id: &str, table_filters: &[ColumnFilter]) -> Result<Vec<LensChartBucket>> {
         let lens = self.get_lens(lens_id)?;
         let Some(chart) = lens.chart else {
             return Ok(Vec::new());
@@ -568,7 +569,7 @@ impl Database {
         };
 
         let mut binds: Vec<rusqlite::types::Value> = vec![lens_id.to_string().into()];
-        let filters: Vec<ColumnFilter> = chart.filter.into_iter().collect();
+        let filters: Vec<ColumnFilter> = table_filters.iter().cloned().chain(chart.filter).collect();
         let visible = visible_rows_cte(None, &filters, unique_key.as_deref(), &schema_cols, &mut binds)?;
         let sql = format!(
             "{visible} \
@@ -2247,7 +2248,74 @@ mod chart_tests {
     /// Saves `chart` on the Lens and reads its data back, the way the panel does.
     fn chart_data(db: &Database, lens_id: &str, chart: &LensChart) -> Vec<LensChartBucket> {
         db.set_lens_chart(lens_id, Some(chart)).unwrap();
-        db.get_lens_chart_data(lens_id).unwrap()
+        db.get_lens_chart_data(lens_id, &[]).unwrap()
+    }
+
+    #[test]
+    fn the_table_column_filters_narrow_the_chart() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", JAN_15, serde_json::json!({"vendor": "Acme"}));
+        seed(&db, &lens, "b", MAR_18, serde_json::json!({"vendor": "Globex"}));
+        seed(&db, &lens, "c", MAR_20, serde_json::json!({"vendor": "Acme"}));
+        db.set_lens_chart(&lens, Some(&count(ChartPeriod::Month))).unwrap();
+        let table_filter = ColumnFilter {
+            key: "vendor".into(),
+            values: vec!["Acme".into()],
+            include_empty: false,
+        };
+
+        let data = db.get_lens_chart_data(&lens, &[table_filter]).unwrap();
+
+        assert_eq!(
+            data,
+            vec![bucket("2026-01-01", None, 1.0, 1), bucket("2026-03-01", None, 1.0, 1)]
+        );
+    }
+
+    #[test]
+    fn the_chart_filter_and_the_table_filters_both_apply() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(
+            &db,
+            &lens,
+            "a",
+            MAR_18,
+            serde_json::json!({"vendor": "Acme", "kind": "new_invoice"}),
+        );
+        seed(
+            &db,
+            &lens,
+            "b",
+            MAR_18,
+            serde_json::json!({"vendor": "Acme", "kind": "reminder"}),
+        );
+        seed(
+            &db,
+            &lens,
+            "c",
+            MAR_20,
+            serde_json::json!({"vendor": "Globex", "kind": "new_invoice"}),
+        );
+        db.set_lens_chart(
+            &lens,
+            Some(&filtered(ColumnFilter {
+                key: "kind".into(),
+                values: vec!["new_invoice".into()],
+                include_empty: false,
+            })),
+        )
+        .unwrap();
+        let table_filter = ColumnFilter {
+            key: "vendor".into(),
+            values: vec!["Acme".into()],
+            include_empty: false,
+        };
+
+        let data = db.get_lens_chart_data(&lens, &[table_filter]).unwrap();
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
     }
 
     #[test]
@@ -2544,7 +2612,7 @@ mod chart_tests {
         )
         .unwrap();
 
-        let err = db.get_lens_chart_data(&lens).unwrap_err();
+        let err = db.get_lens_chart_data(&lens, &[]).unwrap_err();
 
         assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
     }
@@ -2555,8 +2623,8 @@ mod chart_tests {
         let lens = lens(&db);
         seed(&db, &lens, "a", MAR_18, serde_json::json!({}));
 
-        assert!(db.get_lens_chart_data(&lens).unwrap().is_empty());
-        let err = db.get_lens_chart_data("nope").unwrap_err();
+        assert!(db.get_lens_chart_data(&lens, &[]).unwrap().is_empty());
+        let err = db.get_lens_chart_data("nope", &[]).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
     }
 

@@ -30,7 +30,9 @@
     "src-tauri/src/db/lenses.rs::a_row_that_errors_marks_the_single_run_failed_when_it_ends": "Comprueba que una fila con error deja la ejecución como fallida al terminar, con su mensaje.",
     "src-tauri/src/db/lenses.rs::a_row_reextract_after_the_run_ended_starts_a_new_run": "Comprueba que re-extraer una fila tras acabar la ejecución abre una nueva de una fila.",
     "src-tauri/src/db/lenses.rs::a_row_reextract_does_not_join_a_running_backfill": "Comprueba que re-extraer una fila no se suma a un reproceso completo en marcha.",
-    "src-tauri/src/services/lenses/runner.rs::row_reextracts_clicked_together_count_in_one_run": "Comprueba que dos filas re-extraídas seguidas cuentan en una sola ejecución: 1/2 y luego completa."
+    "src-tauri/src/services/lenses/runner.rs::row_reextracts_clicked_together_count_in_one_run": "Comprueba que dos filas re-extraídas seguidas cuentan en una sola ejecución: 1/2 y luego completa.",
+    "src-tauri/src/db/lenses.rs::the_table_column_filters_narrow_the_chart": "Comprueba que la gráfica cuenta solo las filas que dejan los filtros de columna de la tabla.",
+    "src-tauri/src/db/lenses.rs::the_chart_filter_and_the_table_filters_both_apply": "Comprueba que el filtro propio de la gráfica y los filtros de la tabla se aplican a la vez."
   },
   "vitest": {
     "src/components/Lenses/lensChart.test.ts::draws every month between the first and the last with rows, empty months at zero": "Comprueba que el gráfico dibuja todos los meses entre el primero y el último con filas, los vacíos a cero.",
@@ -72,6 +74,10 @@
     "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu applies what is ticked when a click outside closes the menu": "Comprueba que cerrar el filtro con un clic fuera aplica los valores marcados.",
     "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu applies what is ticked when the funnel closes the menu": "Comprueba que cerrar el filtro con el embudo aplica los valores marcados.",
     "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu applies nothing when the menu closes with the filter unchanged": "Comprueba que cerrar el filtro sin cambios no vuelve a aplicarlo.",
-    "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu Escape closes without applying": "Comprueba que Escape cierra el filtro sin aplicar los cambios."
+    "src/components/Lenses/LensColumnFilterMenu.test.tsx::LensColumnFilterMenu Escape closes without applying": "Comprueba que Escape cierra el filtro sin aplicar los cambios.",
+    "src/components/Lenses/LensChartPanel.test.tsx::LensChartPanel draws only the rows the table's column filters keep": "Comprueba que el panel pide la gráfica con los filtros de columna de la tabla.",
+    "src/components/Lenses/LensTable.selection.test.tsx::LensTable row selection opens the email of the row whose subject is clicked": "Comprueba que pulsar el asunto de una fila abre su email.",
+    "src/components/Lenses/LensTable.selection.test.tsx::LensTable row selection marks the row whose email is open": "Comprueba que la fila cuyo email está abierto queda marcada.",
+    "src/lib/viewNavigation.test.ts::planViewChange closes the open email when switching to Lenses, whose pane shows only a row the user opens": "Comprueba que entrar en Lentes cierra el email abierto en otra vista."
   }
 }

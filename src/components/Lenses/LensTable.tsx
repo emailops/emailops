@@ -303,6 +303,8 @@ interface LensTableRowProps {
   /** Showing excluded rows: the row action puts a row back instead of removing it. */
   isExcludedView: boolean;
   onOpenRow: (row: LensRow) => void;
+  /** The row's email is open in the reading pane. */
+  selected: boolean;
 }
 
 function LensTableRow({
@@ -314,11 +316,15 @@ function LensTableRow({
   onInclude,
   isExcludedView,
   onOpenRow,
+  selected,
 }: LensTableRowProps) {
   const { t } = useTranslation(['lenses']);
   const fmt = useFormatters();
   return (
-    <tr className="group border-b border-gray-200 hover:bg-gray-50">
+    <tr
+      aria-selected={selected}
+      className={`group border-b border-gray-200 ${selected ? 'bg-blue-50' : 'hover:bg-gray-50'}`}
+    >
       <td className="px-3 py-2 align-top whitespace-nowrap text-gray-800">
         {fmt.date(row.emailTimestamp, EMAIL_DATE_OPTIONS)}
       </td>
@@ -396,6 +402,8 @@ export interface LensTableProps {
   /** Showing excluded rows: the row action puts a row back instead of removing it. */
   isExcludedView: boolean;
   onOpenRow: (row: LensRow) => void;
+  /** The email open in the reading pane; its row is marked. */
+  selectedEmailId: string | null;
   groupBy?: string | null;
   /** Lens the rows belong to — the column filter asks the backend for values. */
   lensId: string;
@@ -414,6 +422,7 @@ export function LensTable({
   onInclude,
   isExcludedView,
   onOpenRow,
+  selectedEmailId,
   groupBy,
   lensId,
   columnFilters,
@@ -543,6 +552,7 @@ export function LensTable({
                     onInclude={onInclude}
                     isExcludedView={isExcludedView}
                     onOpenRow={onOpenRow}
+                    selected={row.emailId === selectedEmailId}
                   />
                 ))}
               </Fragment>
@@ -558,6 +568,7 @@ export function LensTable({
                 onInclude={onInclude}
                 isExcludedView={isExcludedView}
                 onOpenRow={onOpenRow}
+                selected={row.emailId === selectedEmailId}
               />
             ))}
       </tbody>
