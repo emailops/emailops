@@ -77,7 +77,9 @@ export function LensChartBars({ bars, series, period, formatValue, ariaLabel }: 
                 <div
                   key={currency ?? 'value'}
                   data-testid="lens-chart-bar"
-                  className="flex h-full min-w-0 flex-1 items-end justify-center"
+                  // Several currencies sit together as one group; a single
+                  // series keeps the whole column as its hover target.
+                  className={`flex h-full min-w-0 flex-1 items-end justify-center ${series.length > 1 ? 'max-w-10' : ''}`}
                   title={`${label(b.period)}: ${formatValue(value, currency)}`}
                   onMouseEnter={() => setHovered({ bar: i, series: j })}
                 >
@@ -89,12 +91,14 @@ export function LensChartBars({ bars, series, period, formatValue, ariaLabel }: 
                     // At least 1% so a small non-zero value stays visible next to a large one.
                     style={{ height: value > 0 && max > 0 ? `${Math.max(1, (value / max) * 100)}%` : 0 }}
                   >
+                    {/* Several currencies: the figure alone fits over a bar of the
+                        group; the legend, the colour and the hover name the currency. */}
                     {showTotals && (
                       <span
                         data-testid="lens-chart-bar-total"
                         className="absolute bottom-full left-1/2 mb-0.5 -translate-x-1/2 whitespace-nowrap text-[10px] tabular-nums text-gray-600"
                       >
-                        {value > 0 ? formatValue(value, currency) : ''}
+                        {value > 0 ? formatValue(value, series.length > 1 ? null : currency) : ''}
                       </span>
                     )}
                   </div>

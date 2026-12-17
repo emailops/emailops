@@ -61,7 +61,7 @@ describe('LensChartBars', () => {
     expect(totals()).toEqual([]);
   });
 
-  it('draws one bar per currency side by side in each period, each with its own total', () => {
+  it('draws one bar per currency side by side in each period, each with its own figure', () => {
     render(
       [
         { period: '2026-11-01', values: [10, 20], rows: [1, 2] },
@@ -71,7 +71,12 @@ describe('LensChartBars', () => {
     );
 
     expect(container.querySelectorAll('[data-testid="lens-chart-bar"]')).toHaveLength(4);
-    expect(totals()).toEqual(['v10 EUR', 'v20 USD', '', 'v5 USD']);
+    // The legend names the currency; the figure alone fits over a bar of the group.
+    expect(totals()).toEqual(['v10', 'v20', '', 'v5']);
+    const titles = [...container.querySelectorAll('[data-testid="lens-chart-bar"]')].map((e) =>
+      e.getAttribute('title'),
+    );
+    expect(titles[1]).toMatch(/: v20 USD$/);
   });
 
   it('names each currency in a legend beside its colour', () => {
