@@ -169,10 +169,12 @@
         "llmCall": "LLM-Aufruf"
       },
       "step": {
+        "queryRewrite": "Anfrage umschreiben",
         "embedding": "Embedding",
         "vectorSearch": "Vektorsuche",
         "ftsSearch": "FTS-Suche",
         "fetchMetadata": "Metadaten abrufen",
+        "rerank": "Neubewertung",
         "threadExpansion": "Thread-Erweiterung",
         "helpDocs": "EmailOps-Hilfe",
         "rag": "RAG-Abruf",
@@ -180,6 +182,7 @@
       },
       "noCalls": "keine Aufrufe",
       "fallbackSkipped": "Fallback (übersprungen)",
+      "rerankTimedOut": "Zeitüberschreitung (Basisreihenfolge)",
       "categories": "Kategorien",
       "hits": "{{n}} Treffer",
       "fused": "{{n}} fusioniert",

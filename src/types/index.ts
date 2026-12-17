@@ -923,10 +923,13 @@ export interface RetrievalTrace {
   /** Candidates collapsed away by thread-dedup. */
   threadDedupCollapsed?: number;
   /** Sub-step timings (ms). Undefined when the step didn't run. */
+  queryRewriteMs?: number | null;
   embeddingMs?: number | null;
   vecSearchMs?: number | null;
   ftsSearchMs?: number;
   fetchMs?: number;
+  rerankMs?: number | null;
+  rerankTimedOut?: boolean;
   expansionMs?: number;
 }
 

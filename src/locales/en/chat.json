@@ -169,10 +169,12 @@
         "llmCall": "LLM call"
       },
       "step": {
+        "queryRewrite": "Query rewrite",
         "embedding": "Embedding",
         "vectorSearch": "Vector search",
         "ftsSearch": "FTS search",
         "fetchMetadata": "Fetch metadata",
+        "rerank": "Reranking",
         "threadExpansion": "Thread expansion",
         "helpDocs": "EmailOps help",
         "rag": "RAG retrieval",
@@ -180,6 +182,7 @@
       },
       "noCalls": "no calls",
       "fallbackSkipped": "fallback (skipped)",
+      "rerankTimedOut": "timed out (kept baseline order)",
       "categories": "categories",
       "hits": "{{n}} hits",
       "fused": "{{n}} fused",

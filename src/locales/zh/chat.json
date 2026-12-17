@@ -169,10 +169,12 @@
         "llmCall": "LLM 调用"
       },
       "step": {
+        "queryRewrite": "查询重写",
         "embedding": "Embedding",
         "vectorSearch": "向量搜索",
         "ftsSearch": "全文搜索",
         "fetchMetadata": "获取元数据",
+        "rerank": "结果重排",
         "threadExpansion": "会话扩展",
         "helpDocs": "EmailOps 帮助",
         "rag": "RAG 检索",
@@ -180,6 +182,7 @@
       },
       "noCalls": "无调用",
       "fallbackSkipped": "降级（已跳过）",
+      "rerankTimedOut": "已超时（保留默认排序）",
       "categories": "分类",
       "hits": "{{n}} 条命中",
       "fused": "{{n}} 条合并",

@@ -645,6 +645,9 @@ pub struct FakeAiProvider {
     /// `chat_stream_with_tools` streams a reply's content even when it carries
     /// tool calls, as Ollama and OpenRouter do.
     streams_prose_before_tool_calls: bool,
+    /// Optional `eval_count` returned by `chat_stream_with_tools` and
+    /// `chat_stream` so token-aggregation tests can assert on persisted counts.
+    chat_eval_count: Option<u32>,
 }
 
 impl FakeAiProvider {
@@ -683,7 +686,14 @@ impl FakeAiProvider {
             embed_batch_sizes: RwLock::new(Vec::new()),
             prewarm_calls: RwLock::new(Vec::new()),
             streams_prose_before_tool_calls: false,
+            chat_eval_count: None,
         }
+    }
+
+    /// Report `tokens` as `eval_count` on every streamed chat / tool round.
+    pub fn with_chat_eval_count(mut self, tokens: u32) -> Self {
+        self.chat_eval_count = Some(tokens);
+        self
     }
 
     /// Stream a queued reply's content through `on_token` even when the reply
@@ -1086,7 +1096,7 @@ impl AIProvider for FakeAiProvider {
         let _ = on_token(resp.content.clone());
         Ok(ChatStreamResult {
             content: resp.content,
-            eval_count: None,
+            eval_count: self.chat_eval_count,
             prompt_eval_count: None,
             prefill_ms: None,
             cached_prompt_tokens: None,
@@ -1114,7 +1124,7 @@ impl AIProvider for FakeAiProvider {
         }
         Ok(ToolStreamResult {
             message,
-            eval_count: None,
+            eval_count: self.chat_eval_count,
             prompt_eval_count: None,
             prefill_ms: None,
             cached_prompt_tokens: None,

@@ -258,6 +258,9 @@ function RetrievalBreakdown({ trace }: { trace: ChatTrace }) {
   }
 
   const steps: { key: string; label: string; ms?: number | null; detail?: string; note?: string }[] = [];
+  if (r.queryRewriteMs != null && r.queryRewriteMs > 0) {
+    steps.push({ key: 'queryRewrite', label: t('chat:reasoning.trace.step.queryRewrite'), ms: r.queryRewriteMs });
+  }
   if (r.embeddingMs != null) {
     steps.push({ key: 'embedding', label: t('chat:reasoning.trace.step.embedding'), ms: r.embeddingMs });
   }
@@ -283,6 +286,14 @@ function RetrievalBreakdown({ trace }: { trace: ChatTrace }) {
   });
   if (r.fetchMs != null && r.fetchMs > 0) {
     steps.push({ key: 'fetchMetadata', label: t('chat:reasoning.trace.step.fetchMetadata'), ms: r.fetchMs });
+  }
+  if ((r.rerankMs != null && r.rerankMs > 0) || r.rerankTimedOut) {
+    steps.push({
+      key: 'rerank',
+      label: t('chat:reasoning.trace.step.rerank'),
+      ms: r.rerankMs,
+      note: r.rerankTimedOut ? t('chat:reasoning.trace.rerankTimedOut') : undefined,
+    });
   }
   if (r.expansionMs != null && r.expansionMs > 0) {
     steps.push({ key: 'threadExpansion', label: t('chat:reasoning.trace.step.threadExpansion'), ms: r.expansionMs });
