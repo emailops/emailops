@@ -79,6 +79,7 @@ describe('deleteThreadMessage', () => {
       selectedEmail: m3,
       totalCount: 1,
       listScope: 'inbox',
+      pendingMessageRemovals: new Set(),
     });
   });
   afterEach(() => vi.useRealTimers());
@@ -112,6 +113,7 @@ describe('deleteThreadMessage', () => {
   });
 
   it('sends it to the Trash once the window closes, then refreshes the conversation and the list', async () => {
+    vi.mocked(api.getThread).mockResolvedValue([m1, m3]);
     const tick = useEmailStore.getState().sentRefreshTick;
     const done = useEmailStore.getState().deleteThreadMessage(m2);
     await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
@@ -120,9 +122,49 @@ describe('deleteThreadMessage', () => {
     expect(api.deleteEmail).toHaveBeenCalledTimes(1);
     expect(api.deleteEmail).toHaveBeenCalledWith('acc', 'm2');
     expect(api.getThread).toHaveBeenCalledWith('acc', 't1');
+    expect(useEmailStore.getState().threadEmails.map((e) => e.id)).toEqual(['m1', 'm3']);
     expect(useEmailStore.getState().sentRefreshTick).toBe(tick + 1);
-    expect(pending()).toEqual([]);
     expect(useToastStore.getState().toasts).toEqual([]);
+  });
+
+  it('keeps a deleted message hidden when an Undo of the conversation brings old rows back', async () => {
+    // Deleting the conversation commits the message delete at once; its Undo
+    // restores the conversation as it was before, the deleted message with it.
+    const first = useEmailStore.getState().deleteThreadMessage(m1);
+    const second = useEmailStore.getState().deleteThreads([{ accountId: 'acc', threadId: 't1' }]);
+    await first;
+    expect(api.deleteEmail).toHaveBeenCalledWith('acc', 'm1');
+
+    useToastStore.getState().toasts.slice(-1)[0]?.onAction?.();
+    await second;
+
+    const state = useEmailStore.getState();
+    expect(withoutPendingMessages(state.threadEmails, state.pendingMessageRemovals).map((e) => e.id)).toEqual([
+      'm2',
+      'm3',
+    ]);
+  });
+
+  it('keeps a deleted message hidden when the conversation cannot be read again', async () => {
+    vi.mocked(api.getThread).mockRejectedValue(new Error('offline'));
+    const done = useEmailStore.getState().deleteThreadMessage(m2);
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    await done;
+
+    const state = useEmailStore.getState();
+    expect(withoutPendingMessages(state.threadEmails, state.pendingMessageRemovals).map((e) => e.id)).toEqual([
+      'm1',
+      'm3',
+    ]);
+  });
+
+  it('clears the selection when no message of the conversation is left', async () => {
+    vi.mocked(api.getThread).mockResolvedValue([]);
+    const done = useEmailStore.getState().deleteThreadMessage(m3);
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS);
+    await done;
+
+    expect(useEmailStore.getState().selectedEmail).toBeNull();
   });
 
   it('moves the selection to the latest message left when the selected one was deleted', async () => {
@@ -167,7 +209,6 @@ describe('deleteThreadMessage', () => {
 
     expect(api.deleteEmail).toHaveBeenCalledWith('acc', 'm2');
     expect(useToastStore.getState().toasts).toEqual([]);
-    expect(pending()).toEqual([]);
   });
 
   it('is committed by the next archive or delete', async () => {

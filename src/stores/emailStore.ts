@@ -619,9 +619,11 @@ interface EmailStore {
   snoozeThreads: (threads: ThreadRef[], until: number) => Promise<void>;
   /** Bring snoozed conversations back to the inbox now. */
   unsnoozeThreads: (threads: ThreadRef[]) => Promise<void>;
-  /** Messages deleted one by one (from a message's own ⋮ menu) still inside
-   *  their undo window: the conversation view hides them meanwhile
-   *  (`withoutPendingMessages`), whatever a refresh brings. */
+  /** Messages deleted one by one (from a message's own ⋮ menu): inside their
+   *  undo window, or deleted for good. The conversation view hides them
+   *  (`withoutPendingMessages`) whatever a refresh, or an Undo of the whole
+   *  conversation restoring older rows, brings back. Undo or a refusal takes
+   *  one out again. */
   pendingMessageRemovals: ReadonlySet<string>;
   /**
    * Delete one message of a conversation, through the same undo window as
@@ -1399,13 +1401,17 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
           return;
         }
       }
+      // It stays hidden: deleted now, though a snapshot taken before (an
+      // Undo of the whole conversation) or a failed refresh still holds it.
       await get().refreshThread(email.accountId, email.threadId);
-      setPending(false);
       // The list row may have been this message: refetch the list, and keep
       // the conversation selected through its latest remaining message.
       set((state) =>
         state.selectedEmail?.id === email.id
-          ? { selectedEmail: state.threadEmails[state.threadEmails.length - 1] ?? state.selectedEmail }
+          ? {
+              selectedEmail:
+                withoutPendingMessages(state.threadEmails, state.pendingMessageRemovals).slice(-1)[0] ?? null,
+            }
           : {},
       );
       get().bumpSentRefresh();
@@ -1534,8 +1540,7 @@ export function withoutPendingRemovals(emails: Email[], pending: ReadonlySet<str
   return pending.size === 0 ? emails : emails.filter((e) => !pending.has(keyOf(e)));
 }
 
-/** Pure: hide the messages deleted one by one that are still inside their
- *  undo window (`pendingMessageRemovals`). */
+/** Pure: hide the messages deleted one by one (`pendingMessageRemovals`). */
 export function withoutPendingMessages(emails: Email[], pending: ReadonlySet<string>): Email[] {
   return pending.size === 0 ? emails : emails.filter((e) => !pending.has(e.id));
 }
