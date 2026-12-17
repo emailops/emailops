@@ -431,13 +431,30 @@ export const useChatStore = create<ChatStore>((set, get) => {
       // is available for the UI to render as a context card.
       const messages = await api.getChatMessages(accountId, conv.id);
       dropPendingResearch();
-      set((s) => ({
-        ...leaveOpenConversation(s),
-        conversations: [conv, ...s.conversations],
-        activeConversationId: conv.id,
-        messages,
-        focusInputPending: true,
-      }));
+      const switchedAccount = get().currentAccountId !== accountId;
+      set((s) => {
+        const remembered = { ...s.lastConversationByAccount };
+        if (s.currentAccountId && s.currentAccountId !== accountId && s.activeConversationId) {
+          remembered[s.currentAccountId] = s.activeConversationId;
+        }
+        remembered[accountId] = conv.id;
+        return {
+          ...leaveOpenConversation(s),
+          // Align currentAccountId before ChatView mounts: otherwise ChatView's
+          // mount effect sees currentAccountId !== accountId, calls
+          // selectAccount(accountId), and wipes this thread-bound conversation
+          // with selectConversation(null) before the user sends.
+          currentAccountId: accountId,
+          lastConversationByAccount: remembered,
+          conversations: switchedAccount ? [conv] : [conv, ...s.conversations.filter((c) => c.id !== conv.id)],
+          activeConversationId: conv.id,
+          messages,
+          focusInputPending: true,
+        };
+      });
+      if (switchedAccount) {
+        void get().fetchConversations(accountId);
+      }
       return conv.id;
     },
 
