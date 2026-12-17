@@ -5452,3 +5452,54 @@ in Chinese). Declining the PR (drops a finished translation for small upkeep). `
 code (special case in i18next, `Intl` and `from_pref`; `zh-Hant` can be added beside `zh`
 later). Mapping Traditional locales to Simplified (imposes a script the user did not choose).
 Pushing to the contributor's fork (force-push over a branch 458 commits behind).
+
+## 2026-12-16 — Lens charts aggregate in SQL and follow the table's filters
+
+**Decision:** A Lens can carry one bar chart, saved in `lenses.chart_json`: count the rows or sum
+a number/currency column, per week, month (default) or year of the email's local date, with an
+optional filter of its own that keeps the rows where a column has one of the ticked values. The backend aggregates over every visible row with
+the same definition the table uses (`visible_rows_cte`: status ok, mail not deleted, one row per
+unique-key value — the most recent email's), narrowed by the column filters the table has at that
+moment, which the client sends, and by the chart's own filter on top. Deduplication comes before
+every filter, in the table, the chart and the filter's value list alike (decided 17/12/2026, after
+review): filtering first let an invoice's older "unpaid" reminder stand for the invoice once its
+receipt said "paid". The chart command reads the
+saved chart rather than taking it from the client. A currency sum never adds up different
+currencies: each of the (at most three) currencies with the most rows gets its own series, drawn
+as grouped bars side by side on one axis, in fixed colours (alphabetical by code) with a legend
+and a total each; rows in further currencies, and rows without a currency when some row has one,
+are left out and named under the chart. With a unique key the chart counts one row per value, like the table; counting
+every email is left for later. A Number or Currency cell counts only when it holds a number or
+plain numeric text: "N/A" or "1,250" is skipped rather than read as 0 or 1 (table sorting reads
+the same value). A period whose sum is negative hangs below a zero line. Rows dated where SQLite's
+`date()` names no day are left out, and the bars are laid out back from the newest period, so one
+bad date never hides the recent ones.
+**Context:** The table loads at most 1000 rows, so totals computed in the frontend would be
+partial on large Lenses. Amounts in different currencies have no common unit. A unique key exists
+so an invoice and its reminders are not counted twice.
+**Rejected:** Aggregating the loaded rows in TypeScript (partial totals). Returning every
+(date, value) point and grouping in TypeScript (`'localtime'` already gives the user's zone; it
+would duplicate the visible-rows rule). Storing the chart in `user_preferences` or `schema_json`
+(delete/duplicate need extra code; a schema change re-extracts every row). A chart that ignores
+the table's column filters (first version; on 17/12/2026 the developer asked for the bars to show
+only the rows left after filtering). Drawing only the currency with the most rows (first version:
+it hid every other currency behind a note), a currency picker, one small chart per currency, and
+converting to one currency (needs exchange rates from an outside service) — on 17/12/2026 the
+developer chose grouped bars. Stacking the currencies (would read as their sum). A chart library (new dependency for one
+series). Counting every email under a unique key (double counts invoices with reminders).
+
+## 2026-12-16 — Lenses read the PDFs an email carries
+
+**Decision:** The Lens extractor reads the text of each PDF attached to the email that this
+machine already holds (the downloaded file, the bytes stored in the row for IMAP, or the copy an
+attachment rule saved for the same email and file name), after the
+body and under an `[Attachment: <name>]` line, inside the same untrusted-email frame. The body
+and the PDFs share the existing `lenses.max_body_chars` budget fairly: each part gets an equal
+share and a short part leaves the rest to the others, each keeping its head. A PDF without
+readable text is skipped and the body is still read.
+**Context:** Billing emails often only say "your invoice is attached"; the amount, number and dates
+are in the PDF, so a required amount column came back empty on every row.
+**Rejected:** Fetching attachments from the provider during extraction (one request per email on a
+backfill, and it fails offline). A separate budget for attachments (a bigger prompt on small
+context windows). A per-Lens switch (no case yet where reading the invoice hurts). Word documents
+(not asked for yet; `docx_text` can be added the same way).

@@ -4,6 +4,7 @@ import {
   isEmailListView,
   planAccountSwitchView,
   planViewChange,
+  showsReadingPane,
   viewModeToMailbox,
 } from './viewNavigation';
 
@@ -37,6 +38,22 @@ describe('isEmailListView', () => {
   });
 });
 
+describe('showsReadingPane', () => {
+  it('is true for the mail lists and the views that open an email beside them', () => {
+    expect(['inbox', 'sent', 'folder:Work', 'tagboard', 'lenses'].map((m) => showsReadingPane(m as never))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it('is false for views without a reading pane', () => {
+    expect(showsReadingPane('chat' as never)).toBe(false);
+  });
+});
+
 describe('planViewChange', () => {
   it('resets inbox filters when switching to any mailbox-backed view', () => {
     // Smart filters and search always query `mailbox IN ('inbox','sent')` and
@@ -54,6 +71,11 @@ describe('planViewChange', () => {
     expect(planViewChange('contacts', 'split').resetInboxFilters).toBe(false);
     expect(planViewChange('chat', 'split').resetInboxFilters).toBe(false);
     expect(planViewChange('dashboard', 'split').resetInboxFilters).toBe(false);
+  });
+
+  it('closes the open email when switching to Lenses, whose pane shows only a row the user opens', () => {
+    expect(planViewChange('lenses', 'split').closeOpenEmail).toBe(true);
+    expect(planViewChange('tagboard', 'split').closeOpenEmail).toBe(false);
   });
 
   it('closes the open email when switching views in full-width layout', () => {

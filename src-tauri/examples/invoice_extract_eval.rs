@@ -157,6 +157,7 @@ async fn run(args: Args, prod_db: PathBuf, db_mode: EvalDbMode, out_dir: PathBuf
         sort_order: 0,
         created_at: now,
         updated_at: now,
+        chart: None,
     };
 
     eprintln!(

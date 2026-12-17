@@ -77,4 +77,40 @@ describe('LensColumnFilterMenu', () => {
     await act(async () => button('lenses:table.filter.clear').click());
     expect(onApply).toHaveBeenCalledWith(null);
   });
+
+  it('applies what is ticked when a click outside closes the menu', async () => {
+    const onApply = await openMenu();
+    act(() => checkbox('Globex')?.click());
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(onApply).toHaveBeenCalledWith({ key: 'vendor', values: ['Acme'], includeEmpty: true });
+    expect(checkbox('Acme')).toBeUndefined();
+  });
+
+  it('applies what is ticked when the funnel closes the menu', async () => {
+    const onApply = await openMenu();
+    act(() => checkbox('Globex')?.click());
+    const toggle = container.querySelector('button[aria-label="lenses:table.filter.button"]') as HTMLButtonElement;
+    act(() => toggle.click());
+    expect(onApply).toHaveBeenCalledWith({ key: 'vendor', values: ['Acme'], includeEmpty: true });
+  });
+
+  it('applies nothing when the menu closes with the filter unchanged', async () => {
+    const onApply = await openMenu(vi.fn(), { key: 'vendor', values: ['Acme'], includeEmpty: false });
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it('Escape closes without applying', async () => {
+    const onApply = await openMenu();
+    act(() => checkbox('Globex')?.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(onApply).not.toHaveBeenCalled();
+    expect(checkbox('Acme')).toBeUndefined();
+  });
 });

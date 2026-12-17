@@ -130,6 +130,7 @@
     "aiDraft": "AI Draft",
     "aiDraftTitle": "Generate a reply with AI (uses Reply All recipients)",
     "openInNewTab": "Open in new tab",
+    "openInInbox": "Open in the inbox",
     "deleteThread": "Delete thread",
     "closeTab": "Close tab",
     "trustSender": "Always trust this sender",

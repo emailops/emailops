@@ -61,7 +61,6 @@ import { ShortcutHelpModal } from '@/components/common/ShortcutHelpModal';
 import { AttachmentLightbox } from '@/components/EmailView/AttachmentLightbox';
 import { EmailActionsMenu } from '@/components/Inbox/EmailActionsMenu';
 import { SnoozeMenuButton } from '@/components/Inbox/SnoozePicker';
-import { LensRowDrawer } from '@/components/Lenses/LensRowDrawer';
 import { OnboardingWizard } from '@/components/Onboarding/OnboardingWizard';
 import { SettingsDialog } from '@/components/Settings/SettingsDialog';
 import { AccountSettingsDialog } from '@/components/Sidebar/AccountSettingsDialog';
@@ -242,28 +241,6 @@ const OVERLAYS: OverlayCase[] = [
         initialStep="account"
         setupError={null}
         onRetrySetup={noop}
-      />
-    ),
-  },
-  {
-    name: 'lens row drawer',
-    render: () => (
-      <LensRowDrawer
-        row={{
-          lensId: 'l1',
-          emailId: 'e1',
-          accountId: 'a1',
-          emailSubject: 'Invoice',
-          emailSender: 'ana@example.com',
-          emailTimestamp: 1_700_000_000,
-          data: {},
-          hasOverrides: false,
-          promptVersion: 1,
-          status: 'done',
-          errorMessage: null,
-          extractedAt: 1_700_000_000,
-        }}
-        onClose={noop}
       />
     ),
   },

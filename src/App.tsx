@@ -85,6 +85,7 @@ import {
   isEmailListView,
   planAccountSwitchView,
   planViewChange,
+  showsReadingPane,
   viewModeToMailbox,
 } from '@/lib/viewNavigation';
 import {
@@ -144,6 +145,7 @@ import type {
   Email,
   EmailCategory,
   InboxLayout,
+  LensRow,
 } from '@/types';
 
 /** At most one list refetch per window while sync batches stream in; the
@@ -914,7 +916,7 @@ function AppInner() {
   }, []);
   const listView = isEmailListView(viewMode);
   const conversationShown =
-    (listView || viewMode === 'tagboard') && (activeTab ? activeTab.type === 'thread' : selectedEmail !== null);
+    showsReadingPane(viewMode) && (activeTab ? activeTab.type === 'thread' : selectedEmail !== null);
   useGlobalShortcuts({
     listView,
     layout: inboxLayout,
@@ -1498,7 +1500,36 @@ function AppInner() {
     [handleApplySearch, selectEmail, setActiveTab, setSelectedCategories],
   );
 
+  // A Lens row opens its email in the reading pane beside the table, the
+  // same pane the inbox and the Tag Board use (attachments included).
+  const handleOpenLensRow = useCallback(
+    async (row: LensRow) => {
+      try {
+        const email = await api.getEmailById(row.accountId, row.emailId);
+        setActiveTab(null);
+        await selectEmail(email);
+      } catch (err) {
+        addLog('error', 'system', `Could not open the email of the Lens row: ${errorText(err)}`);
+      }
+    },
+    [addLog, selectEmail, setActiveTab],
+  );
+
+  // Expand from a Lens: the inbox's own reader takes the open email. The
+  // inbox filters reset as on any switch to the inbox, but unlike the sidebar
+  // switch the email stays open, also in the full-width layout.
   const navigateToEmail = useEmailStore((s) => s.navigateToEmail);
+  // The email may live in another account, folder or category than the inbox
+  // last shown (a Lens spans them): open the list it is in, as the
+  // Attachments view does.
+  const handleExpandToInbox = useCallback(() => {
+    if (!selectedEmail) return;
+    clearSearchQuery();
+    clearActiveFilter();
+    setViewMode('inbox');
+    void navigateToEmail(selectedEmail.accountId, selectedEmail.id);
+  }, [selectedEmail, clearSearchQuery, clearActiveFilter, navigateToEmail]);
+
   const handleViewAttachmentEmail = useCallback(
     async (accountId: string, emailId: string) => {
       // The email lives in the attachment's own account, which in "All
@@ -1669,6 +1700,30 @@ function AppInner() {
     columnSpace,
   );
 
+  // Reading pane beside a list that is not the inbox (Tag Board, Lenses).
+  // Shrinkable on purpose: with the chat panel also docked, a
+  // `flex-shrink-0` pane would squeeze the list to nothing. The floor keeps
+  // the pane itself usable.
+  const sideReadingPane = (selectedEmail || activeTab) && (
+    <ReadingPane
+      threadEmails={threadEmails}
+      isLoading={isLoadingThread}
+      selectedEmail={selectedEmail}
+      tabs={tabs}
+      activeTabId={activeTabId}
+      activeTab={activeTab}
+      accounts={accounts}
+      activeAccountId={queryAccountId}
+      onSelectMainTab={() => setActiveTab(null)}
+      onSelectTab={setActiveTab}
+      onCloseTab={closeTab}
+      onCloseMain={() => void selectEmail(null)}
+      onExpand={viewMode === 'lenses' ? handleExpandToInbox : undefined}
+      onChatAboutThread={aiEnabled ? handleChatAboutThread : undefined}
+      className="flex w-[42%] min-w-[20rem] max-w-[46rem] flex-col border-l border-gray-200 overflow-hidden"
+    />
+  );
+
   return (
     <div className="flex flex-col h-screen bg-gray-50">
       {onboardingCompleted === false && (
@@ -1743,7 +1798,7 @@ function AppInner() {
             // Lenses view picks it up (it already subscribes to activeLensId),
             // then switch the view mode.
             void useLensStore.getState().selectLens(lensId);
-            setViewMode('lenses');
+            handleSetViewMode('lenses');
           }}
           width={columns.sidebar}
         />
@@ -1845,11 +1900,16 @@ function AppInner() {
               <DocumentsView accountId={effectiveAccountId} />
             </div>
           ) : viewMode === 'lenses' && lensesEnabled ? (
-            <LensesView
-              onCreateWithChat={(prompt) => {
-                void handleNewChat().then(() => useChatStore.getState().prefillInput(prompt));
-              }}
-            />
+            <>
+              <LensesView
+                onCreateWithChat={(prompt) => {
+                  void handleNewChat().then(() => useChatStore.getState().prefillInput(prompt));
+                }}
+                onOpenRow={(row) => void handleOpenLensRow(row)}
+                selectedEmailId={selectedEmail?.id ?? null}
+              />
+              {sideReadingPane}
+            </>
           ) : viewMode === 'tagboard' && aiEnabled ? (
             // The board is a list surface like the inbox: it owns the left
             // pane and hands the selected thread to the same EmailView. Both
@@ -1881,27 +1941,7 @@ function AppInner() {
                   onChatAboutThread: aiEnabled ? handleChatAboutThread : undefined,
                 }}
               />
-              {/* Reading pane. Shrinkable on purpose: with the chat panel also
-                  docked, a `flex-shrink-0` pane would squeeze the board to
-                  nothing. The floor keeps the pane itself usable. */}
-              {(selectedEmail || activeTab) && (
-                <ReadingPane
-                  threadEmails={threadEmails}
-                  isLoading={isLoadingThread}
-                  selectedEmail={selectedEmail}
-                  tabs={tabs}
-                  activeTabId={activeTabId}
-                  activeTab={activeTab}
-                  accounts={accounts}
-                  activeAccountId={queryAccountId}
-                  onSelectMainTab={() => setActiveTab(null)}
-                  onSelectTab={setActiveTab}
-                  onCloseTab={closeTab}
-                  onCloseMain={() => void selectEmail(null)}
-                  onChatAboutThread={aiEnabled ? handleChatAboutThread : undefined}
-                  className="flex w-[42%] min-w-[20rem] max-w-[46rem] flex-col border-l border-gray-200 overflow-hidden"
-                />
-              )}
+              {sideReadingPane}
             </>
           ) : viewMode === 'dashboard' ? (
             <Dashboard accounts={accounts} onOpenAccountSettings={(id) => setAccountSettingsAccountId(id)} />

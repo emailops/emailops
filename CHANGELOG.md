@@ -7,8 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Lens charts.** **Chart** in a Lens's header draws a bar chart above the
+  table: one bar per week, month or year, counting the rows or adding up a
+  number or currency column, optionally only the rows where a text or choice
+  column has one of the ticked values (for example, monthly spend on new invoices). It covers
+  every row the table's column filters keep, not only the loaded page, and is
+  saved with the Lens. Amounts in different currencies are never added up:
+  each currency gets its own bars, side by side, up to three.
+- **Lenses read attached PDFs.** A Lens now reads the text of the PDFs an
+  email carries that are already on this computer, so an invoice whose amount
+  is only in the attached PDF fills its amount column. Re-extract a row
+  (**↻**) to read an existing one again.
+- **Indent in the editor.** The compose and reply toolbars have Increase and
+  Decrease indent buttons (⌘] / ⌘[, Ctrl+] / Ctrl+[ elsewhere): a paragraph
+  moves one step from the margin, and a list item nests under the one above.
+
+### Fixed
+
+- **A Lens column filter could show an email a newer one had replaced.** With
+  a unique key, the table keeps the most recent email of each value, but a
+  filter used to pick among all of them first: filtering an invoice Lens on
+  "unpaid" listed an invoice whose latest email said "paid". Filters now apply
+  to the rows the table shows, and the counts in a column filter match them.
+- **A Lens column filter read a cell emptied by hand as its extracted value.**
+  Filtering a column by its values now matches what the table shows: a cell
+  you cleared counts as empty.
+- **Re-extracting several Lens rows showed 0/1 and a still progress bar.**
+  Each row you re-extract now counts in one run, so the header reads 0/3,
+  1/3… and the bar moves as each row finishes.
+- **A Lens column filter lost the unticked values when closed by a click
+  outside.** Clicking outside the filter or on its funnel now applies what is
+  ticked; Escape still cancels.
+
 ### Changed
 
+- **A Lens row opens its email beside the table.** Clicking a row's subject
+  shows the email in the same reading pane as the inbox, attachments
+  included, instead of a preview drawer. **Open in the inbox** moves it to the
+  inbox's reader.
 - **`emailops-cli doctor` shows the database schema version** next to the
   newest migration the CLI ships (`schemaVersion` and `latestMigration` with
   `--json`). When the database is older, doctor warns that a write command

@@ -7,8 +7,9 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::models::error::{AppError, Result};
 use crate::models::lens::{
-    ColumnFilter, ColumnValueCount, CreateLensInput, Lens, LensRow, LensRowsPage, LensRunFailure, LensRunKind,
-    LensSchema, LensScope, LensStatus, LensSummary, SortSpec, UpdateLensInput,
+    ChartAggregate, ChartPeriod, ColumnFilter, ColumnValueCount, CreateLensInput, Lens, LensChart, LensChartBucket,
+    LensColumnType, LensRow, LensRowsPage, LensRunFailure, LensRunKind, LensSchema, LensScope, LensStatus, LensSummary,
+    SortSpec, UpdateLensInput,
 };
 
 use super::Database;
@@ -33,6 +34,11 @@ fn row_to_lens(row: &rusqlite::Row<'_>) -> rusqlite::Result<Lens> {
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e)))?;
     let schema: LensSchema = serde_json::from_str(&schema_json)
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e)))?;
+    let chart: Option<LensChart> = row
+        .get::<_, Option<String>>(15)?
+        .map(|json| serde_json::from_str(&json))
+        .transpose()
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(15, rusqlite::types::Type::Text, Box::new(e)))?;
     Ok(Lens {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -49,11 +55,13 @@ fn row_to_lens(row: &rusqlite::Row<'_>) -> rusqlite::Result<Lens> {
         sort_order: row.get(12)?,
         created_at: row.get(13)?,
         updated_at: row.get(14)?,
+        chart,
     })
 }
 
 const LENS_COLS: &str = "id, name, icon, template_key, account_id, scope_json, schema_json, \
-    prompt_text, prompt_version, model_provider, model_name, is_enabled, sort_order, created_at, updated_at";
+    prompt_text, prompt_version, model_provider, model_name, is_enabled, sort_order, created_at, updated_at, \
+    chart_json";
 
 impl Database {
     // ── Lens CRUD ──────────────────────────────────────────────────────────
@@ -173,10 +181,7 @@ impl Database {
         let tx = conn.transaction()?;
         let existing: Lens = tx
             .query_row(
-                "SELECT id, name, icon, template_key, account_id, scope_json, schema_json, \
-                        prompt_text, prompt_version, model_provider, model_name, \
-                        is_enabled, sort_order, created_at, updated_at \
-                 FROM lenses WHERE id = ?1",
+                &format!("SELECT {LENS_COLS} FROM lenses WHERE id = ?1"),
                 params![lens_id],
                 row_to_lens,
             )
@@ -244,6 +249,34 @@ impl Database {
         tx.commit()?;
         drop(conn);
         self.get_lens(lens_id)
+    }
+
+    /// A copy of the Lens under `new_name`: same scope, columns, prompt, model
+    /// and chart, no rows. A duplicate is always a custom Lens, so the
+    /// template link is cleared. The chart is copied as saved, without a new
+    /// check: the copy has the same columns, so a chart the original can no
+    /// longer draw is reported the same way on both.
+    pub fn duplicate_lens(&self, lens_id: &str, new_name: &str) -> Result<Lens> {
+        let existing = self.get_lens(lens_id)?;
+        let copy = self.create_lens(&CreateLensInput {
+            name: new_name.to_string(),
+            icon: existing.icon,
+            template_key: None,
+            account_id: existing.account_id,
+            scope: existing.scope,
+            schema: existing.schema,
+            prompt_text: existing.prompt_text,
+            model_provider: existing.model_provider,
+            model_name: existing.model_name,
+        })?;
+        if existing.chart.is_none() {
+            return Ok(copy);
+        }
+        self.connection().execute(
+            "UPDATE lenses SET chart_json = (SELECT chart_json FROM lenses WHERE id = ?1) WHERE id = ?2",
+            params![lens_id, copy.id],
+        )?;
+        self.get_lens(&copy.id)
     }
 
     pub fn delete_lens(&self, lens_id: &str) -> Result<()> {
@@ -320,11 +353,7 @@ impl Database {
             .optional()?;
         Ok(
             match schema_json.and_then(|s| serde_json::from_str::<crate::models::lens::LensSchema>(&s).ok()) {
-                Some(schema) => {
-                    let ukey = schema.columns.iter().find(|c| c.is_unique_key).map(|c| c.key.clone());
-                    let cols = schema.columns.into_iter().map(|c| (c.key, c.column_type)).collect();
-                    (ukey, cols)
-                }
+                Some(schema) => schema_cols(schema),
                 None => (None, Vec::new()),
             },
         )
@@ -355,26 +384,29 @@ impl Database {
         self.get_lens_rows_filtered(lens_id, sort, &[], limit, offset)
     }
 
-    /// Distinct values of one column across the Lens's visible (`ok`) rows,
-    /// with their row counts: empty cells first, then values A→Z. Feeds the
-    /// Excel-style column filter. An unknown key yields nothing.
+    /// Distinct values of one column across the Lens's visible rows (as the
+    /// table shows them, one per unique-key value), with their row counts:
+    /// empty cells first, then values A→Z. Feeds the Excel-style column
+    /// filter, so ticking one value keeps exactly its count of rows. An
+    /// unknown key yields nothing.
     pub fn get_lens_column_values(&self, lens_id: &str, key: &str) -> Result<Vec<ColumnValueCount>> {
-        let (_, schema_cols) = self.lens_schema_cols(lens_id)?;
+        let (unique_key, schema_cols) = self.lens_schema_cols(lens_id)?;
         if !schema_cols.iter().any(|(k, _)| k == key) {
             return Ok(Vec::new());
         }
         // `key` is whitelisted against the schema above.
         let value = effective_value_sql(key);
+        let mut binds: Vec<rusqlite::types::Value> = vec![lens_id.to_string().into()];
+        let visible = visible_rows_cte(None, &[], unique_key.as_deref(), &schema_cols, &mut binds)?;
         let sql = format!(
-            "SELECT NULLIF({value}, '') AS v, COUNT(*) FROM lens_rows r \
-             JOIN emails e ON e.id = r.email_id \
-             WHERE r.lens_id = ?1 AND r.status = 'ok' AND e.is_deleted = 0 \
+            "{visible} \
+             SELECT NULLIF({value}, '') AS v, COUNT(*) FROM visible r \
              GROUP BY v ORDER BY v IS NOT NULL, v COLLATE NOCASE"
         );
         let conn = self.reader();
         let mut stmt = conn.prepare(&sql)?;
         let values = stmt
-            .query_map(params![lens_id], |row| {
+            .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
                 Ok(ColumnValueCount {
                     value: row.get(0)?,
                     count: row.get(1)?,
@@ -416,134 +448,153 @@ impl Database {
         // The columns vec is used to whitelist `sort.key` so user-supplied input
         // can't be spliced into the ORDER BY clause, and to pick the right
         // numeric/text comparator for the sort key.
-        use crate::models::lens::LensColumnType;
         let (unique_key, schema_cols) = self.lens_schema_cols(lens_id)?;
 
         // Build the ORDER BY fragment. The column expression is one of:
         //   - `email_timestamp` (default / "emailTimestamp" key)
-        //   - `json_extract(COALESCE(overrides, extracted), '$.<key>')` with an
-        //     optional `CAST(... AS REAL)` so numeric / currency columns sort
-        //     numerically instead of lexicographically ("93.12" vs "217.80").
-        //   - For Currency columns, the path is `$.<key>.amount` (the value is
-        //     stored as `{ amount: number, currency: string }`).
+        //   - the effective value (a hand edit wins over the extracted one),
+        //     as a number for Number / Currency columns (`numeric_value_sql`)
+        //     so "93.12" and "217.80" sort numerically, not lexicographically.
         // Direction is restricted to ASC/DESC (no parameterized direction in SQL).
         // Tiebreak by email_timestamp DESC so equal values are still deterministic.
         let (order_expr, tiebreak): (String, &str) = match sort {
             Some(s) if s.key == "emailTimestamp" || s.key == "email_timestamp" => {
                 let dir = if s.desc { "DESC" } else { "ASC" };
-                (format!("email_timestamp {dir}"), "")
+                (format!("r.email_timestamp {dir}"), "")
             }
             Some(s) => match schema_cols.iter().find(|(k, _)| k == &s.key) {
                 Some((_, col_type)) => {
                     let dir = if s.desc { "DESC" } else { "ASC" };
-                    // COALESCE so an override sorts before the extracted
-                    // value when both exist.
-                    let key = key_literal(&s.key);
-                    let field = match col_type {
-                        LensColumnType::Currency => format!("-> {key} ->> 'amount'"),
-                        _ => format!("->> {key}"),
-                    };
-                    let raw = format!("COALESCE(overrides_json {field}, extracted_json {field})");
                     let comparable = match col_type {
-                        LensColumnType::Number | LensColumnType::Currency => {
-                            format!("CAST({raw} AS REAL)")
+                        LensColumnType::Number | LensColumnType::Currency => numeric_value_sql(&s.key, *col_type),
+                        LensColumnType::Boolean => {
+                            let key = key_literal(&s.key);
+                            format!("CAST(COALESCE(r.overrides_json ->> {key}, r.extracted_json ->> {key}) AS INTEGER)")
                         }
-                        LensColumnType::Boolean => format!("CAST({raw} AS INTEGER)"),
                         // String / Text / Date (ISO 8601) / Enum / Email / Url
                         // all compare correctly as text.
-                        _ => raw,
+                        _ => {
+                            let key = key_literal(&s.key);
+                            format!("COALESCE(r.overrides_json ->> {key}, r.extracted_json ->> {key})")
+                        }
                     };
-                    (format!("{comparable} {dir}"), ", email_timestamp DESC")
+                    (format!("{comparable} {dir}"), ", r.email_timestamp DESC")
                 }
-                None => ("email_timestamp DESC".to_string(), ""),
+                None => ("r.email_timestamp DESC".to_string(), ""),
             },
-            None => ("email_timestamp DESC".to_string(), ""),
+            None => ("r.email_timestamp DESC".to_string(), ""),
         };
 
         let conn = self.reader();
         let limit = limit.clamp(1, 1000);
 
-        // Fixed binds first (?1 lens, ?2 limit, ?3 offset, and ?4 the
-        // unique-key column name when there is one), then one per filter value.
+        // ?1 lens, ?2 limit, ?3 offset; the CTE appends its own parameters.
         let mut binds: Vec<rusqlite::types::Value> =
             vec![lens_id.to_string().into(), limit.into(), offset.max(0).into()];
-        if let Some(key) = &unique_key {
-            binds.push(key.clone().into());
-        }
-        let mut filter_sql = String::new();
-        if let Some(acct) = account_id {
-            binds.push(acct.to_string().into());
-            filter_sql.push_str(&format!(" AND r.account_id = ?{}", binds.len()));
-        }
-        for f in filters.iter().filter(|f| schema_cols.iter().any(|(k, _)| k == &f.key)) {
-            // `f.key` is whitelisted against the schema above.
-            let value = effective_value_sql(&f.key);
-            let mut alternatives: Vec<String> = Vec::new();
-            if !f.values.is_empty() {
-                // Pass filter values as a single JSON array parameter via
-                // `json_each` so arbitrarily large column selections never hit
-                // SQLite's parameter limit.
-                let values_json = serde_json::to_string(&f.values)?;
-                binds.push(values_json.into());
-                alternatives.push(format!("{value} IN (SELECT value FROM json_each(?{}))", binds.len()));
-            }
-            if f.include_empty {
-                alternatives.push(format!("NULLIF({value}, '') IS NULL"));
-            }
-            if alternatives.is_empty() {
-                // Nothing ticked: like Excel, the column hides every row.
-                alternatives.push("0".into());
-            }
-            filter_sql.push_str(&format!(" AND ({})", alternatives.join(" OR ")));
-        }
-
-        let rows: Vec<LensRow> = if unique_key.is_some() {
-            // Deduplicate by unique-key column value using ROW_NUMBER().
-            // COALESCE(NULLIF(..., ''), email_id) keeps null/empty values as
-            // separate rows rather than collapsing them all into one.
-            let sql = format!(
-                "WITH ranked AS ( \
-                   SELECT r.lens_id, r.email_id, r.account_id, r.extracted_json, r.overrides_json, \
-                          r.prompt_version, r.email_timestamp, r.extracted_at, r.status, r.error_message, \
-                          e.subject, e.sender, e.sender_email, \
-                          ROW_NUMBER() OVER ( \
-                            PARTITION BY COALESCE(NULLIF((SELECT value FROM json_each(r.extracted_json) WHERE key = ?4), ''), r.email_id) \
-                            ORDER BY r.email_timestamp DESC \
-                          ) AS rn \
-                   FROM lens_rows r \
-                   JOIN emails e ON e.id = r.email_id \
-                   WHERE r.lens_id = ?1 AND r.status = 'ok' AND e.is_deleted = 0{filter_sql} \
-                 ) \
-                 SELECT lens_id, email_id, account_id, extracted_json, overrides_json, \
-                        prompt_version, email_timestamp, extracted_at, status, error_message, \
-                        subject, sender, sender_email \
-                 FROM ranked WHERE rn = 1 \
-                 ORDER BY {order_expr}{tiebreak} \
-                 LIMIT ?2 OFFSET ?3",
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt
-                .query_map(rusqlite::params_from_iter(binds.iter()), map_lens_row)?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows
-        } else {
-            let sql = format!(
-                "SELECT r.lens_id, r.email_id, r.account_id, r.extracted_json, r.overrides_json, \
-                        r.prompt_version, r.email_timestamp, r.extracted_at, r.status, r.error_message, \
-                        e.subject, e.sender, e.sender_email \
-                 FROM lens_rows r \
-                 JOIN emails e ON e.id = r.email_id \
-                 WHERE r.lens_id = ?1 AND r.status = 'ok' AND e.is_deleted = 0{filter_sql} \
-                 ORDER BY {order_expr}{tiebreak} \
-                 LIMIT ?2 OFFSET ?3",
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt
-                .query_map(rusqlite::params_from_iter(binds.iter()), map_lens_row)?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            rows
-        };
+        let visible = visible_rows_cte(account_id, filters, unique_key.as_deref(), &schema_cols, &mut binds)?;
+        let sql = format!(
+            "{visible} \
+             SELECT r.lens_id, r.email_id, r.account_id, r.extracted_json, r.overrides_json, \
+                    r.prompt_version, r.email_timestamp, r.extracted_at, r.status, r.error_message, \
+                    r.subject, r.sender, r.sender_email \
+             FROM visible r \
+             ORDER BY {order_expr}{tiebreak} \
+             LIMIT ?2 OFFSET ?3",
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(binds.iter()), map_lens_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(LensRowsPage { rows, total: -1 })
+    }
+
+    /// Saves the bar chart drawn above the Lens's table (`None` removes it)
+    /// and returns the Lens. A chart that cannot be drawn from the Lens's
+    /// columns is refused (see [`validate_chart`]).
+    pub fn set_lens_chart(&self, lens_id: &str, chart: Option<&LensChart>) -> Result<Lens> {
+        // Read the columns and write on one connection, so an edit of the
+        // columns cannot slip in between the check and the write.
+        let conn = self.connection();
+        let schema_json: String = conn
+            .query_row(
+                "SELECT schema_json FROM lenses WHERE id = ?1",
+                params![lens_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound(format!("Lens {lens_id} not found")))?;
+        let chart_json = match chart {
+            Some(chart) => {
+                let schema: crate::models::lens::LensSchema = serde_json::from_str(&schema_json)?;
+                validate_chart(&schema_cols(schema).1, chart)?;
+                Some(serde_json::to_string(chart)?)
+            }
+            None => None,
+        };
+        conn.execute(
+            "UPDATE lenses SET chart_json = ?1 WHERE id = ?2",
+            params![chart_json, lens_id],
+        )?;
+        drop(conn);
+        self.get_lens(lens_id)
+    }
+
+    /// The bars of the Lens's saved chart, over every row the table shows with
+    /// `table_filters` (its column filters) and the chart's own filter on top:
+    /// one bucket per period (local time) and,
+    /// for a currency sum, per currency, oldest first. Periods without rows
+    /// are absent, and so are rows dated where SQLite's `date()` names no
+    /// day (past the year 9999). No saved chart → empty. A chart whose columns left the
+    /// schema since it was saved is `InvalidInput`, never silently widened.
+    pub fn get_lens_chart_data(&self, lens_id: &str, table_filters: &[ColumnFilter]) -> Result<Vec<LensChartBucket>> {
+        let lens = self.get_lens(lens_id)?;
+        let Some(chart) = lens.chart else {
+            return Ok(Vec::new());
+        };
+        let (unique_key, schema_cols) = schema_cols(lens.schema);
+        let value_type = validate_chart(&schema_cols, &chart)?;
+
+        let period = match chart.period {
+            ChartPeriod::Week => "date(r.email_timestamp, 'unixepoch', 'localtime', '-6 days', 'weekday 1')",
+            ChartPeriod::Month => "date(r.email_timestamp, 'unixepoch', 'localtime', 'start of month')",
+            ChartPeriod::Year => "date(r.email_timestamp, 'unixepoch', 'localtime', 'start of year')",
+        };
+        // `value_key` is whitelisted against the schema by `validate_chart`.
+        let (value, currency) = match (chart.aggregate, chart.value_key.as_deref(), value_type) {
+            (ChartAggregate::Sum, Some(key), Some(col_type)) => {
+                let currency = if col_type == LensColumnType::Currency {
+                    format!("UPPER(NULLIF(TRIM({} ->> 'currency'), ''))", effective_cell_sql(key))
+                } else {
+                    "NULL".to_string()
+                };
+                (numeric_value_sql(key, col_type), currency)
+            }
+            _ => ("1".to_string(), "NULL".to_string()),
+        };
+
+        let mut binds: Vec<rusqlite::types::Value> = vec![lens_id.to_string().into()];
+        let filters: Vec<ColumnFilter> = table_filters.iter().cloned().chain(chart.filter).collect();
+        let visible = visible_rows_cte(None, &filters, unique_key.as_deref(), &schema_cols, &mut binds)?;
+        let sql = format!(
+            "{visible} \
+             SELECT p, cur, TOTAL(v), COUNT(v) FROM ( \
+               SELECT {period} AS p, {currency} AS cur, {value} AS v FROM visible r \
+             ) WHERE v IS NOT NULL AND p IS NOT NULL \
+             GROUP BY p, cur ORDER BY p, cur"
+        );
+        let conn = self.reader();
+        let mut stmt = conn.prepare(&sql)?;
+        let buckets = stmt
+            .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
+                Ok(LensChartBucket {
+                    period: row.get(0)?,
+                    currency: row.get(1)?,
+                    value: row.get(2)?,
+                    rows: row.get(3)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(buckets)
     }
 
     /// The rows the user has excluded from this Lens, newest email first.
@@ -777,6 +828,75 @@ impl Database {
             params![id, lens_id, kind.as_str(), now_secs(), total],
         )?;
         Ok(id)
+    }
+
+    /// The run a row re-extract counts in: the Lens's running single run,
+    /// one more row to do, or a new single run of one row. Called when the
+    /// user clicks, so the header counts every click still waiting in the
+    /// queue (0/3, 1/3…) instead of showing a fresh 0/1 per row.
+    pub fn enqueue_single_lens_run(&self, lens_id: &str) -> Result<String> {
+        let mut conn = self.connection();
+        let tx = conn.transaction()?;
+        let running: Option<String> = tx
+            .query_row(
+                "SELECT id FROM lens_runs WHERE lens_id = ?1 AND kind = ?2 AND status = 'running' \
+                 ORDER BY started_at DESC LIMIT 1",
+                params![lens_id, LensRunKind::Single.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = match running {
+            Some(id) => {
+                tx.execute("UPDATE lens_runs SET total = total + 1 WHERE id = ?1", params![id])?;
+                id
+            }
+            None => {
+                let id = uuid::Uuid::new_v4().to_string();
+                tx.execute(
+                    "INSERT INTO lens_runs (id, lens_id, kind, started_at, status, processed, total, succeeded, failed) \
+                     VALUES (?1, ?2, ?3, ?4, 'running', 0, 1, 0, 0)",
+                    params![id, lens_id, LensRunKind::Single.as_str(), now_secs()],
+                )?;
+                id
+            }
+        };
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Whether `run_id` is still running (not finished, failed or cancelled).
+    pub fn lens_run_is_running(&self, run_id: &str) -> Result<bool> {
+        let conn = self.reader();
+        let running = conn
+            .query_row(
+                "SELECT 1 FROM lens_runs WHERE id = ?1 AND status = 'running'",
+                params![run_id],
+                |_| Ok(()),
+            )
+            .optional()?;
+        Ok(running.is_some())
+    }
+
+    /// Count one finished row of a single run; the row that reaches the
+    /// run's total ends it, `failed` if any of its rows errored. A run that
+    /// was cancelled meanwhile keeps the counts it had.
+    pub fn record_single_lens_row(&self, run_id: &str, succeeded: bool, error: Option<&str>) -> Result<()> {
+        let conn = self.connection();
+        conn.execute(
+            "UPDATE lens_runs SET processed = processed + 1, \
+                                  succeeded = succeeded + ?2, \
+                                  failed = failed + ?3, \
+                                  error_message = COALESCE(?4, error_message) \
+             WHERE id = ?1 AND status = 'running'",
+            params![run_id, i64::from(succeeded), i64::from(!succeeded), error],
+        )?;
+        conn.execute(
+            "UPDATE lens_runs SET finished_at = ?2, \
+                                  status = CASE WHEN error_message IS NULL THEN 'complete' ELSE 'failed' END \
+             WHERE id = ?1 AND status = 'running' AND processed >= total",
+            params![run_id, now_secs()],
+        )?;
+        Ok(())
     }
 
     pub fn update_lens_run_progress(&self, run_id: &str, processed: i64, succeeded: i64, failed: i64) -> Result<()> {
@@ -1081,6 +1201,13 @@ fn merge_json(target: &mut serde_json::Value, patch: &serde_json::Value) {
     }
 }
 
+/// The unique-key column and every column's key and type.
+fn schema_cols(schema: crate::models::lens::LensSchema) -> LensSchemaCols {
+    let ukey = schema.columns.iter().find(|c| c.is_unique_key).map(|c| c.key.clone());
+    let cols = schema.columns.into_iter().map(|c| (c.key, c.column_type)).collect();
+    (ukey, cols)
+}
+
 /// A Lens column key as a SQL string literal. Keys are free text typed by the
 /// user, so they are never spliced raw: quotes are doubled (SQLite literals
 /// have no other escapes) and the literal is used with `->`/`->>`, which read
@@ -1089,11 +1216,164 @@ fn key_literal(key: &str) -> String {
     format!("'{}'", key.replace('\'', "''"))
 }
 
-/// The value a column shows in the table, as text: a hand edit
-/// (`overrides_json`) wins over the extracted value.
-fn effective_value_sql(key: &str) -> String {
+/// The cell a column shows in the table, as JSON: a hand edit
+/// (`overrides_json`) wins over the extracted value, also when it emptied the
+/// cell (`->` gives the text `null` for a JSON null, and SQL `NULL` only for
+/// an absent key), as [`merge_json`] does for the table.
+fn effective_cell_sql(key: &str) -> String {
     let key = key_literal(key);
-    format!("CAST(COALESCE(r.overrides_json ->> {key}, r.extracted_json ->> {key}) AS TEXT)")
+    format!(
+        "(CASE WHEN r.overrides_json -> {key} IS NOT NULL THEN r.overrides_json -> {key} \
+         ELSE r.extracted_json -> {key} END)"
+    )
+}
+
+/// The value a column shows in the table, as text (`NULL` when empty).
+fn effective_value_sql(key: &str) -> String {
+    format!("CAST({} ->> '$' AS TEXT)", effective_cell_sql(key))
+}
+
+/// The value a Number or Currency column shows, as a number (a Currency's
+/// `amount`). An empty cell, and text that is not a plain number ("N/A",
+/// "1,250"), is `NULL`: `CAST` would read it as 0 or as its leading digits.
+/// Sorting and chart sums read the same number.
+fn numeric_value_sql(key: &str, col_type: LensColumnType) -> String {
+    let field = match col_type {
+        LensColumnType::Currency => "'amount'",
+        _ => "'$'",
+    };
+    format!(
+        "(SELECT CASE \
+           WHEN typeof(x) IN ('integer', 'real') THEN CAST(x AS REAL) \
+           WHEN typeof(x) = 'text' AND TRIM(x) GLOB '*[0-9]*' AND TRIM(x) NOT GLOB '*[^0-9.eE+-]*' \
+             THEN CAST(TRIM(x) AS REAL) \
+         END FROM (SELECT {} ->> {field} AS x))",
+        effective_cell_sql(key)
+    )
+}
+
+/// `WITH visible AS (…)`: the rows a Lens shows, with the columns of
+/// `lens_rows` and the email's `subject`, `sender` and `sender_email`. A row
+/// is visible when its extraction is `ok`, its email is not deleted, it
+/// belongs to `account_id` (when given) and it matches every column filter;
+/// with a unique key, only the newest email per value stays (empty values
+/// each keep their own row). Deduplication comes first and the column
+/// filters after it: a filter never brings back an email a newer one
+/// replaced (an invoice's "unpaid" reminder once its receipt says "paid").
+///
+/// The table and the chart both read this, so their numbers agree. `binds`
+/// must already hold the lens id as `?1`; the CTE appends its own parameters.
+/// Filter keys outside the schema are ignored.
+fn visible_rows_cte(
+    account_id: Option<&str>,
+    filters: &[ColumnFilter],
+    unique_key: Option<&str>,
+    schema_cols: &[(String, LensColumnType)],
+    binds: &mut Vec<rusqlite::types::Value>,
+) -> Result<String> {
+    let mut account_sql = String::new();
+    if let Some(acct) = account_id {
+        binds.push(acct.to_string().into());
+        account_sql.push_str(&format!(" AND r.account_id = ?{}", binds.len()));
+    }
+    let mut filter_sql = String::new();
+    for f in filters.iter().filter(|f| schema_cols.iter().any(|(k, _)| k == &f.key)) {
+        // `f.key` is whitelisted against the schema above.
+        let value = effective_value_sql(&f.key);
+        let mut alternatives: Vec<String> = Vec::new();
+        if !f.values.is_empty() {
+            // Pass filter values as a single JSON array parameter via
+            // `json_each` so arbitrarily large column selections never hit
+            // SQLite's parameter limit.
+            binds.push(serde_json::to_string(&f.values)?.into());
+            alternatives.push(format!("{value} IN (SELECT value FROM json_each(?{}))", binds.len()));
+        }
+        if f.include_empty {
+            alternatives.push(format!("NULLIF({value}, '') IS NULL"));
+        }
+        if alternatives.is_empty() {
+            // Nothing ticked: like Excel, the column hides every row.
+            alternatives.push("0".into());
+        }
+        filter_sql.push_str(&format!(" AND ({})", alternatives.join(" OR ")));
+    }
+
+    // COALESCE(NULLIF(..., ''), email_id) keeps null/empty unique-key values
+    // as separate rows rather than collapsing them all into one.
+    let rank = match unique_key {
+        Some(key) => {
+            binds.push(key.to_string().into());
+            format!(
+                ", ROW_NUMBER() OVER ( \
+                     PARTITION BY COALESCE(NULLIF((SELECT value FROM json_each(r.extracted_json) WHERE key = ?{}), ''), r.email_id) \
+                     ORDER BY r.email_timestamp DESC \
+                   ) AS rn",
+                binds.len()
+            )
+        }
+        None => String::new(),
+    };
+    let rows = format!(
+        "SELECT r.lens_id, r.email_id, r.account_id, r.extracted_json, r.overrides_json, \
+                r.prompt_version, r.email_timestamp, r.extracted_at, r.status, r.error_message, \
+                e.subject, e.sender, e.sender_email{rank} \
+         FROM lens_rows r \
+         JOIN emails e ON e.id = r.email_id \
+         WHERE r.lens_id = ?1 AND r.status = 'ok' AND e.is_deleted = 0{account_sql}"
+    );
+    // `ranked` keeps the column names of `lens_rows`, so the filters read
+    // `r.extracted_json` / `r.overrides_json` there as in the plain query.
+    Ok(if unique_key.is_some() {
+        format!("WITH ranked AS ({rows}), visible AS (SELECT * FROM ranked r WHERE rn = 1{filter_sql})")
+    } else {
+        format!("WITH visible AS ({rows}{filter_sql})")
+    })
+}
+
+/// Checks that `chart` can be drawn from the Lens's columns and returns the
+/// type of the summed column. A sum needs a Number or Currency column; a
+/// filter needs a text or choice column the Lens has, and a value to keep. Run when the chart is saved and again
+/// when it is read, because the columns can change in between.
+fn validate_chart(schema_cols: &[(String, LensColumnType)], chart: &LensChart) -> Result<Option<LensColumnType>> {
+    let column_type = |key: &str| schema_cols.iter().find(|(k, _)| k == key).map(|(_, t)| *t);
+    if let Some(filter) = &chart.filter {
+        match column_type(&filter.key) {
+            None => {
+                return Err(AppError::InvalidInput(format!(
+                    "The chart filters on the column \"{}\", which this Lens does not have",
+                    filter.key
+                )))
+            }
+            Some(LensColumnType::Enum | LensColumnType::String) => {}
+            Some(_) => {
+                return Err(AppError::InvalidInput(format!(
+                    "The chart can only filter on a text or choice column, not \"{}\"",
+                    filter.key
+                )))
+            }
+        }
+        if filter.values.is_empty() && !filter.include_empty {
+            // Like an Excel filter with nothing ticked, it would keep no rows.
+            return Err(AppError::InvalidInput("The chart filter has no value to keep".into()));
+        }
+    }
+    if chart.aggregate == ChartAggregate::Count {
+        return Ok(None);
+    }
+    let Some(key) = chart.value_key.as_deref() else {
+        return Err(AppError::InvalidInput(
+            "A chart that adds up needs a column to add up".into(),
+        ));
+    };
+    match column_type(key) {
+        Some(t @ (LensColumnType::Number | LensColumnType::Currency)) => Ok(Some(t)),
+        Some(_) => Err(AppError::InvalidInput(format!(
+            "The chart adds up the column \"{key}\", which does not hold numbers"
+        ))),
+        None => Err(AppError::InvalidInput(format!(
+            "The chart adds up the column \"{key}\", which this Lens does not have"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -1123,6 +1403,80 @@ mod tests {
             model_provider: None,
             model_name: None,
         }
+    }
+
+    #[test]
+    fn a_second_row_reextract_joins_the_running_single_run() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+
+        let first = db.enqueue_single_lens_run(&lens.id).expect("first");
+        let second = db.enqueue_single_lens_run(&lens.id).expect("second");
+
+        assert_eq!(first, second);
+        let (_, kind, processed, total, _, _) = db.current_lens_run(&lens.id).expect("read").expect("running");
+        assert_eq!((kind.as_str(), processed, total), ("single", 0, 2));
+    }
+
+    #[test]
+    fn the_single_run_counts_each_row_and_ends_with_the_last() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+        let run = db.enqueue_single_lens_run(&lens.id).expect("enqueue");
+        db.enqueue_single_lens_run(&lens.id).expect("enqueue again");
+
+        db.record_single_lens_row(&run, true, None).expect("first row");
+        let (_, _, processed, total, _, _) = db.current_lens_run(&lens.id).expect("read").expect("still running");
+        assert_eq!((processed, total), (1, 2));
+
+        db.record_single_lens_row(&run, false, None).expect("second row");
+        assert!(db.current_lens_run(&lens.id).expect("read").is_none());
+        let done = &db.list_lens_runs(&lens.id, 1).expect("runs")[0];
+        assert_eq!(
+            (done.status.as_str(), done.processed, done.succeeded, done.failed),
+            ("complete", 2, 1, 1)
+        );
+    }
+
+    #[test]
+    fn a_row_that_errors_marks_the_single_run_failed_when_it_ends() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+        let run = db.enqueue_single_lens_run(&lens.id).expect("enqueue");
+
+        db.record_single_lens_row(&run, false, Some("model error"))
+            .expect("row");
+
+        let done = &db.list_lens_runs(&lens.id, 1).expect("runs")[0];
+        assert_eq!(done.status, "failed");
+        assert_eq!(done.error_message.as_deref(), Some("model error"));
+    }
+
+    #[test]
+    fn a_row_reextract_after_the_run_ended_starts_a_new_run() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+        let first = db.enqueue_single_lens_run(&lens.id).expect("enqueue");
+        db.record_single_lens_row(&first, true, None).expect("row");
+
+        let next = db.enqueue_single_lens_run(&lens.id).expect("enqueue again");
+
+        assert_ne!(first, next);
+        let (_, _, _, total, _, _) = db.current_lens_run(&lens.id).expect("read").expect("running");
+        assert_eq!(total, 1);
+    }
+
+    #[test]
+    fn a_row_reextract_does_not_join_a_running_backfill() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = db.create_lens(&sample_input()).expect("create");
+        let backfill = db
+            .insert_lens_run(&lens.id, LensRunKind::Backfill, 10)
+            .expect("backfill");
+
+        let single = db.enqueue_single_lens_run(&lens.id).expect("enqueue");
+
+        assert_ne!(backfill, single);
     }
 
     #[test]
@@ -1818,5 +2172,735 @@ mod run_failure_tests {
             "rows sharing dotted/quoted/spaced unique key must deduplicate to 1"
         );
         assert_eq!(page.rows[0].email_id, "e2");
+    }
+}
+
+#[cfg(test)]
+mod chart_tests {
+    use super::tests::sample_input;
+    use crate::db::Database;
+    use crate::models::error::AppError;
+    use crate::models::lens::{
+        ChartAggregate, ChartPeriod, ColumnFilter, LensChart, LensChartBucket, LensColumn, LensColumnType,
+    };
+
+    // Noon UTC, at least a day away from the edge of its week, month and year:
+    // from UTC-12 to UTC+11 the local-time grouping keeps every row in the
+    // same week, month and year.
+    const JAN_15: i64 = 1_768_478_400; // Thu 2026-01-15
+    const MAR_18: i64 = 1_773_835_200; // Wed 2026-03-18
+    const MAR_20: i64 = 1_774_008_000; // Fri 2026-03-20
+    const MAY_15: i64 = 1_778_846_400; // Fri 2026-05-15
+    const FEB_15_2027: i64 = 1_802_692_800; // Mon 2027-02-15
+
+    fn col(key: &str, column_type: LensColumnType) -> LensColumn {
+        LensColumn {
+            key: key.into(),
+            label: key.into(),
+            column_type,
+            description: String::new(),
+            enum_values: None,
+            required: false,
+            is_unique_key: false,
+        }
+    }
+
+    /// A Lens with a text `vendor`, an enum `kind`, a currency `amount` and a
+    /// number `qty`.
+    fn lens(db: &Database) -> String {
+        let mut input = sample_input();
+        input.schema.columns = vec![
+            col("vendor", LensColumnType::String),
+            col("kind", LensColumnType::Enum),
+            col("amount", LensColumnType::Currency),
+            col("qty", LensColumnType::Number),
+        ];
+        db.create_lens(&input).unwrap().id
+    }
+
+    fn seed(db: &Database, lens_id: &str, email_id: &str, ts: i64, data: serde_json::Value) {
+        seed_with_status(db, lens_id, email_id, ts, data, "ok");
+    }
+
+    fn seed_with_status(db: &Database, lens_id: &str, email_id: &str, ts: i64, data: serde_json::Value, status: &str) {
+        let conn = db.connection();
+        conn.execute(
+            "INSERT OR IGNORE INTO accounts (id, provider, email, name, created_at)
+             VALUES ('acc1', 'imap', 'me@example.test', 'Test', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO emails (id, account_id, thread_id, subject, sender, sender_email, sender_domain,
+                                 recipients_json, cc_json, snippet, timestamp, is_read, category, created_at)
+             VALUES (?1,'acc1',?1,'Subject','Sender','sender@example.test','example.test','[]','[]','',?2,0,'primary',0)",
+            rusqlite::params![email_id, ts],
+        )
+        .unwrap();
+        drop(conn);
+        db.upsert_lens_row(lens_id, email_id, "acc1", &data.to_string(), 1, ts, status, None)
+            .unwrap();
+    }
+
+    fn count(period: ChartPeriod) -> LensChart {
+        LensChart {
+            aggregate: ChartAggregate::Count,
+            value_key: None,
+            period,
+            filter: None,
+        }
+    }
+
+    fn sum(key: &str) -> LensChart {
+        LensChart {
+            aggregate: ChartAggregate::Sum,
+            value_key: Some(key.into()),
+            period: ChartPeriod::Month,
+            filter: None,
+        }
+    }
+
+    fn bucket(period: &str, currency: Option<&str>, value: f64, rows: i64) -> LensChartBucket {
+        LensChartBucket {
+            period: period.into(),
+            currency: currency.map(Into::into),
+            value,
+            rows,
+        }
+    }
+
+    fn filtered(filter: ColumnFilter) -> LensChart {
+        LensChart {
+            filter: Some(filter),
+            ..count(ChartPeriod::Month)
+        }
+    }
+
+    /// Saves `chart` on the Lens and reads its data back, the way the panel does.
+    fn chart_data(db: &Database, lens_id: &str, chart: &LensChart) -> Vec<LensChartBucket> {
+        db.set_lens_chart(lens_id, Some(chart)).unwrap();
+        db.get_lens_chart_data(lens_id, &[]).unwrap()
+    }
+
+    #[test]
+    fn the_table_column_filters_narrow_the_chart() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", JAN_15, serde_json::json!({"vendor": "Acme"}));
+        seed(&db, &lens, "b", MAR_18, serde_json::json!({"vendor": "Globex"}));
+        seed(&db, &lens, "c", MAR_20, serde_json::json!({"vendor": "Acme"}));
+        db.set_lens_chart(&lens, Some(&count(ChartPeriod::Month))).unwrap();
+        let table_filter = ColumnFilter {
+            key: "vendor".into(),
+            values: vec!["Acme".into()],
+            include_empty: false,
+        };
+
+        let data = db.get_lens_chart_data(&lens, &[table_filter]).unwrap();
+
+        assert_eq!(
+            data,
+            vec![bucket("2026-01-01", None, 1.0, 1), bucket("2026-03-01", None, 1.0, 1)]
+        );
+    }
+
+    #[test]
+    fn the_chart_filter_and_the_table_filters_both_apply() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(
+            &db,
+            &lens,
+            "a",
+            MAR_18,
+            serde_json::json!({"vendor": "Acme", "kind": "new_invoice"}),
+        );
+        seed(
+            &db,
+            &lens,
+            "b",
+            MAR_18,
+            serde_json::json!({"vendor": "Acme", "kind": "reminder"}),
+        );
+        seed(
+            &db,
+            &lens,
+            "c",
+            MAR_20,
+            serde_json::json!({"vendor": "Globex", "kind": "new_invoice"}),
+        );
+        db.set_lens_chart(
+            &lens,
+            Some(&filtered(ColumnFilter {
+                key: "kind".into(),
+                values: vec!["new_invoice".into()],
+                include_empty: false,
+            })),
+        )
+        .unwrap();
+        let table_filter = ColumnFilter {
+            key: "vendor".into(),
+            values: vec!["Acme".into()],
+            include_empty: false,
+        };
+
+        let data = db.get_lens_chart_data(&lens, &[table_filter]).unwrap();
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
+    }
+
+    #[test]
+    fn counting_by_month_groups_rows_by_the_month_they_arrived_in() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", JAN_15, serde_json::json!({}));
+        seed(&db, &lens, "b", MAR_18, serde_json::json!({}));
+        seed(&db, &lens, "c", MAR_20, serde_json::json!({}));
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Month));
+
+        assert_eq!(
+            data,
+            vec![bucket("2026-01-01", None, 1.0, 1), bucket("2026-03-01", None, 2.0, 2)]
+        );
+    }
+
+    #[test]
+    fn a_saturday_and_a_sunday_belong_to_the_week_of_the_monday_before() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "sat", MAR_20 + 86_400, serde_json::json!({})); // Sat 2026-03-21
+        seed(&db, &lens, "sun", MAR_20 + 2 * 86_400, serde_json::json!({})); // Sun 2026-03-22
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Week));
+
+        assert_eq!(data, vec![bucket("2026-03-16", None, 2.0, 2)]);
+    }
+
+    #[test]
+    fn a_week_is_keyed_by_its_monday() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", JAN_15, serde_json::json!({}));
+        seed(&db, &lens, "b", MAR_18, serde_json::json!({}));
+        seed(&db, &lens, "c", MAR_20, serde_json::json!({}));
+        seed(&db, &lens, "d", FEB_15_2027, serde_json::json!({}));
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Week));
+
+        assert_eq!(
+            data,
+            vec![
+                bucket("2026-01-12", None, 1.0, 1),
+                bucket("2026-03-16", None, 2.0, 2),
+                bucket("2027-02-15", None, 1.0, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_year_is_keyed_by_its_first_day() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", JAN_15, serde_json::json!({}));
+        seed(&db, &lens, "b", MAY_15, serde_json::json!({}));
+        seed(&db, &lens, "c", FEB_15_2027, serde_json::json!({}));
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Year));
+
+        assert_eq!(
+            data,
+            vec![bucket("2026-01-01", None, 2.0, 2), bucket("2027-01-01", None, 1.0, 1)]
+        );
+    }
+
+    #[test]
+    fn a_number_sum_uses_the_hand_edited_value_and_skips_empty_cells() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({"qty": 2}));
+        seed(&db, &lens, "b", MAR_20, serde_json::json!({"qty": 3}));
+        seed(&db, &lens, "c", MAR_20, serde_json::json!({"qty": null}));
+        db.set_lens_row_override(&lens, "b", &serde_json::json!({"qty": 10}))
+            .unwrap();
+
+        let data = chart_data(&db, &lens, &sum("qty"));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 12.0, 2)]);
+    }
+
+    #[test]
+    fn a_number_cell_holding_text_that_is_no_number_adds_nothing() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "number", MAR_18, serde_json::json!({"qty": 5}));
+        seed(&db, &lens, "numeric-text", MAR_18, serde_json::json!({"qty": " 7 "}));
+        seed(&db, &lens, "words", MAR_18, serde_json::json!({"qty": "N/A"}));
+        // A thousands separator is not read as the 1 before it.
+        seed(&db, &lens, "separator", MAR_18, serde_json::json!({"qty": "1,250"}));
+
+        let data = chart_data(&db, &lens, &sum("qty"));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 12.0, 2)]);
+    }
+
+    #[test]
+    fn a_cell_emptied_by_hand_or_left_blank_adds_nothing() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "kept", MAR_18, serde_json::json!({"qty": 2}));
+        seed(&db, &lens, "cleared", MAR_18, serde_json::json!({"qty": 3}));
+        seed(&db, &lens, "blank", MAR_18, serde_json::json!({"qty": ""}));
+        // The table shows a cell emptied by hand as empty, not the extracted 3.
+        db.set_lens_row_override(&lens, "cleared", &serde_json::json!({"qty": null}))
+            .unwrap();
+
+        let data = chart_data(&db, &lens, &sum("qty"));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 2.0, 1)]);
+    }
+
+    #[test]
+    fn amounts_without_a_currency_are_a_bucket_of_their_own() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(
+            &db,
+            &lens,
+            "named",
+            MAR_18,
+            serde_json::json!({"amount": {"amount": 4, "currency": "EUR"}}),
+        );
+        seed(
+            &db,
+            &lens,
+            "blank",
+            MAR_18,
+            serde_json::json!({"amount": {"amount": 1, "currency": " "}}),
+        );
+        seed(
+            &db,
+            &lens,
+            "missing",
+            MAR_18,
+            serde_json::json!({"amount": {"amount": 2}}),
+        );
+
+        let data = chart_data(&db, &lens, &sum("amount"));
+
+        assert_eq!(
+            data,
+            vec![
+                bucket("2026-03-01", None, 3.0, 2),
+                bucket("2026-03-01", Some("EUR"), 4.0, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_chart_counts_more_rows_than_the_table_loads() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        for i in 0..1_005 {
+            seed(&db, &lens, &format!("e{i}"), MAR_18, serde_json::json!({}));
+        }
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Month));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1_005.0, 1_005)]);
+    }
+
+    #[test]
+    fn the_filter_reads_a_value_emptied_by_hand_as_empty() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({"kind": "invoice"}));
+        seed(&db, &lens, "b", MAR_18, serde_json::json!({"kind": "invoice"}));
+        db.set_lens_row_override(&lens, "b", &serde_json::json!({"kind": null}))
+            .unwrap();
+
+        let data = chart_data(
+            &db,
+            &lens,
+            &filtered(ColumnFilter {
+                key: "kind".into(),
+                values: vec!["invoice".into()],
+                include_empty: false,
+            }),
+        );
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
+    }
+
+    #[test]
+    fn a_currency_sum_keeps_each_currency_apart() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(
+            &db,
+            &lens,
+            "a",
+            MAR_18,
+            serde_json::json!({"amount": {"amount": 9.5, "currency": "EUR"}}),
+        );
+        seed(
+            &db,
+            &lens,
+            "b",
+            MAR_20,
+            serde_json::json!({"amount": {"amount": 0.5, "currency": "eur"}}),
+        );
+        seed(
+            &db,
+            &lens,
+            "c",
+            MAR_20,
+            serde_json::json!({"amount": {"amount": 20, "currency": "USD"}}),
+        );
+
+        let data = chart_data(&db, &lens, &sum("amount"));
+
+        assert_eq!(
+            data,
+            vec![
+                bucket("2026-03-01", Some("EUR"), 10.0, 2),
+                bucket("2026-03-01", Some("USD"), 20.0, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_filter_keeps_only_rows_with_the_chosen_value() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({"kind": "new_invoice"}));
+        seed(&db, &lens, "b", MAR_20, serde_json::json!({"kind": "reminder"}));
+        let mut chart = count(ChartPeriod::Month);
+        chart.filter = Some(ColumnFilter {
+            key: "kind".into(),
+            values: vec!["new_invoice".into()],
+            include_empty: false,
+        });
+
+        let data = chart_data(&db, &lens, &chart);
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
+    }
+
+    #[test]
+    fn a_row_dated_beyond_what_sqlite_can_name_is_left_out_of_the_chart() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({}));
+        // A timestamp in milliseconds lands past the year 9999, where `date()` is NULL.
+        seed(&db, &lens, "b", MAR_18 * 1000, serde_json::json!({}));
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Month));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
+    }
+
+    #[test]
+    fn the_filter_keeps_the_rows_with_any_of_its_values() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({"kind": "new_invoice"}));
+        seed(&db, &lens, "b", MAR_20, serde_json::json!({"kind": "renewal"}));
+        seed(&db, &lens, "c", MAR_20, serde_json::json!({"kind": "reminder"}));
+        let mut chart = count(ChartPeriod::Month);
+        chart.filter = Some(ColumnFilter {
+            key: "kind".into(),
+            values: vec!["new_invoice".into(), "renewal".into()],
+            include_empty: false,
+        });
+
+        let data = chart_data(&db, &lens, &chart);
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 2.0, 2)]);
+    }
+
+    /// An invoice whose January email said "unpaid" and whose March email
+    /// says "paid": with `vendor` as the unique key, only March is the row.
+    fn invoice_paid_after_a_reminder(db: &Database) -> String {
+        let mut input = sample_input();
+        input.schema.columns = vec![col("vendor", LensColumnType::String), col("kind", LensColumnType::Enum)];
+        input.schema.columns[0].is_unique_key = true;
+        let lens = db.create_lens(&input).unwrap().id;
+        seed(
+            db,
+            &lens,
+            "reminder",
+            JAN_15,
+            serde_json::json!({"vendor": "Acme", "kind": "unpaid"}),
+        );
+        seed(
+            db,
+            &lens,
+            "receipt",
+            MAR_18,
+            serde_json::json!({"vendor": "Acme", "kind": "paid"}),
+        );
+        lens
+    }
+
+    fn kind_is(value: &str) -> ColumnFilter {
+        ColumnFilter {
+            key: "kind".into(),
+            values: vec![value.into()],
+            include_empty: false,
+        }
+    }
+
+    #[test]
+    fn a_filter_never_brings_back_an_email_a_newer_one_replaced() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = invoice_paid_after_a_reminder(&db);
+
+        let table = db
+            .get_lens_rows_filtered(&lens, None, &[kind_is("unpaid")], 100, 0)
+            .unwrap();
+        let mut chart = count(ChartPeriod::Month);
+        chart.filter = Some(kind_is("unpaid"));
+        let charted = chart_data(&db, &lens, &chart);
+
+        assert!(
+            table.rows.is_empty(),
+            "{:?}",
+            table.rows.iter().map(|r| &r.email_id).collect::<Vec<_>>()
+        );
+        assert!(charted.is_empty(), "{charted:?}");
+    }
+
+    #[test]
+    fn a_filter_keeps_the_newest_email_of_each_unique_value() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = invoice_paid_after_a_reminder(&db);
+
+        let table = db
+            .get_lens_rows_filtered(&lens, None, &[kind_is("paid")], 100, 0)
+            .unwrap();
+
+        assert_eq!(
+            table.rows.iter().map(|r| r.email_id.as_str()).collect::<Vec<_>>(),
+            ["receipt"]
+        );
+    }
+
+    #[test]
+    fn the_column_values_count_one_row_per_unique_value() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = invoice_paid_after_a_reminder(&db);
+
+        let values = db.get_lens_column_values(&lens, "kind").unwrap();
+
+        assert_eq!(
+            values,
+            vec![crate::models::lens::ColumnValueCount {
+                value: Some("paid".into()),
+                count: 1
+            }]
+        );
+    }
+
+    #[test]
+    fn a_unique_key_counts_one_row_per_value_like_the_table() {
+        let db = Database::new_for_testing().expect("test db");
+        let mut input = sample_input();
+        input.schema.columns[0].is_unique_key = true;
+        let lens = db.create_lens(&input).unwrap().id;
+        seed(&db, &lens, "acme-old", JAN_15, serde_json::json!({"vendor": "Acme"}));
+        seed(&db, &lens, "acme-new", MAR_18, serde_json::json!({"vendor": "Acme"}));
+        seed(&db, &lens, "globex", MAR_20, serde_json::json!({"vendor": "Globex"}));
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Month));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 2.0, 2)]);
+    }
+
+    #[test]
+    fn excluded_failed_and_deleted_rows_do_not_count() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "kept", MAR_18, serde_json::json!({}));
+        seed(&db, &lens, "excluded", MAR_18, serde_json::json!({}));
+        seed(&db, &lens, "deleted", MAR_18, serde_json::json!({}));
+        seed_with_status(&db, &lens, "failed", MAR_18, serde_json::json!({}), "failed");
+        db.add_lens_exclusion(&lens, "excluded").unwrap();
+        db.delete_email("deleted").unwrap();
+
+        let data = chart_data(&db, &lens, &count(ChartPeriod::Month));
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
+    }
+
+    #[test]
+    fn a_chart_that_cannot_be_drawn_is_not_saved() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        let mut stale_filter = count(ChartPeriod::Month);
+        stale_filter.filter = Some(ColumnFilter {
+            key: "missing".into(),
+            values: vec!["x".into()],
+            include_empty: false,
+        });
+
+        for chart in [
+            sum("vendor"),
+            sum("missing"),
+            LensChart {
+                value_key: None,
+                ..sum("qty")
+            },
+            stale_filter,
+            filtered(ColumnFilter {
+                key: "qty".into(),
+                values: vec!["2".into()],
+                include_empty: false,
+            }),
+            filtered(ColumnFilter {
+                key: "kind".into(),
+                values: vec![],
+                include_empty: false,
+            }),
+        ] {
+            let err = db.set_lens_chart(&lens, Some(&chart)).unwrap_err();
+            assert!(matches!(err, AppError::InvalidInput(_)), "{chart:?}: {err:?}");
+        }
+        assert_eq!(db.get_lens(&lens).unwrap().chart, None);
+    }
+
+    #[test]
+    fn a_chart_whose_column_left_the_schema_is_reported_not_ignored() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        db.set_lens_chart(&lens, Some(&sum("qty"))).unwrap();
+        let mut schema = db.get_lens(&lens).unwrap().schema;
+        schema.columns.retain(|c| c.key != "qty");
+        db.update_lens(
+            &lens,
+            &crate::models::lens::UpdateLensInput {
+                schema: Some(schema),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let err = db.get_lens_chart_data(&lens, &[]).unwrap_err();
+
+        assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_lens_without_a_chart_has_no_chart_data() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({}));
+
+        assert!(db.get_lens_chart_data(&lens, &[]).unwrap().is_empty());
+        let err = db.get_lens_chart_data("nope", &[]).unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_filter_key_with_quotes_is_data_not_sql() {
+        let db = Database::new_for_testing().expect("test db");
+        let key = "kind's') OR 1=1 --";
+        let mut input = sample_input();
+        input.schema.columns = vec![col(key, LensColumnType::Enum)];
+        let lens = db.create_lens(&input).unwrap().id;
+        seed(&db, &lens, "a", MAR_18, serde_json::json!({ key: "yes" }));
+        seed(&db, &lens, "b", MAR_20, serde_json::json!({ key: "no" }));
+        let mut chart = count(ChartPeriod::Month);
+        chart.filter = Some(ColumnFilter {
+            key: key.into(),
+            values: vec!["yes".into()],
+            include_empty: false,
+        });
+
+        let data = chart_data(&db, &lens, &chart);
+
+        assert_eq!(data, vec![bucket("2026-03-01", None, 1.0, 1)]);
+    }
+
+    #[test]
+    fn a_saved_chart_comes_back_with_the_lens_and_can_be_removed() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+
+        let saved = db.set_lens_chart(&lens, Some(&sum("amount"))).unwrap();
+        assert_eq!(saved.chart, Some(sum("amount")));
+        assert_eq!(db.get_lens(&lens).unwrap().chart, Some(sum("amount")));
+
+        let cleared = db.set_lens_chart(&lens, None).unwrap();
+        assert_eq!(cleared.chart, None);
+    }
+
+    #[test]
+    fn saving_a_chart_on_an_unknown_lens_is_not_found() {
+        let db = Database::new_for_testing().expect("test db");
+
+        let err = db.set_lens_chart("nope", Some(&count(ChartPeriod::Month))).unwrap_err();
+
+        assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_duplicate_keeps_the_chart_and_drops_the_template_link() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        db.connection()
+            .execute("UPDATE lenses SET template_key = 'invoices' WHERE id = ?1", [&lens])
+            .unwrap();
+        db.set_lens_chart(&lens, Some(&sum("amount"))).unwrap();
+
+        let copy = db.duplicate_lens(&lens, "Copy").unwrap();
+
+        assert_ne!(copy.id, lens);
+        assert_eq!(copy.name, "Copy");
+        assert_eq!(copy.chart, Some(sum("amount")));
+        assert_eq!(copy.schema.columns.len(), 4);
+        assert_eq!(copy.template_key, None, "a duplicate is a custom Lens");
+    }
+
+    #[test]
+    fn a_duplicate_keeps_a_chart_whose_column_left_the_schema() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        db.set_lens_chart(&lens, Some(&sum("qty"))).unwrap();
+        let mut schema = db.get_lens(&lens).unwrap().schema;
+        schema.columns.retain(|c| c.key != "qty");
+        db.update_lens(
+            &lens,
+            &crate::models::lens::UpdateLensInput {
+                schema: Some(schema),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let lenses_before = db.list_lenses().unwrap().len();
+
+        let copy = db.duplicate_lens(&lens, "Copy").expect("duplicate");
+
+        assert_eq!(copy.chart, Some(sum("qty")));
+        assert_eq!(db.list_lenses().unwrap().len(), lenses_before + 1);
+    }
+
+    #[test]
+    fn editing_a_lens_keeps_its_chart() {
+        let db = Database::new_for_testing().expect("test db");
+        let lens = lens(&db);
+        db.set_lens_chart(&lens, Some(&count(ChartPeriod::Week))).unwrap();
+
+        let renamed = db
+            .update_lens(
+                &lens,
+                &crate::models::lens::UpdateLensInput {
+                    name: Some("Renamed".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        assert_eq!(renamed.chart, Some(count(ChartPeriod::Week)));
     }
 }

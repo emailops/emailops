@@ -1,0 +1,41 @@
+# What the "Invoices received" template extracts.
+#
+# Many billing emails only say that the invoice is attached: the amount,
+# number and dates live in the PDF. The lens reads the text of a PDF the
+# email carries, so those columns must still come back filled.
+#
+# Matching: see contact_forms.yaml; a number checks the amount of a currency
+# column. Synthetic vendors only.
+
+- id: invoice_amount_only_in_the_attached_pdf
+  template: invoices_received
+  note: "the body only points at the attachment; the total is in the PDF"
+  email:
+    from_name: Example Cloud Billing
+    from_email: billing@cloud.example
+    subject: Your Example Cloud invoice is available
+    body: |
+      Hello,
+
+      Your Example Cloud invoice for November 2026 is attached. The total
+      amount due is shown in the attached invoice and will be charged to your
+      payment method on file.
+
+      Thank you for using Example Cloud.
+    pdf_attachments:
+      - filename: EC-2026-11-4471.pdf
+        lines:
+          - "Example Cloud Services"
+          - "Invoice number: EC-2026-11-4471"
+          - "Invoice date: 2026-12-01"
+          - "Billing period: November 1 - November 30, 2026"
+          - "Compute: 52.10 USD"
+          - "Storage: 22.10 USD"
+          - "Subtotal: 74.20 USD"
+          - "Tax: 13.20 USD"
+          - "Total amount due: 87.40 USD"
+  expect_in_scope: true
+  expect:
+    vendor: Example Cloud
+    amount: 87.4
+    invoice_number: EC-2026-11-4471

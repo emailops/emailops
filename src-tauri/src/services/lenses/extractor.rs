@@ -64,6 +64,9 @@ pub async fn extract_email(
         .unwrap_or(DEFAULT_MAX_BODY_CHARS);
 
     let body_text = body_for_extraction(db, &email, max_body_chars);
+    let pdfs = pdf_attachment_texts(db, email_id).await?;
+    let pdf_refs: Vec<(&str, &str)> = pdfs.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+    let body_text = extraction_text(&body_text, &pdf_refs, max_body_chars);
 
     // 2. Build the tool definition from the Lens schema.
     let tool = build_tool_definition(&lens.schema);
@@ -514,6 +517,79 @@ pub(crate) fn body_for_extraction(db: &Database, email: &crate::models::Email, m
     let raw = db.get_email_body(&email.id).unwrap_or_default();
     let new_content = crate::services::thread_reader::message_new_content(db, email, &raw);
     clean_and_trim_body(&new_content, max_chars)
+}
+
+/// The name and text of each PDF attached to `email_id` that this machine
+/// already holds (downloaded, or stored in the row). A lens never fetches an
+/// attachment from the provider: a backfill would make one request per email.
+/// A PDF without readable text is left out; the body still gets read.
+async fn pdf_attachment_texts(db: &Database, email_id: &str) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for meta in db.get_email_attachment_metas(email_id)? {
+        let is_pdf =
+            meta.mime_type.eq_ignore_ascii_case("application/pdf") || meta.filename.to_lowercase().ends_with(".pdf");
+        if !is_pdf {
+            continue;
+        }
+        let bytes = match crate::services::attachments::local_meta_bytes(db, &meta) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(e) => {
+                emit_log(
+                    None,
+                    "warn",
+                    format!("Lens: could not read a PDF of email {email_id}: {e}"),
+                );
+                continue;
+            }
+        };
+        let text = tokio::task::spawn_blocking(move || crate::services::pdf_text::extract_pdf_text(&bytes))
+            .await
+            .map_err(|e| AppError::IoError(format!("PDF text extraction stopped: {e}")))?;
+        match text {
+            Ok(text) => out.push((meta.filename, text)),
+            Err(e) => emit_log(None, "debug", format!("Lens: skipped a PDF of email {email_id}: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+/// The text a lens reads: the email's body, then the text of each attachment
+/// under a `[Attachment: <name>]` line. `max_chars` is shared between them:
+/// each part gets an equal share, and a part shorter than its share leaves the
+/// rest to the others, so a one-line body that says "your invoice is
+/// attached" hands nearly the whole budget to the invoice. Each part keeps
+/// its head.
+pub(crate) fn extraction_text(body: &str, attachments: &[(&str, &str)], max_chars: usize) -> String {
+    let lengths: Vec<usize> = std::iter::once(body)
+        .chain(attachments.iter().map(|(_, text)| *text))
+        .map(|part| part.chars().count())
+        .collect();
+    let shares = fair_shares(&lengths, max_chars);
+    let head = |text: &str, n: usize| text.chars().take(n).collect::<String>();
+    let mut out = head(body, shares[0]);
+    for ((name, text), share) in attachments.iter().zip(&shares[1..]) {
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&format!("[Attachment: {name}]\n{}", head(text, *share)));
+    }
+    out
+}
+
+/// How many of `budget` characters each part gets: shortest parts first,
+/// each taking at most an equal split of what is left.
+fn fair_shares(lengths: &[usize], budget: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..lengths.len()).collect();
+    order.sort_by_key(|&i| lengths[i]);
+    let mut shares = vec![0; lengths.len()];
+    let mut left = budget;
+    for (served, &i) in order.iter().enumerate() {
+        let share = lengths[i].min(left / (lengths.len() - served));
+        shares[i] = share;
+        left -= share;
+    }
+    shares
 }
 
 pub(crate) fn clean_and_trim_body(body: &str, max_chars: usize) -> String {
@@ -1143,6 +1219,7 @@ mod tests {
             sort_order: 1,
             created_at: 0,
             updated_at: 0,
+            chart: None,
         };
 
         let result = extract_email(&db, provider, &lens, "email1", None)
@@ -1205,6 +1282,7 @@ mod tests {
             sort_order: 1,
             created_at: 0,
             updated_at: 0,
+            chart: None,
         };
         (db, lens)
     }
@@ -1405,6 +1483,146 @@ mod tests {
             &json!({"vendor": "Acme", "amount": {"amount": 10.0, "currency": "EUR"}, "status": "unpaid"}),
             &invoice_schema()
         ));
+    }
+
+    #[test]
+    fn without_attachments_the_text_is_the_body() {
+        assert_eq!(extraction_text("Invoice attached.", &[], 4_000), "Invoice attached.");
+    }
+
+    #[test]
+    fn a_short_body_leaves_the_rest_of_the_budget_to_the_pdf() {
+        let body = "b".repeat(100);
+        let pdf = "p".repeat(10_000);
+        let text = extraction_text(&body, &[("invoice.pdf", pdf.as_str())], 4_000);
+        assert!(text.contains(&body), "{text}");
+        assert_eq!(text.matches('p').count(), 3_900 + "invoice.pdf".matches('p').count());
+    }
+
+    #[test]
+    fn a_long_body_and_a_long_pdf_split_the_budget() {
+        let body = "b".repeat(5_000);
+        let pdf = "p".repeat(5_000);
+        let text = extraction_text(&body, &[("x.pdf", pdf.as_str())], 4_000);
+        assert_eq!(text.matches('b').count(), 2_000);
+        assert_eq!(text.matches('p').count(), 2_000 + 1);
+    }
+
+    #[test]
+    fn each_attachment_is_headed_by_its_file_name_after_the_body() {
+        let text = extraction_text(
+            "See attached.",
+            &[("invoice-2041.pdf", "Total due: 1,250.00 EUR")],
+            4_000,
+        );
+        assert_eq!(
+            text,
+            "See attached.\n\n[Attachment: invoice-2041.pdf]\nTotal due: 1,250.00 EUR"
+        );
+    }
+
+    /// The contact fixture's email, carrying `pdf` as an attachment whose
+    /// bytes sit in the row, as IMAP stores them.
+    fn attach_inline_pdf(db: &Database, filename: &str, pdf: &[u8]) {
+        use base64::Engine;
+        db.insert_email_attachment_metas_batch(&[(
+            "email1".into(),
+            "acct1".into(),
+            format!("INLINE::{filename}"),
+            filename.into(),
+            "application/pdf".into(),
+            pdf.len() as i64,
+            Some(base64::engine::general_purpose::STANDARD.encode(pdf)),
+        )])
+        .expect("insert meta");
+    }
+
+    fn prompt_sent(provider: &FakeAiProvider) -> String {
+        provider.chat_calls()[0]
+            .iter()
+            .find(|m| m.role == "user")
+            .map(|m| m.content.clone())
+            .expect("user message")
+    }
+
+    #[tokio::test]
+    async fn a_lens_reads_the_text_of_a_pdf_the_email_carries() {
+        let (db, lens) = contact_fixture("100");
+        let pdf = crate::services::pdf_text::fixture::pdf_with_lines(&["Total due: 1,250.00 EUR"]);
+        attach_inline_pdf(&db, "invoice-2041.pdf", &pdf);
+        let provider = Arc::new(FakeAiProvider::new());
+        provider.push_chat_response(r#"{"name": "Example Labs"}"#);
+
+        extract_email(&db, provider.clone(), &lens, "email1", None)
+            .await
+            .expect("extract");
+
+        let prompt = prompt_sent(&provider);
+        assert!(prompt.contains("[Attachment: invoice-2041.pdf]"), "{prompt}");
+        assert!(prompt.contains("Total due: 1,250.00 EUR"), "{prompt}");
+    }
+
+    #[tokio::test]
+    async fn a_lens_reads_a_pdf_downloaded_to_the_data_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Database::new(dir.path().to_path_buf()).expect("db");
+        let lens = contact_fixture("100").1;
+        db.set_preference("ai_monthly_budget", "100").expect("budget");
+        db.connection()
+            .execute(
+                "INSERT INTO accounts (id, provider, email, name, created_at)
+                 VALUES ('acct1', 'gmail', 'me@example.com', 'Me', 0)",
+                [],
+            )
+            .expect("insert account");
+        db.connection()
+            .execute(
+                "INSERT INTO emails
+                 (id, account_id, thread_id, subject, sender, sender_email, sender_domain,
+                  recipients_json, cc_json, snippet, timestamp, is_read, category, mailbox, created_at)
+                 VALUES
+                 ('email1', 'acct1', 'thread1', 'Your invoice', 'Example Cloud',
+                  'billing@example.com', 'example.com', '[]', '[]', 'invoice', 1779187200,
+                  0, 'primary', 'inbox', 1779187200)",
+                [],
+            )
+            .expect("insert email");
+        db.insert_email_attachment_meta("email1", "acct1", "att-1", "invoice.pdf", "application/pdf", 1)
+            .expect("insert meta");
+        std::fs::create_dir_all(dir.path().join("attachments")).expect("mkdir");
+        let pdf = crate::services::pdf_text::fixture::pdf_with_lines(&["Amount due: 87.40 USD"]);
+        std::fs::write(dir.path().join("attachments/invoice.pdf"), pdf).expect("write pdf");
+        db.connection()
+            .execute(
+                "UPDATE email_attachment_meta SET file_path = 'attachments/invoice.pdf' WHERE email_id = 'email1'",
+                [],
+            )
+            .expect("set path");
+        let provider = Arc::new(FakeAiProvider::new());
+        provider.push_chat_response(r#"{"name": "Example Cloud"}"#);
+
+        extract_email(&db, provider.clone(), &lens, "email1", None)
+            .await
+            .expect("extract");
+
+        assert!(prompt_sent(&provider).contains("Amount due: 87.40 USD"));
+    }
+
+    #[tokio::test]
+    async fn a_pdf_that_cannot_be_read_leaves_the_body_to_the_lens() {
+        let (db, lens) = contact_fixture("100");
+        attach_inline_pdf(&db, "broken.pdf", b"not a pdf at all");
+        let provider = Arc::new(FakeAiProvider::new());
+        provider.push_chat_response(r#"{"name": "Example Labs"}"#);
+
+        let result = extract_email(&db, provider.clone(), &lens, "email1", None)
+            .await
+            .expect("extract");
+
+        assert_eq!(result.status, ExtractionStatus::Ok);
+        let prompt = prompt_sent(&provider);
+        assert!(prompt.contains("Reach Example Labs"), "{prompt}");
+        assert!(!prompt.contains("broken.pdf"), "{prompt}");
     }
 
     #[test]

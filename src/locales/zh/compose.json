@@ -58,6 +58,8 @@
     "purple": "紫色"
   },
   "clearFormatting": "清除格式",
+  "indent": "增加缩进",
+  "outdent": "减少缩进",
   "showCc": "添加抄送",
   "showBcc": "添加密送",
   "minimize": "最小化",

@@ -387,6 +387,22 @@ In a Lens's settings, **Test** shows how many emails the filters you are editing
 three most recent ones, before you save. Changing the columns or the prompt marks the extracted
 rows as out of date, and the next **Run backfill** extracts them again, keeping the values you
 edited by hand. Long values are cut to three lines in the table; **more** shows the rest.
+Clicking the subject of a row opens its email beside the table, in the same reading pane as the inbox, attachments included;
+**Open in the inbox** at the top of the pane shows it in the inbox instead.
+
+<!-- claim:ai-lenses-5 -->
+**Chart** draws a bar chart above the table: one bar per week, month or year (month by default, in
+your local time), counting the rows or adding up a number or currency column, optionally only the
+rows where a text or choice column has one of the values you tick. It covers every row of the Lens that the table's column filters keep, not only the rows loaded in
+the table, and is saved with the Lens. Amounts in different currencies are never added up: each currency gets its own bars, side by
+side in its own colour, up to three; amounts in further currencies are left out and named below
+the chart, and so are amounts without a currency.
+**Remove chart** takes it away.
+
+<!-- claim:ai-lenses-6 -->
+A Lens reads the email and the text of the PDFs attached to it that are already on this computer
+(downloaded, stored with the email, or saved by an attachment rule), so an invoice whose amount is only in the attached PDF still
+fills its columns. To read a row extracted earlier again, use **↻** at the end of the row.
 
 ## Skills {#skills}
 
