@@ -3430,7 +3430,7 @@ mod compatible_server_tests {
             .mount(&server)
             .await;
 
-        let result = compatible(&server)
+        let result = client_for(&server, "strict-chat-template-kwargs")
             .complete(
                 "classify",
                 CompletionOptions {
@@ -3497,10 +3497,10 @@ mod compatible_server_tests {
         server
     }
 
-    /// A client for `model` on `server`. A refused temperature is remembered
-    /// for the whole test process by base URL and model, and wiremock hands a
-    /// later test the same port: every test that gets one refused names its
-    /// own model.
+    /// A client for `model` on `server`. Refused optional fields (`temperature`,
+    /// `chat_template_kwargs`) are remembered for the whole test process by
+    /// base URL and model, and wiremock hands a later test the same port: every
+    /// test that gets one refused names its own model.
     fn client_for(server: &MockServer, model: &str) -> OpenRouterClient {
         OpenRouterClient::openai_compatible(&server.uri(), String::new(), model.into(), String::new())
     }
@@ -3938,10 +3938,11 @@ mod compatible_server_tests {
             think: Some(false),
             ..CompletionOptions::default()
         };
-        let c1 = compatible(&server);
+        let model = "remembers-refused-chat-template-kwargs";
+        let c1 = client_for(&server, model);
         c1.complete("hello", opts.clone()).await.expect("first retry succeeds");
         // Fresh client on the same server omits chat_template_kwargs up front.
-        let c2 = compatible(&server);
+        let c2 = client_for(&server, model);
         c2.complete("world", opts).await.expect("second call succeeds");
 
         let received = server.received_requests().await.expect("requests");
@@ -3950,12 +3951,7 @@ mod compatible_server_tests {
         assert!(last_body.get("chat_template_kwargs").is_none());
 
         // Another model on the same server still sends chat_template_kwargs.
-        let other_model = OpenRouterClient::openai_compatible(
-            &server.uri(),
-            String::new(),
-            "sibling-model".to_string(),
-            String::new(),
-        );
+        let other_model = client_for(&server, "sibling-chat-template-kwargs");
         other_model
             .complete(
                 "sibling",
@@ -3996,11 +3992,12 @@ mod compatible_server_tests {
             think: Some(false),
             ..CompletionOptions::default()
         };
-        let c1 = compatible(&server);
+        let model = "unrelated-400-keeps-chat-template-kwargs";
+        let c1 = client_for(&server, model);
         assert!(c1.complete("first", opts.clone()).await.is_err());
 
         // Next call on the same server + model MUST still include chat_template_kwargs.
-        let c2 = compatible(&server);
+        let c2 = client_for(&server, model);
         c2.complete("second", opts).await.expect("second call succeeds");
 
         let received = server.received_requests().await.expect("requests");
