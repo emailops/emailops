@@ -1,4 +1,4 @@
-"""Tests for `verify.sh launch --fresh` mode.
+"""Tests for `verify.sh launch --fresh` mode and its safety guards.
 
     cd .claude/skills/verify-emailops/scripts && python3 -m unittest test_verify_fresh
 """
@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 VERIFY_SH = pathlib.Path(__file__).resolve().parent / "verify.sh"
+REPO = VERIFY_SH.parents[4]
 
 
 class VerifyFreshLaunchTest(unittest.TestCase):
@@ -29,44 +30,49 @@ class VerifyFreshLaunchTest(unittest.TestCase):
             env=env,
         )
 
-    def test_fresh_flag_wipes_target_dir_and_skips_demo_db_seeding(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = pathlib.Path(tmp)
-            fresh_dir = tmp_path / "fresh-data"
-            fresh_dir.mkdir()
-            (fresh_dir / "stale.txt").write_text("old state")
-            run_dir = tmp_path / "run-1"
-
+    def test_dry_run_validates_repo_fresh_dir_without_deleting_files(self):
+        # Dry run must validate the path without mutating or deleting anything on disk.
+        fresh_dir = REPO / ".emailops-verify-fresh-unit-test"
+        fresh_dir.mkdir(exist_ok=True)
+        marker = fresh_dir / "keep-in-dry-run.txt"
+        marker.write_text("do not delete during dry run")
+        try:
             res = self._run_verify(
                 ["launch", "--fresh"],
                 {
                     "VERIFY_FRESH_DATA_DIR": str(fresh_dir),
-                    "VERIFY_RUN_DIR": str(run_dir),
                     "VERIFY_PORT": "19421",
                     "TAURI_WEBDRIVER_PORT": "19445",
                 },
             )
             self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
-            self.assertTrue(fresh_dir.exists())
-            self.assertFalse((fresh_dir / "stale.txt").exists(), "stale files must be wiped by --fresh")
-            self.assertFalse((fresh_dir / "emailops.db").exists(), "--fresh must not pre-seed demo DB")
-            self.assertEqual((run_dir / "data_dir").read_text().strip(), str(fresh_dir))
-            self.assertIn("dry-run", res.stdout)
+            self.assertIn("dry-run: fresh=1", res.stdout)
+            self.assertTrue(marker.exists(), "VERIFY_LAUNCH_DRY_RUN=1 must never delete files")
+        finally:
+            if marker.exists():
+                marker.unlink()
+            if fresh_dir.exists():
+                fresh_dir.rmdir()
 
-    def test_fresh_flag_refuses_production_data_dir(self):
+    def test_fresh_refuses_paths_outside_repo_or_other_data_dirs(self):
         with tempfile.TemporaryDirectory() as tmp:
-            run_dir = pathlib.Path(tmp) / "run-prod"
-            res = self._run_verify(
-                ["launch", "--fresh"],
-                {
-                    "VERIFY_FRESH_DATA_DIR": "/Users/test/Library/Application Support/com.emailops.app",
-                    "VERIFY_RUN_DIR": str(run_dir),
-                    "VERIFY_PORT": "19422",
-                    "TAURI_WEBDRIVER_PORT": "19446",
-                },
-            )
-            self.assertNotEqual(res.returncode, 0)
-            self.assertIn("production", res.stderr.lower())
+            bad_targets = [
+                tmp,  # outside repo
+                str(REPO / ".emailops-data"),
+                str(REPO / ".emailops-demo-data"),
+                "/Users/test/Library/Application Support/com.emailops.app",
+            ]
+            for target in bad_targets:
+                res = self._run_verify(
+                    ["launch", "--fresh"],
+                    {
+                        "VERIFY_FRESH_DATA_DIR": target,
+                        "VERIFY_PORT": "19422",
+                        "TAURI_WEBDRIVER_PORT": "19446",
+                    },
+                )
+                self.assertNotEqual(res.returncode, 0, msg=f"--fresh must refuse {target}")
+                self.assertIn("refusing", res.stderr.lower())
 
     def test_unknown_launch_option_fails_fast(self):
         res = self._run_verify(["launch", "--bogus-flag"])

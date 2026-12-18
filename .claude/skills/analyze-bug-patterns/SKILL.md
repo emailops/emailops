@@ -13,7 +13,7 @@ This skill is **read-only with respect to repository code**: it never edits appl
 
 ## Hard Rules
 
-1. **Deterministic numbers only.** Never estimate commit counts, fix ratios, test-coverage percentages, or session totals by hand. Every number cited in the report must come verbatim from `<out>/metrics.json` or a targeted command whose output you verified.
+1. **Deterministic counts vs. heuristic estimates.** Never invent commit counts, PR counts, or test-presence totals by hand: every count comes from `<out>/metrics.json`. Root-cause and session-trigger percentages are reproducible keyword/pattern **heuristic estimates** — label them explicitly as estimates in the report, never as exact ground truth.
 2. **Reconcile buckets honestly.** Always separate **escaped product-bug PRs** from **security/audit hardening**, **dependency/CVE bumps**, **CI/tooling fixes**, and **in-branch iteration fixes**. Never inflate defect counts by lumping dependency bumps or test-harness tweaks into product bugs.
 3. **Strict privacy.**
    - Never open, query, or copy data from any mail database (`*.db`, `*.sqlite`), `private-evals/`, or application data directories.
@@ -37,7 +37,8 @@ python3 .claude/skills/analyze-bug-patterns/scripts/collect_metrics.py \
 
 Useful flags:
 - `--project-match <substr>`: override which directories under `~/.claude/projects/` are scanned (defaults to the repository's base name, resolving linked worktrees automatically).
-- `--exclude-match <csv>`: comma-separated substrings to skip (default: `landingpage,scratchpad`).
+- `--exclude-match <csv>`: comma-separated substrings to skip (default: `landingpage,scratchpad,coordination,work-item`).
+- `--bucket-overrides <json>`: optional JSON map of PR number or branch name to PR bucket (`product_bug`, `audit_hardening`, `dep_security`, `ci_tooling`) when generic branch patterns misclassify a PR.
 - `--skip-sessions`: run git-only analysis when no local Claude Code transcripts exist.
 
 Read the printed summary and inspect `<scratch>/metrics.json`. Verify that all totals reconcile before moving to Phase 2.

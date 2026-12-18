@@ -60,8 +60,21 @@ class CommitClassificationTest(unittest.TestCase):
             collect_metrics.classify_fix_pr("fix/gmail-draft-half-typed-address", ["fix: skip bad address"]),
             "product_bug",
         )
+        self.assertEqual(
+            collect_metrics.classify_fix_pr(
+                "custom-branch",
+                ["fix: something"],
+                overrides={"99": "audit_hardening"},
+                pr_num=99,
+            ),
+            "audit_hardening",
+        )
 
     def test_classifies_root_cause_buckets(self):
+        self.assertEqual(
+            collect_metrics.classify_root_cause("fix: sanitize pasted html", ""),
+            "Security / Privacy / CSP",
+        )
         self.assertEqual(
             collect_metrics.classify_root_cause("fix: handle IMAP INTERNALDATE NIL", ""),
             "Provider & Protocol Quirks",
@@ -196,7 +209,10 @@ class SessionCollectionTest(unittest.TestCase):
             ]
             (pdir / "sess1.jsonl").write_text("\n".join(json.dumps(r) for r in records) + "\n")
             sm = collect_metrics.collect_session_metrics(
-                pathlib.Path(tmp), project_match="myproj", since="2026-12-01"
+                pathlib.Path(tmp),
+                project_match="myproj",
+                since="2026-12-01",
+                private_strings=["SecretCustomerName"],
             )
             self.assertEqual(sm["window_sessions"], 1)
             self.assertEqual(sm["ts_tdd_ordering"]["test_first"], 1)
@@ -205,6 +221,23 @@ class SessionCollectionTest(unittest.TestCase):
             serialized = json.dumps(sm)
             self.assertNotIn("alice@secret.example", serialized)
             self.assertIn("<email>", serialized)
+            self.assertEqual(
+                collect_metrics.mask_pii("Contact SecretCustomerName today", ["SecretCustomerName"]),
+                "Contact <redacted> today",
+            )
+
+    def test_excludes_coordination_and_work_item_dirs_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for dname in ("-Users-dev-myproj", "-Users-dev-bahia-coordination-myproj", "-Users-dev-work-item-fill-myproj"):
+                d = pathlib.Path(tmp) / dname
+                d.mkdir()
+                lines = [
+                    json.dumps({"type": "user", "timestamp": "2026-12-10T10:00:00Z", "message": {"role": "user", "content": "hi"}})
+                ] * 5
+                (d / "s.jsonl").write_text("\n".join(lines) + "\n")
+            sm = collect_metrics.collect_session_metrics(pathlib.Path(tmp), project_match="myproj", since="2026-12-01")
+            self.assertEqual(sm["project_dirs_count"], 1)
+            self.assertEqual(sm["window_sessions"], 1)
 
 
 class RenderReportTest(unittest.TestCase):
@@ -285,6 +318,12 @@ class RenderReportTest(unittest.TestCase):
         narr["verdict_bullets"] = ["Leak: realperson@company.org reported a crash."]
         with self.assertRaises(ValueError):
             render_report.render_html(self._sample_metrics(), narr)
+
+    def test_rejects_clone_local_private_strings_in_output(self):
+        narr = self._sample_narrative()
+        narr["verdict_bullets"] = ["Leak: TopSecretClientName reported a crash."]
+        with self.assertRaises(ValueError):
+            render_report.render_html(self._sample_metrics(), narr, private_strings=["topsecretclientname"])
 
 
 if __name__ == "__main__":

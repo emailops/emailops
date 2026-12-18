@@ -22,9 +22,9 @@ EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 ROOT_CAUSE_PATTERNS: List[Tuple[str, str]] = [
     (
         "Security / Privacy / CSP",
-        r"\b(csp|hash|sanitiz|security|rustsec|advisory|minimatch|glob|ammonia|lettre|lock|"
-        r"password|credential|keychain|detail out of|leak|injection|escape|scheme|confirmation|"
-        r"remote content)\b",
+        r"\b(csp|sanitiz\w*|security|rustsec|cve-\d+|advisory|advisories|minimatch|glob|ammonia|lettre|"
+        r"app.?lock|main.?password|credential|keychain|detail out of|leak|injection|escape|scheme|"
+        r"confirmation|remote content|tracking pixel|csp.*hash|sha-?256|pin.*release)\b",
     ),
     (
         "Provider & Protocol Quirks",
@@ -95,9 +95,31 @@ NOISE_PREFIXES = (
 )
 
 
-def mask_pii(text: str) -> str:
-    """Mask email addresses and normalize whitespace."""
+def load_private_strings(repo: Optional[pathlib.Path]) -> List[str]:
+    """Load clone-local `.git/info/private-strings` entries if present."""
+    if repo is None:
+        return []
+    try:
+        common = _run_git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).strip()
+    except subprocess.CalledProcessError:
+        return []
+    pfile = pathlib.Path(common) / "info" / "private-strings"
+    if not pfile.is_file():
+        return []
+    entries: List[str] = []
+    for raw in pfile.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            entries.append(line)
+    return entries
+
+
+def mask_pii(text: str, private_strings: Sequence[str] = ()) -> str:
+    """Mask email addresses and clone-local private strings, and normalize whitespace."""
     cleaned = EMAIL_RE.sub("<email>", text)
+    for secret in private_strings:
+        if secret:
+            cleaned = re.sub(re.escape(secret), "<redacted>", cleaned, flags=re.I)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
@@ -139,17 +161,27 @@ def diff_has_test(files: Sequence[str], diff_text: str) -> bool:
     return bool(re.search(r"#\[(?:tokio::)?test\]|\b(?:it|test|describe)\s*\(|def test_", added))
 
 
-def classify_fix_pr(branch: str, subjects: Sequence[str]) -> str:
+def classify_fix_pr(
+    branch: str,
+    subjects: Sequence[str],
+    overrides: Optional[Dict[str, str]] = None,
+    pr_num: Optional[int] = None,
+) -> str:
+    if overrides:
+        if pr_num is not None and str(pr_num) in overrides:
+            return overrides[str(pr_num)]
+        if branch in overrides:
+            return overrides[branch]
     br = branch.lower()
     joined = (branch + " " + " ".join(subjects)).lower()
-    if re.search(r"(audit-wave|t-0070|t-0072|t-0073|t-0082|ai-drift|audit-)", br):
+    if re.search(r"(audit|hardening|\bsec-|security-fix|ai-drift)", br):
         return "audit_hardening"
     if re.search(
-        r"(rustsec|advisory|advisories|dependabot|bump-|dependency-bumps|ammonia|minimatch|lettre|url-cookie)",
+        r"(rustsec|cve-|advisory|advisories|dependabot|bump-|dependency-bumps)",
         joined,
     ):
         return "dep_security"
-    if re.search(r"(scripts-|verify-sweep|docs-claims|model-memory|ci-|test-|worktree-task-246|worktree-task-262)", br):
+    if re.search(r"(scripts-|verify-sweep|docs-claims|model-memory|ci-|worktree|gates|mutants|test-)", br):
         return "ci_tooling"
     return "product_bug"
 
@@ -180,7 +212,11 @@ def _is_code_file(path: str) -> bool:
     return "/" in path or path.endswith((".rs", ".ts", ".tsx", ".js", ".mjs", ".py", ".go", ".css"))
 
 
-def collect_git_metrics(repo: pathlib.Path, since: str) -> Dict[str, Any]:
+def collect_git_metrics(
+    repo: pathlib.Path,
+    since: str,
+    bucket_overrides: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     sep = "<<<COMMIT_SEP>>>"
     fsep = "<<<FIELD_SEP>>>"
     fmt = f"{sep}%H{fsep}%P{fsep}%ai{fsep}%s{fsep}%b{fsep}"
@@ -293,7 +329,7 @@ def collect_git_metrics(repo: pathlib.Path, since: str) -> Dict[str, Any]:
         for k in ("product_bug", "audit_hardening", "dep_security", "ci_tooling")
     }
     for p in win_fix_prs:
-        bucket = classify_fix_pr(p["branch"], p["subjects"])
+        bucket = classify_fix_pr(p["branch"], p["subjects"], overrides=bucket_overrides, pr_num=p["pr"])
         win_breakdown[bucket]["prs"] += 1
         win_breakdown[bucket]["fixes"] += p["n_fix"]
 
@@ -394,7 +430,10 @@ def collect_git_metrics(repo: pathlib.Path, since: str) -> Dict[str, Any]:
             "window_dedicated_fix_breakdown": win_breakdown,
             "top_churn_feat_prs": sorted(win_feat_with_fixes, key=lambda x: -x["n_fix"])[:12],
             "recent_product_bug_prs": [
-                p for p in win_fix_prs if classify_fix_pr(p["branch"], p["subjects"]) == "product_bug"
+                p
+                for p in win_fix_prs
+                if classify_fix_pr(p["branch"], p["subjects"], overrides=bucket_overrides, pr_num=p["pr"])
+                == "product_bug"
             ][:20],
         },
         "window_tests": {
@@ -426,7 +465,8 @@ def collect_session_metrics(
     projects_dir: pathlib.Path,
     project_match: str,
     since: str,
-    exclude_patterns: Sequence[str] = ("landingpage", "scratchpad"),
+    exclude_patterns: Sequence[str] = ("landingpage", "scratchpad", "coordination", "work-item"),
+    private_strings: Sequence[str] = (),
 ) -> Dict[str, Any]:
     if not projects_dir.exists() or not projects_dir.is_dir():
         return {"available": False, "reason": f"projects dir not found: {projects_dir}"}
@@ -503,7 +543,7 @@ def collect_session_metrics(
                         if m_cmd:
                             skill_counts[m_cmd.group(1)] += 1
                         continue
-                    events_seq.append(("USER", (ts or "")[:16], mask_pii(raw_txt)[:240]))
+                    events_seq.append(("USER", (ts or "")[:16], mask_pii(raw_txt, private_strings)[:240]))
 
                 elif otype == "assistant" and role == "assistant" and isinstance(content, list):
                     for block in content:
@@ -551,7 +591,7 @@ def collect_session_metrics(
                                     if m2:
                                         cmsg = m2.group(1).strip()
                                 if cmsg:
-                                    events_seq.append(("COMMIT", (ts or "")[:16], mask_pii(cmsg)[:140]))
+                                    events_seq.append(("COMMIT", (ts or "")[:16], mask_pii(cmsg, private_strings)[:140]))
 
             user_events = [e for e in events_seq if e[0] == "USER"]
             if not user_events:
@@ -694,7 +734,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Claude Code projects directory (default: ~/.claude/projects)",
     )
     parser.add_argument("--project-match", default="", help="Substring to match Claude project dirs")
-    parser.add_argument("--exclude-match", default="landingpage,scratchpad", help="Comma-separated exclusions")
+    parser.add_argument(
+        "--exclude-match",
+        default="landingpage,scratchpad,coordination,work-item",
+        help="Comma-separated exclusions",
+    )
+    parser.add_argument(
+        "--bucket-overrides",
+        default="",
+        help="Optional JSON file mapping PR number or branch name -> bucket (product_bug|audit_hardening|dep_security|ci_tooling)",
+    )
     parser.add_argument("--skip-sessions", action="store_true", help="Skip Claude Code session scanning")
     parser.add_argument("--out", required=True, help="Output JSON path for metrics")
     parser.add_argument("--timelines-out", default="", help="Optional separate JSON path for sanitized timelines")
@@ -711,15 +760,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except subprocess.CalledProcessError:
         pass
 
+    overrides: Dict[str, str] = {}
+    if args.bucket_overrides:
+        overrides = json.loads(pathlib.Path(args.bucket_overrides).read_text(encoding="utf-8"))
+
+    private_strings = load_private_strings(repo)
     project_match = args.project_match or re.sub(r"v\d+$", "", repo_name) or repo_name
-    git_metrics = collect_git_metrics(repo, since=args.since)
+    git_metrics = collect_git_metrics(repo, since=args.since, bucket_overrides=overrides)
 
     if args.skip_sessions:
         session_metrics: Dict[str, Any] = {"available": False, "reason": "skipped via --skip-sessions"}
     else:
         excludes = [x.strip() for x in args.exclude_match.split(",") if x.strip()]
         session_metrics = collect_session_metrics(
-            pathlib.Path(args.projects_dir), project_match=project_match, since=args.since, exclude_patterns=excludes
+            pathlib.Path(args.projects_dir),
+            project_match=project_match,
+            since=args.since,
+            exclude_patterns=excludes,
+            private_strings=private_strings,
         )
 
     timelines = session_metrics.pop("notable_timelines", []) if session_metrics.get("available") else []

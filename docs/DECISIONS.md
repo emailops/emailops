@@ -5548,3 +5548,19 @@ mail.
 **Rejected:** Continuing to process Spam and Trash silently (wastes paid tokens and creates noisy
 tasks/facts from junk mail). Adding per-folder AI toggles in the same change (can be layered on
 later if a user explicitly asks to opt a folder back in).
+
+## 2026-12-18 — Gate agent-authored branches with architectural tests and post-diff adversarial review
+
+**Decision:** Encode EmailOps' recurring cross-cutting invariants directly in automated architectural
+tests (`src/lib/tauriListenGuard.test.ts`, `src-tauri/tests/architectural_guards.rs`,
+`src-tauri/tests/hostile_provider_corpus.rs`, and production `EXPLAIN QUERY PLAN` helpers) and
+require a read-only `adversarial-reviewer` pass against `origin/main...HEAD` on feature and
+moderate-fix branches before opening a PR.
+**Context:** A 7-month retrospective of 1,957 commits and 259 sessions showed ~42% of non-merge
+commits remained bug fixes despite 86.5% regression-test compliance and strong TDD adherence.
+Author-written tests shared the author's blind spots, while independent post-implementation diff
+reviews repeatedly caught 5–10 real bugs per PR and static architectural gates reliably eliminated
+whole defect classes.
+**Rejected:** Adding more prose checklists to `CLAUDE.md` alone (decays over long sessions and
+cannot catch sibling-path omissions); relying solely on front-loaded plan-time review (misses
+implementation-level bugs in callers, concurrency, and provider quirks).

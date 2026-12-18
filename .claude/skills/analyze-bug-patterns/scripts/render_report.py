@@ -49,6 +49,7 @@ def render_html(
     metrics: Dict[str, Any],
     narrative: Dict[str, Any],
     allow_emails: bool = False,
+    private_strings: Sequence[str] = (),
 ) -> str:
     meta = metrics.get("meta", {})
     git = metrics.get("git", {})
@@ -173,7 +174,7 @@ def render_html(
     if sessions.get("available") and trigger_chart_data:
         session_section = f"""
 <div class="card chart" id="c-triggers">
-  <strong>What triggered fix commits inside Claude sessions (N = {traced} traced commits)</strong>
+  <strong>Heuristic estimate: what preceded fix commits in Claude sessions (N = {traced} traced commits)</strong>
   <svg viewBox="0 0 680 {max(140, len(trigger_chart_data)*34 + 24)}" role="img" aria-label="Session fix triggers"></svg>
   <div class="tip"></div>
 </div>
@@ -330,7 +331,7 @@ ol.opts li{{margin:8px 0}}
 <h2>3. Root Causes &amp; Code Hotspots (Focus Window)</h2>
 <div class="grid-2">
   <div class="card chart" id="c-rc">
-    <strong>Primary root-cause buckets (N = {win_rc_total} window fixes)</strong>
+    <strong>Heuristic root-cause buckets (N = {win_rc_total} window fixes; keyword estimate)</strong>
     <svg viewBox="0 0 460 {max(180, len(rc_chart_data)*32 + 20)}" role="img" aria-label="Root causes"></svg>
     <div class="tip"></div>
   </div>
@@ -451,7 +452,35 @@ ol.opts li{{margin:8px 0}}
         leaks = EMAIL_RE.findall(out)
         if leaks:
             raise ValueError(f"Privacy guard blocked unmasked email address(es) in report output ({len(leaks)} found)")
+    out_lower = out.lower()
+    for secret in private_strings:
+        if secret and secret.lower() in out_lower:
+            raise ValueError("Privacy guard blocked a clone-local private string in report output")
     return out
+
+
+def _load_repo_private_strings(repo_path: Optional[str]) -> List[str]:
+    if not repo_path:
+        return []
+    import subprocess
+
+    try:
+        common = subprocess.run(
+            ["git", "-C", repo_path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except subprocess.CalledProcessError:
+        return []
+    pfile = pathlib.Path(common) / "info" / "private-strings"
+    if not pfile.is_file():
+        return []
+    return [
+        line.strip()
+        for line in pfile.read_text(encoding="utf-8", errors="replace").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -459,12 +488,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--metrics", required=True, help="Path to metrics.json from collect_metrics.py")
     parser.add_argument("--narrative", required=True, help="Path to narrative.json authored by the agent")
     parser.add_argument("--out", required=True, help="Output HTML file path")
+    parser.add_argument("--repo", default=".", help="Git repo path for loading .git/info/private-strings")
     parser.add_argument("--allow-synthetic-emails", action="store_true", help="Disable strict zero-email guard")
     args = parser.parse_args(argv)
 
     metrics = json.loads(pathlib.Path(args.metrics).read_text(encoding="utf-8"))
     narrative = json.loads(pathlib.Path(args.narrative).read_text(encoding="utf-8"))
-    rendered = render_html(metrics, narrative, allow_emails=args.allow_synthetic_emails)
+    private_strings = _load_repo_private_strings(args.repo)
+    rendered = render_html(
+        metrics,
+        narrative,
+        allow_emails=args.allow_synthetic_emails,
+        private_strings=private_strings,
+    )
 
     out_path = pathlib.Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

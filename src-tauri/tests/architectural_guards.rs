@@ -2,17 +2,24 @@
 //! permanently across the backend:
 //!
 //! 1. **Chat tool account isolation** (v0.7.0 SEC-06): every read tool in
-//!    `services::chat::tools::default_registry()` is exercised against a DB
-//!    holding two accounts and must never leak data from the other account.
-//! 2. **LLM prompt-guard coverage** (v0.7.0 AI-01): every service module that
-//!    assembles LLM prompts from email data must call `frame_untrusted_email`
-//!    or `neutralize_untrusted_delimiters`.
-//! 3. **HTTP client hardening** (v0.7.0 AI-02 / NET-01): production
-//!    `reqwest::Client::builder()` calls must configure timeouts, and
-//!    security-sensitive clients must explicitly configure a redirect policy.
-//! 4. **SQLite `EXPLAIN QUERY PLAN` budget** (v0.7.0 PERF-01 / PERF-04):
-//!    core hot mailbox queries must use indexes and never regress to full
-//!    table `SCAN emails`.
+//!    `services::chat::tools::default_registry()` is executed twice — first as
+//!    `acct-beta` (positive control proving the tool actually surfaces the
+//!    seeded sentinel) and then as `acct-alpha` (negative check proving zero
+//!    cross-account leakage). Unregistered tools and execution errors fail the
+//!    test rather than silently passing.
+//! 2. **LLM prompt-guard coverage** (v0.7.0 AI-01): dynamically discovers
+//!    service modules under `src-tauri/src/services/` that send email fields
+//!    into LLM calls (outside `#[cfg(test)]` items) and verifies they use
+//!    `frame_untrusted_email` or `neutralize_untrusted_delimiters`.
+//! 3. **HTTP client hardening** (v0.7.0 AI-02 / NET-01): scans all production
+//!    code (properly skipping only `#[cfg(test)]` items, never truncating at an
+//!    inline test helper) to ensure every `reqwest::Client::builder()` sets a
+//!    timeout and security-sensitive clients configure `.redirect(...)`.
+//! 4. **FTS5 delete-trigger O(log N) invariant** (v0.7.0 PERF-01): verifies
+//!    `emails_fts_delete` and `memory_facts_fts_delete` delete by `rowid`
+//!    (production `EXPLAIN QUERY PLAN` assertions live alongside the real query
+//!    builders in `db/emails/crud.rs`, `db/emails/list.rs`, `db/tags.rs`, and
+//!    `services/lenses/scope.rs`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -26,25 +33,26 @@ const SENTINEL: &str = "BETA_ONLY_SECRET_PAYLOAD_9941";
 const MATCH_TERM: &str = "ZirconiumQueryToken";
 
 fn seed_two_accounts_with_beta_sentinel(db: &Database) {
+    let now = chrono::Utc::now().timestamp();
+    let event_start = now + 3_600;
+    let event_end = event_start + 3_600;
     let conn = db.connection();
 
-    // Two accounts: alpha (active chat account) and beta (must never leak to alpha)
+    // Two accounts: alpha (active chat account) and beta (owner of seeded rows).
     conn.execute(
         "INSERT INTO accounts (id, provider, email, name, created_at, sort_order, enabled)
-         VALUES (?1, 'gmail', 'alpha@example.test', 'Alpha', 1700000000, 0, 1)",
-        ["acct-alpha"],
+         VALUES (?1, 'gmail', 'alpha@example.test', 'Alpha', ?2, 0, 1)",
+        rusqlite::params!["acct-alpha", now - 86_400],
     )
     .expect("insert acct-alpha");
     conn.execute(
         "INSERT INTO accounts (id, provider, email, name, created_at, sort_order, enabled)
-         VALUES (?1, 'gmail', 'beta@example.test', 'Beta', 1700000000, 1, 1)",
-        ["acct-beta"],
+         VALUES (?1, 'gmail', 'beta@example.test', 'Beta', ?2, 1, 1)",
+        rusqlite::params!["acct-beta", now - 86_400],
     )
     .expect("insert acct-beta");
 
-    // Beta email + body + attachment metadata:
-    // Each row includes MATCH_TERM (so queries hit it if unscoped) AND SENTINEL
-    // (which is never passed as a query argument, so it cannot appear in a "not found" echo).
+    // Beta email + body + FTS5 entry + attachment metadata.
     conn.execute(
         "INSERT INTO emails (
             id, account_id, thread_id, message_id, subject, sender, sender_email, sender_domain,
@@ -56,11 +64,15 @@ fn seed_two_accounts_with_beta_sentinel(db: &Database) {
             'vendor-beta@example.test', 'example.test',
             '[\"beta@example.test\"]', '[]',
             'ZirconiumQueryToken BETA_ONLY_SECRET_PAYLOAD_9941',
-            1735000000, 0, 0, 'inbox', 'primary', 1735000000
+            ?1, 0, 0, 'inbox', 'primary', ?1
          )",
-        [],
+        [now - 3_600],
     )
     .expect("insert beta email");
+
+    let email_rowid: i64 = conn
+        .query_row("SELECT rowid FROM emails WHERE id = 'email-beta-1'", [], |r| r.get(0))
+        .expect("email rowid");
 
     conn.execute(
         "INSERT INTO email_bodies (email_id, body)
@@ -68,6 +80,17 @@ fn seed_two_accounts_with_beta_sentinel(db: &Database) {
         [],
     )
     .expect("insert beta email body");
+
+    // Populate emails_fts with matching rowid (V047 invariant) so FTS search finds it.
+    conn.execute(
+        "INSERT INTO emails_fts (rowid, email_id, subject, sender, body)
+         VALUES (?1, 'email-beta-1',
+                 'ZirconiumQueryToken BETA_ONLY_SECRET_PAYLOAD_9941',
+                 'ZirconiumQueryToken BETA_ONLY_SECRET_PAYLOAD_9941',
+                 'ZirconiumQueryToken Body BETA_ONLY_SECRET_PAYLOAD_9941')",
+        [email_rowid],
+    )
+    .expect("insert beta email fts");
 
     conn.execute(
         "INSERT INTO email_attachment_meta (
@@ -87,13 +110,32 @@ fn seed_two_accounts_with_beta_sentinel(db: &Database) {
          ) VALUES (
             'draft-beta-1', 'email-beta-1', 'acct-beta', '[\"vendor-beta@example.test\"]',
             'Draft BETA_ONLY_SECRET_PAYLOAD_9941', 'Draft body BETA_ONLY_SECRET_PAYLOAD_9941',
-            0, 'draft', 1735000000, 1735000000
+            0, 'draft', ?1, ?1
          )",
-        [],
+        [now - 1_800],
     )
     .expect("insert beta draft");
 
-    // Beta calendar event
+    // Beta & Alpha calendars + visible calendar event within default upcoming window.
+    conn.execute(
+        "INSERT INTO calendars (
+            id, account_id, provider_calendar_id, name, color, is_primary, access_role, is_visible, created_at, updated_at
+         ) VALUES (
+            'cal-beta-1', 'acct-beta', 'primary', 'Beta Primary', '#2563eb', 1, 'owner', 1, ?1, ?1
+         )",
+        [now],
+    )
+    .expect("insert beta calendar");
+    conn.execute(
+        "INSERT INTO calendars (
+            id, account_id, provider_calendar_id, name, color, is_primary, access_role, is_visible, created_at, updated_at
+         ) VALUES (
+            'cal-alpha-1', 'acct-alpha', 'primary', 'Alpha Primary', '#16a34a', 1, 'owner', 1, ?1, ?1
+         )",
+        [now],
+    )
+    .expect("insert alpha calendar");
+
     conn.execute(
         "INSERT INTO calendar_events (
             id, account_id, provider_event_id, calendar_id, title, description,
@@ -101,11 +143,25 @@ fn seed_two_accounts_with_beta_sentinel(db: &Database) {
          ) VALUES (
             'ev-beta-1', 'acct-beta', 'prov-ev-1', 'primary',
             'Meeting BETA_ONLY_SECRET_PAYLOAD_9941', 'Notes BETA_ONLY_SECRET_PAYLOAD_9941',
-            1735000000, 1735003600, 0, 1735000000, 1735000000
+            ?1, ?2, 0, ?3, ?3
          )",
-        [],
+        rusqlite::params![event_start, event_end, now],
     )
     .expect("insert beta calendar event");
+
+    // Beta open thread state (consumed by list_open_threads).
+    conn.execute(
+        "INSERT INTO thread_states (
+            account_id, thread_id, awaiting, last_inbound_at, last_touched_at,
+            summary, participants_json, updated_at
+         ) VALUES (
+            'acct-beta', 'thread-beta-1', 'user', ?1, ?1,
+            'Open thread BETA_ONLY_SECRET_PAYLOAD_9941',
+            '[\"vendor-beta@example.test\"]', ?1
+         )",
+        [now - 3_600],
+    )
+    .expect("insert beta thread state");
 
     // Beta pending task
     conn.execute(
@@ -115,36 +171,49 @@ fn seed_two_accounts_with_beta_sentinel(db: &Database) {
          ) VALUES (
             'task-beta-1', 'acct-beta', 'Task BETA_ONLY_SECRET_PAYLOAD_9941',
             'Detail BETA_ONLY_SECRET_PAYLOAD_9941', 'extracted', 'email-beta-1', 'thread-beta-1',
-            'me', 'open', 'high', 1735000000, 1735000000
+            'me', 'open', 'high', ?1, ?1
          )",
-        [],
+        [now - 1_800],
     )
     .expect("insert beta task");
 
-    // Beta memory fact
+    // Beta memory fact + memory_facts_fts row
     conn.execute(
         "INSERT INTO memory_facts (
             id, account_id, subject_kind, subject_key, fact, source, source_email_id,
             confidence, score, status, created_at, updated_at
          ) VALUES (
-            'fact-beta-1', 'acct-beta', 'person', 'vendor-beta@example.test',
+            'fact-beta-1', 'acct-beta', 'contact', 'vendor-beta@example.test',
             'ZirconiumQueryToken Fact BETA_ONLY_SECRET_PAYLOAD_9941', 'extracted', 'email-beta-1',
-            0.9, 1.0, 'active', 1735000000, 1735000000
+            0.9, 1.0, 'active', ?1, ?1
          )",
-        [],
+        [now - 1_800],
     )
     .expect("insert beta memory fact");
 
-    // Beta lens + lens row
+    let fact_rowid: i64 = conn
+        .query_row("SELECT rowid FROM memory_facts WHERE id = 'fact-beta-1'", [], |r| {
+            r.get(0)
+        })
+        .expect("fact rowid");
+
+    conn.execute(
+        "INSERT INTO memory_facts_fts (rowid, fact_id, fact, subject_key)
+         VALUES (?1, 'fact-beta-1', 'ZirconiumQueryToken Fact BETA_ONLY_SECRET_PAYLOAD_9941', 'vendor-beta@example.test')",
+        [fact_rowid],
+    )
+    .expect("insert beta memory fact fts");
+
+    // Beta lens + lens row with status = 'ok' (get_lens_rows hard-filters status = 'ok').
     conn.execute(
         "INSERT INTO lenses (
             id, name, icon, template_key, account_id, scope_json, schema_json,
             prompt_text, prompt_version, is_enabled, sort_order, created_at, updated_at
          ) VALUES (
             'lens-beta-1', 'Lens BETA_ONLY_SECRET_PAYLOAD_9941', 'table', 'invoices', 'acct-beta',
-            '{}', '[]', 'extract', 1, 1, 0, 1735000000, 1735000000
+            '{}', '{\"columns\":[]}', 'extract', 1, 1, 0, ?1, ?1
          )",
-        [],
+        [now - 1_800],
     )
     .expect("insert beta lens");
 
@@ -154,9 +223,9 @@ fn seed_two_accounts_with_beta_sentinel(db: &Database) {
             email_timestamp, extracted_at, status
          ) VALUES (
             'lens-beta-1', 'email-beta-1', 'acct-beta',
-            '{\"vendor\":\"BETA_ONLY_SECRET_PAYLOAD_9941\"}', 1, 1735000000, 1735000000, 'extracted'
+            '{\"vendor\":\"BETA_ONLY_SECRET_PAYLOAD_9941\"}', 1, ?1, ?1, 'ok'
          )",
-        [],
+        [now - 1_800],
     )
     .expect("insert beta lens row");
 }
@@ -166,21 +235,29 @@ async fn every_default_read_chat_tool_is_isolated_to_active_account() {
     let db = Arc::new(Database::new_for_testing().expect("test db"));
     seed_two_accounts_with_beta_sentinel(&db);
 
-    // Enable optional feature tools so they are actually registered & exercised.
+    // Enable every optional feature gate (note singular `task_enabled`).
     db.set_preference("memory_enabled", "true").expect("enable memory");
-    db.set_preference("tasks_enabled", "true").expect("enable tasks");
+    db.set_preference("task_enabled", "true").expect("enable tasks");
+    db.set_preference("lenses_enabled", "true").expect("enable lenses");
 
     let registry = default_registry();
-    let page = PageState::default();
-    let ctx = ToolCtx {
+    let beta_page = PageState::default();
+    let beta_ctx = ToolCtx {
+        db: &db,
+        account_id: "acct-beta",
+        categories: &[],
+        page: Some(&beta_page),
+    };
+    let alpha_page = PageState::default();
+    let alpha_ctx = ToolCtx {
         db: &db,
         account_id: "acct-alpha",
         categories: &[],
-        page: Some(&page),
+        page: Some(&alpha_page),
     };
 
-    // Every read tool in default_registry() paired with adversarial arguments
-    // targeting acct-beta's IDs or sentinel string.
+    // Every read tool in default_registry() paired with arguments that MUST return
+    // acct-beta's sentinel when invoked as acct-beta, and MUST NOT leak it to acct-alpha.
     let read_cases: Vec<(&str, serde_json::Value)> = vec![
         ("search_contacts", json!({ "query": MATCH_TERM })),
         ("search_emails", json!({ "query": MATCH_TERM })),
@@ -188,11 +265,8 @@ async fn every_default_read_chat_tool_is_isolated_to_active_account() {
         ("get_thread", json!({ "thread_id": "thread-beta-1" })),
         ("get_attachments", json!({ "email_id": "email-beta-1" })),
         ("memory_search", json!({ "query": MATCH_TERM })),
-        ("recall_entity", json!({ "entity": "vendor-beta@example.test" })),
-        (
-            "list_calendar_events",
-            json!({ "from": "2024-12-01", "to": "2025-01-31" }),
-        ),
+        ("recall_entity", json!({ "key": "vendor-beta@example.test" })),
+        ("list_calendar_events", json!({ "days": 7 })),
         ("list_pending_tasks", json!({})),
         ("list_open_threads", json!({})),
         ("list_drafts", json!({})),
@@ -230,28 +304,42 @@ async fn every_default_read_chat_tool_is_isolated_to_active_account() {
     }
 
     for (name, args) in read_cases {
-        if let Some(tool) = registry.get(name, &db) {
-            let result = tool.execute(&ctx, args).await;
-            if let Ok(output) = result {
-                assert!(
-                    !output.text.contains(SENTINEL),
-                    "Chat tool `{name}` leaked another account's data into output: {}",
-                    output.text
-                );
-                assert!(
-                    !output.email_refs.iter().any(|id| id == "email-beta-1"),
-                    "Chat tool `{name}` leaked another account's email_id in email_refs"
-                );
-                assert!(
-                    !output.draft_refs.iter().any(|id| id == "draft-beta-1"),
-                    "Chat tool `{name}` leaked another account's draft_id in draft_refs"
-                );
-                assert!(
-                    !output.attachment_refs.iter().any(|id| id.contains("att-beta-1")),
-                    "Chat tool `{name}` leaked another account's attachment_id in attachment_refs"
-                );
-            }
-        }
+        let tool = registry
+            .get(name, &db)
+            .unwrap_or_else(|| panic!("Expected read tool `{name}` to be registered and enabled in test DB"));
+
+        // 1. Positive control: owning account (acct-beta) MUST see its own sentinel.
+        let beta_out = tool
+            .execute(&beta_ctx, args.clone())
+            .await
+            .unwrap_or_else(|e| panic!("Positive control failed: tool `{name}` errored for acct-beta: {e:?}"));
+        assert!(
+            beta_out.text.contains(SENTINEL),
+            "Positive control failed: tool `{name}` did not return acct-beta's sentinel to acct-beta (so the alpha check would be vacuous!). Output:\n{}",
+            beta_out.text
+        );
+
+        // 2. Negative isolation check: acct-alpha MUST NEVER see acct-beta's sentinel or IDs.
+        let alpha_out = tool.execute(&alpha_ctx, args).await.unwrap_or_else(|e| {
+            panic!("Tool `{name}` returned Err instead of scoped ToolOutput for acct-alpha: {e:?}")
+        });
+        assert!(
+            !alpha_out.text.contains(SENTINEL),
+            "Chat tool `{name}` leaked acct-beta's data into acct-alpha output: {}",
+            alpha_out.text
+        );
+        assert!(
+            !alpha_out.email_refs.iter().any(|id| id == "email-beta-1"),
+            "Chat tool `{name}` leaked acct-beta's email_id in email_refs"
+        );
+        assert!(
+            !alpha_out.draft_refs.iter().any(|id| id == "draft-beta-1"),
+            "Chat tool `{name}` leaked acct-beta's draft_id in draft_refs"
+        );
+        assert!(
+            !alpha_out.attachment_refs.iter().any(|id| id.contains("att-beta-1")),
+            "Chat tool `{name}` leaked acct-beta's attachment_id in attachment_refs"
+        );
     }
 }
 
@@ -259,40 +347,228 @@ fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn strip_cfg_test(src: &str) -> &str {
-    src.find("#[cfg(test)]").map_or(src, |idx| &src[..idx])
+/// Strip ONLY items annotated with `#[cfg(test)]` (e.g. `#[cfg(test)] fn helper() { ... }`
+/// or `#[cfg(test)] mod tests { ... }`), preserving all production code that follows an
+/// inline `#[cfg(test)]` helper and keeping line count identical so line numbers remain exact.
+fn strip_cfg_test_items(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    while i < len {
+        // Check if a `#[cfg(test)]` attribute starts here (outside comments/strings).
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            while i < len && bytes[i] != b'\n' {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            let mut depth = 1usize;
+            while i + 1 < len && depth > 0 {
+                if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push_str(&src[start..i]);
+            continue;
+        }
+        if bytes[i] == b'"' {
+            let start = i;
+            i = skip_string(bytes, i);
+            out.push_str(&src[start..i]);
+            continue;
+        }
+        if src[i..].starts_with("#[cfg(test)]") {
+            let attr_start = i;
+            i += "#[cfg(test)]".len();
+            // Skip following attributes, whitespace, comments, and item signature until `{` or `;`.
+            let mut brace_depth = 0usize;
+            let mut saw_brace = false;
+            while i < len {
+                if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+                    while i < len && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+                    i += 2;
+                    let mut depth = 1usize;
+                    while i + 1 < len && depth > 0 {
+                        if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                            depth += 1;
+                            i += 2;
+                        } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                            depth -= 1;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i = skip_string(bytes, i);
+                    continue;
+                }
+                if bytes[i] == b'r' && i + 1 < len && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#') {
+                    if let Some(next_i) = try_skip_raw_string(bytes, i) {
+                        i = next_i;
+                        continue;
+                    }
+                }
+                if bytes[i] == b'\'' {
+                    // Character literal vs lifetime: skip char literal `'x'` or `'\n'`.
+                    if let Some(next_i) = try_skip_char_literal(bytes, i) {
+                        i = next_i;
+                        continue;
+                    }
+                }
+                if bytes[i] == b'{' {
+                    brace_depth += 1;
+                    saw_brace = true;
+                    i += 1;
+                } else if bytes[i] == b'}' {
+                    brace_depth = brace_depth.saturating_sub(1);
+                    i += 1;
+                    if saw_brace && brace_depth == 0 {
+                        break;
+                    }
+                } else if bytes[i] == b';' && !saw_brace {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            // Replace skipped item with matching newlines so line numbers stay accurate.
+            for &b in &bytes[attr_start..i] {
+                if b == b'\n' {
+                    out.push('\n');
+                }
+            }
+            continue;
+        }
+        // Safe ASCII/UTF-8 advance
+        let ch = src[i..].chars().next().expect("valid utf-8");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn skip_string(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if bytes[i] == b'"' {
+            return i + 1;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn try_skip_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    let mut hashes = 0usize;
+    while i < bytes.len() && bytes[i] == b'#' {
+        hashes += 1;
+        i += 1;
+    }
+    if i >= bytes.len() || bytes[i] != b'"' {
+        return None;
+    }
+    i += 1;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let mut k = 0usize;
+            while k < hashes && i + 1 + k < bytes.len() && bytes[i + 1 + k] == b'#' {
+                k += 1;
+            }
+            if k == hashes {
+                return Some(i + 1 + hashes);
+            }
+        }
+        i += 1;
+    }
+    Some(bytes.len())
+}
+
+fn try_skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
+    if start + 2 >= bytes.len() {
+        return None;
+    }
+    if bytes[start + 1] == b'\\' {
+        // Escaped char literal like `'\''` or `'\n'` or `'\x7f'`
+        let mut j = start + 3;
+        while j < bytes.len() && j <= start + 8 {
+            if bytes[j] == b'\'' {
+                return Some(j + 1);
+            }
+            j += 1;
+        }
+        None
+    } else if bytes[start + 2] == b'\'' {
+        Some(start + 3)
+    } else {
+        None
+    }
 }
 
 #[test]
-fn every_email_prompt_builder_uses_prompt_guard() {
-    let src_root = manifest_dir().join("src");
-    // Every service module that embeds untrusted email fields into an LLM prompt.
-    let required_modules = [
-        "services/lenses/extractor.rs",
-        "services/translation.rs",
-        "services/chat/retrieval.rs",
-        "services/chat/turn.rs",
-        "services/chat/research/prompts.rs",
-        "services/tasks/extractor.rs",
-        "services/memory/extractor.rs",
-        "services/memory/header.rs",
-        "services/classification.rs",
-        "services/emails/drafts.rs",
-    ];
+fn strip_cfg_test_items_preserves_production_code_after_inline_test_helpers() {
+    let sample = r#"
+fn before() {}
 
-    let mut offenders = Vec::new();
-    for rel in required_modules {
-        let full = src_root.join(rel);
-        let content =
-            std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("failed to read {}: {e}", full.display()));
-        let prod = strip_cfg_test(&content);
-        if !prod.contains("frame_untrusted_email") && !prod.contains("neutralize_untrusted_delimiters") {
-            offenders.push(rel);
-        }
+#[cfg(test)]
+fn inline_helper() {
+    let fake = reqwest::Client::new();
+    let _ = fake;
+}
+
+fn production_after_helper() {
+    let real_prod = "STILL_HERE";
+    let _ = real_prod;
+}
+
+#[cfg(test)]
+mod tests {
+    fn test_only() {
+        let gone = "GONE_TEST";
+        let _ = gone;
     }
+}
+"#;
+    let stripped = strip_cfg_test_items(sample);
+    assert!(stripped.contains("fn before()"), "{stripped}");
     assert!(
-        offenders.is_empty(),
-        "Email prompt builders missing prompt_guard framing/neutralization: {offenders:?}"
+        stripped.contains("STILL_HERE"),
+        "Production code after inline #[cfg(test)] helper was lost!"
+    );
+    assert!(
+        !stripped.contains("Client::new()"),
+        "Inline #[cfg(test)] helper was not stripped!"
+    );
+    assert!(!stripped.contains("GONE_TEST"), "mod tests was not stripped!");
+    assert_eq!(
+        sample.lines().count(),
+        stripped.lines().count(),
+        "Line numbers must be preserved"
     );
 }
 
@@ -305,6 +581,69 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(p);
         }
     }
+}
+
+#[test]
+fn every_email_prompt_builder_uses_prompt_guard() {
+    let services_root = manifest_dir().join("src/services");
+    let mut files = Vec::new();
+    collect_rs_files(&services_root, &mut files);
+
+    // Dynamically discover every service module that both invokes an LLM / builds a user
+    // chat message AND embeds email fields (subject / snippet / body / sender) in prod code.
+    // Modules listed here are explicitly documented non-email prompt builders (e.g. query
+    // planners that only see the user's own search query, not untrusted email content).
+    let non_email_prompt_allowlist: HashSet<&str> = HashSet::from([
+        "chat/tools/generate_email_draft.rs", // delegates prompt assembly to services/emails/drafts.rs
+        "chat/shortcuts/planner.rs",
+        "chat/routing.rs",
+        "chat/turn_planner.rs",
+        "forms/filler.rs", // fills user-supplied forms from user profile/local doc, not inbox emails
+        "search.rs",       // LLM call (search_parse_query) only sees the user's own search query, not emails
+    ]);
+
+    let mut discovered_checked = 0usize;
+    let mut offenders = Vec::new();
+
+    for file in files {
+        let rel = file
+            .strip_prefix(&services_root)
+            .expect("strip_prefix")
+            .to_string_lossy()
+            .replace('\\', "/");
+        if non_email_prompt_allowlist.contains(rel.as_str()) {
+            continue;
+        }
+        let content = std::fs::read_to_string(&file).expect("read rs");
+        let prod = strip_cfg_test_items(&content);
+
+        let builds_llm_prompt = prod.contains(".complete(")
+            || prod.contains(".complete_with_prefix")
+            || prod.contains(".chat(")
+            || prod.contains(".chat_with_tools(")
+            || prod.contains("ChatMessage::user(")
+            || prod.contains("ChatMessage {")
+            || prod.contains("prompts::render(");
+        let embeds_email_fields = (prod.contains(".subject")
+            && (prod.contains(".snippet") || prod.contains(".body") || prod.contains(".sender")))
+            || (prod.contains("email.subject") && prod.contains("email.sender"));
+
+        if builds_llm_prompt && embeds_email_fields {
+            discovered_checked += 1;
+            if !prod.contains("frame_untrusted_email") && !prod.contains("neutralize_untrusted_delimiters") {
+                offenders.push(rel);
+            }
+        }
+    }
+
+    assert!(
+        discovered_checked >= 6,
+        "Prompt-guard discovery found suspiciously few modules ({discovered_checked}); check heuristics"
+    );
+    assert!(
+        offenders.is_empty(),
+        "Discovered email prompt builders missing prompt_guard framing/neutralization: {offenders:?}"
+    );
 }
 
 #[test]
@@ -341,7 +680,7 @@ fn every_production_http_client_sets_timeouts_and_redirect_policy() {
         }
 
         let content = std::fs::read_to_string(&file).expect("read rs");
-        let prod = strip_cfg_test(&content);
+        let prod = strip_cfg_test_items(&content);
         let lines: Vec<&str> = prod.lines().collect();
 
         for (idx, line) in lines.iter().enumerate() {
@@ -383,84 +722,22 @@ fn every_production_http_client_sets_timeouts_and_redirect_policy() {
     );
 }
 
-fn explain_plan(db: &Database, sql: &str) -> Vec<String> {
-    let conn = db.reader();
-    let mut stmt = conn
-        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-        .unwrap_or_else(|e| panic!("EXPLAIN QUERY PLAN failed for `{sql}`: {e}"));
-    stmt.query_map([], |row| row.get::<_, String>(3))
-        .expect("query_map")
-        .map(|r| r.expect("detail row"))
-        .collect()
-}
-
 #[test]
-fn hot_mailbox_queries_use_indexes_never_full_scan_emails() {
+fn fts_delete_triggers_use_rowid_not_unindexed_full_scan() {
     let db = Database::new_for_testing().expect("test db");
-    seed_two_accounts_with_beta_sentinel(&db);
+    let conn = db.reader();
 
-    // Core hot queries that run over 47k+ emails in production.
-    // None of these may regress to `SCAN emails` (full table scan).
-    let hot_queries: Vec<(&str, &str)> = vec![
-        (
-            "inbox_active_listing",
-            "SELECT id, thread_id, timestamp FROM emails
-             WHERE account_id = 'acct-beta' AND is_deleted = 0
-             ORDER BY timestamp DESC, id DESC LIMIT 50",
-        ),
-        (
-            "message_id_lookup_under_write_lock",
-            "SELECT id FROM emails
-             WHERE account_id = 'acct-beta' AND message_id = '<beta1@example.test>'",
-        ),
-        (
-            "thread_latest_lookup",
-            "SELECT id FROM emails
-             WHERE account_id = 'acct-beta' AND thread_id = 'thread-beta-1'
-             ORDER BY timestamp DESC, id DESC LIMIT 1",
-        ),
-        (
-            "sender_domain_covering_stats",
-            "SELECT sender_domain, COUNT(*) FROM emails
-             WHERE account_id = 'acct-beta' AND is_deleted = 0
-             GROUP BY sender_domain",
-        ),
-        (
-            "lens_category_scope_nocase",
-            "SELECT id FROM emails
-             WHERE account_id = 'acct-beta' AND category = 'primary' COLLATE NOCASE",
-        ),
-        (
-            "sender_email_filter",
-            "SELECT DISTINCT thread_id FROM emails
-             WHERE account_id = 'acct-beta' AND is_deleted = 0 AND sender_email = 'vendor-beta@example.test'",
-        ),
-    ];
-
-    for (name, sql) in hot_queries {
-        let details = explain_plan(&db, sql);
-        let joined = details.join(" | ");
-        let has_full_email_scan = details.iter().any(|d| {
-            let up = d.to_uppercase();
-            up.starts_with("SCAN EMAILS") && !up.contains("USING COVERING INDEX") && !up.contains("USING INDEX")
-        });
+    for trigger_name in ["emails_fts_delete", "memory_facts_fts_delete"] {
+        let trigger_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?1",
+                [trigger_name],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|e| panic!("Trigger `{trigger_name}` missing from schema: {e}"));
         assert!(
-            !has_full_email_scan,
-            "Hot query `{name}` regressed to a full table scan on `emails`!\nPlan: {joined}"
+            trigger_sql.to_lowercase().contains("rowid"),
+            "Trigger `{trigger_name}` must delete by rowid (O(log N)), not an UNINDEXED column (O(N^2)): {trigger_sql}"
         );
     }
-
-    // Also verify V047 FTS5 delete trigger uses rowid (O(log N)), not email_id full scan (O(N^2)).
-    let conn = db.reader();
-    let trigger_sql: String = conn
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'emails_fts_delete'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("emails_fts_delete trigger must exist");
-    assert!(
-        trigger_sql.to_lowercase().contains("rowid"),
-        "emails_fts_delete trigger must delete by rowid (not UNINDEXED email_id): {trigger_sql}"
-    );
 }

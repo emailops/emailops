@@ -1,0 +1,13 @@
+{
+  "hostile_message_ids_must_reject": [
+    "<bad@example.test>\r\nA002 LOGOUT",
+    "<bad@example.test>\nINJECT",
+    "<bad\u0000nul@example.test>"
+  ],
+  "valid_message_ids_must_quote": [
+    "<msg-123@example.test>",
+    "<quoted\"id@example.test>"
+  ],
+  "flags_wire_response": "* 1 FETCH (UID 101 FLAGS (\\Seen \\Deleted))\r\n* 2 FETCH (UID 102 FLAGS (\\Flagged))\r\n* MALFORMED GARBAGE LINE\r\nA1 OK FETCH completed\r\n",
+  "uidvalidity_wire_response": "* OK [UIDVALIDITY 429496729] UIDs valid\r\nA1 OK [READ-ONLY] EXAMINE completed\r\n"
+}

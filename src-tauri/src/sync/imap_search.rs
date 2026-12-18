@@ -186,7 +186,7 @@ fn parse_status_uid_next(raw: &[u8]) -> Option<u32> {
 
 /// Find the `[UIDVALIDITY n]` response code among the untagged lines of a
 /// `SELECT` / `EXAMINE` response.
-pub(crate) fn parse_uid_validity(raw: &[u8]) -> Option<u32> {
+pub fn parse_uid_validity(raw: &[u8]) -> Option<u32> {
     let text = String::from_utf8_lossy(raw);
     let (_, after) = split_once_ignore_ascii_case(&text, "[UIDVALIDITY ")?;
     after.split(']').next()?.trim().parse::<u32>().ok()
@@ -348,7 +348,7 @@ pub(crate) fn is_content_search(command_line: &[u8]) -> bool {
 /// The `UID SEARCH` key that finds a message by its `Message-ID` header.
 /// `None` when the value cannot be sent: the header is sender-controlled, and
 /// a line break in it would end the command and run the rest as a second one.
-pub(crate) fn message_id_search_key(message_id: &str) -> Option<String> {
+pub fn message_id_search_key(message_id: &str) -> Option<String> {
     quoted_string(message_id).map(|quoted| format!("HEADER Message-ID {quoted}"))
 }
 
@@ -496,7 +496,7 @@ const FLAGS_FETCH_CHUNK: usize = 200;
 
 /// The system flags the state refresh reads for one message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MessageFlags {
+pub struct MessageFlags {
     /// `\Seen`: read.
     pub seen: bool,
     /// `\Flagged`: starred.
@@ -539,7 +539,7 @@ pub(crate) fn uid_fetch_flags<T: Read + Write>(
 /// `(uid, flags)` pairs. Lines that are not FETCH data, or that carry no
 /// UID or no FLAGS list, are skipped: without both there is nothing to say
 /// about a stored message.
-pub(crate) fn parse_flags_response(raw: &[u8]) -> Vec<(u32, MessageFlags)> {
+pub fn parse_flags_response(raw: &[u8]) -> Vec<(u32, MessageFlags)> {
     let text = String::from_utf8_lossy(raw);
     text.split("\r\n")
         .flat_map(|l| l.split('\n'))
