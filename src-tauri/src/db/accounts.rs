@@ -732,4 +732,15 @@ mod imap_settings_tests {
             Some(settings(SmtpSecurity::StartTls, true))
         );
     }
+
+    #[test]
+    fn delete_account_clears_imap_archive_folder_preference() {
+        let db = Database::new_for_testing().unwrap();
+        db.seed_test_account("imap-1");
+        db.set_preference("imap_archive_folder:imap-1", "Archiv").unwrap();
+
+        db.delete_account("imap-1").unwrap();
+
+        assert_eq!(db.get_preference("imap_archive_folder:imap-1").unwrap(), None);
+    }
 }

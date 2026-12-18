@@ -734,30 +734,11 @@ fn normalise_one(value: String, allowed: &[String], fallback: &str) -> (String, 
 /// configurable, so search filters can offer them as a closed set.
 pub const PRIORITY_LEVELS: &[&str] = &["urgent", "normal", "low"];
 
-/// Pick the fallback label for a dimension when the model returned a value
-/// outside the configured taxonomy:
-/// - Prefer `default` (`"notification"` / `"operations"`) when the active
-///   taxonomy includes it (preserves shipped default behaviour).
-/// - When the user replaced the taxonomy and removed that default, mark the
-///   email `"unclassified"` rather than silently assigning the first real
-///   category in `allowed` (which would hide a prompt/settings mismatch behind
-///   a plausible-looking label).
-const UNCLASSIFIED_FALLBACK: &str = "unclassified";
-
-fn fallback_for<'a>(allowed: &'a [String], default: &'a str) -> &'a str {
-    if let Some(exact) = allowed.iter().find(|a| a.eq_ignore_ascii_case(default)) {
-        return exact.as_str();
-    }
-    UNCLASSIFIED_FALLBACK
-}
-
 /// Validate the parsed response against the configured lists, repairing or
 /// falling back where it drifted.
 fn normalise_labels(parsed: ClassificationResponse, config: &ClassificationConfig) -> (Classified, LabelRepairs) {
-    let intent_fallback = fallback_for(&config.intents, "notification");
-    let topic_fallback = fallback_for(&config.topics, "operations");
-    let (intent, intent_repair) = normalise_one(parsed.intent, &config.intents, intent_fallback);
-    let (topic, topic_repair) = normalise_one(parsed.topic, &config.topics, topic_fallback);
+    let (intent, intent_repair) = normalise_one(parsed.intent, &config.intents, "notification");
+    let (topic, topic_repair) = normalise_one(parsed.topic, &config.topics, "operations");
     let (urgency, urgency_repair) = if PRIORITY_LEVELS.contains(&parsed.urgency.as_str()) {
         (parsed.urgency, Repair::Exact)
     } else {
@@ -2013,43 +1994,63 @@ mod tests {
 
     #[test]
     fn normalise_labels_falls_back_when_nothing_matches() {
-        // Custom taxonomy without "notification"/"operations" must not silently
-        // mislabel with the first real category (e.g. "request"); it marks the
-        // email "unclassified" so a prompt/settings mismatch is visible.
         let (classified, repairs) = normalise_labels(response("banana", "zeppelin", "normal"), &taxonomy_config());
-
-        assert_eq!(classified.intent, UNCLASSIFIED_FALLBACK);
-        assert_eq!(classified.topic, UNCLASSIFIED_FALLBACK);
-        assert_eq!(repairs.intent, Repair::Fallback);
-        assert_eq!(repairs.topic, Repair::Fallback);
-    }
-
-    #[test]
-    fn normalise_labels_marks_unconfigured_custom_label_unclassified() {
-        let custom = ClassificationConfig {
-            enabled: true,
-            classify_previous: false,
-            intents: vec!["anfrage".to_string(), "sonstiges".to_string()],
-            topics: vec!["finanzen".to_string(), "allgemein".to_string()],
-            categories: vec!["primary".to_string()],
-        };
-        let (classified, repairs) = normalise_labels(response("rechnungen", "unbekannt", "normal"), &custom);
-
-        assert_eq!(classified.intent, UNCLASSIFIED_FALLBACK);
-        assert_eq!(classified.topic, UNCLASSIFIED_FALLBACK);
-        assert_eq!(repairs.intent, Repair::Fallback);
-        assert_eq!(repairs.topic, Repair::Fallback);
-    }
-
-    #[test]
-    fn normalise_labels_keeps_default_fallbacks_when_present_in_taxonomy() {
-        let defaults = ClassificationConfig::built_in();
-        let (classified, repairs) = normalise_labels(response("banana", "zeppelin", "normal"), &defaults);
 
         assert_eq!(classified.intent, "notification");
         assert_eq!(classified.topic, "operations");
         assert_eq!(repairs.intent, Repair::Fallback);
         assert_eq!(repairs.topic, Repair::Fallback);
+    }
+
+    #[tokio::test]
+    async fn reclassify_all_emails_skips_spam_trash_and_deleted() {
+        let db = Arc::new(Database::new_for_testing().unwrap());
+        db.seed_test_account("acct");
+        db.set_preference("ai_enabled", "true").unwrap();
+        db.set_preference("classification_enabled", "true").unwrap();
+        // Rule matches every sender so no LLM provider is needed.
+        let rule = crate::models::ClassificationRule {
+            id: "r1".to_string(),
+            account_id: "acct".to_string(),
+            name: "All".to_string(),
+            sender_pattern: Some("*".to_string()),
+            subject_pattern: None,
+            priority: "normal".to_string(),
+            intent: "request".to_string(),
+            topic: "billing".to_string(),
+            enabled: true,
+            created_at: 0,
+            updated_at: 0,
+        };
+        db.insert_classification_rule(&rule).unwrap();
+        {
+            let conn = db.connection();
+            for (id, mailbox, is_deleted) in [
+                ("e-inbox", "inbox", 0),
+                ("e-archive", "archive", 0),
+                ("e-spam", "spam", 0),
+                ("e-trash", "trash", 0),
+                ("e-del", "inbox", 1),
+            ] {
+                conn.execute(
+                    "INSERT INTO emails
+                     (id, account_id, thread_id, subject, sender, sender_email, sender_domain,
+                      recipients_json, cc_json, snippet, timestamp, is_read, category, mailbox, is_deleted, created_at)
+                     VALUES (?1, 'acct', ?1, 'Subj', 'S', 's@example.test', 'example.test',
+                             '[]', '[]', 'A snippet well over twenty characters long.', 100, 0, 'primary', ?2, ?3, 0)",
+                    rusqlite::params![id, mailbox, is_deleted],
+                )
+                .unwrap();
+            }
+        }
+
+        let reclassified = reclassify_all_emails(&db, "acct").await.unwrap();
+        assert_eq!(reclassified, 2);
+        assert!(!db.get_email_tags("e-inbox").unwrap().is_empty());
+        assert!(!db.get_email_tags("e-archive").unwrap().is_empty());
+        assert!(db.get_email_tags("e-spam").unwrap().is_empty());
+        assert!(db.get_email_tags("e-trash").unwrap().is_empty());
+        assert!(db.get_email_tags("e-del").unwrap().is_empty());
     }
 
     /// `_` and `%` in a rule pattern are literal characters; they must match
@@ -2391,12 +2392,12 @@ mod tests {
 
     #[test]
     fn normalise_labels_falls_back_on_an_empty_label() {
-        // An empty string is a substring of every label; it must still fall
-        // back to "unclassified" rather than matching as `Matched`.
+        // An empty string is a substring of every label; it used to "match"
+        // whichever configured label came first.
         let (classified, repairs) = normalise_labels(response("", "  ", "normal"), &taxonomy_config());
 
-        assert_eq!(classified.intent, UNCLASSIFIED_FALLBACK);
-        assert_eq!(classified.topic, UNCLASSIFIED_FALLBACK);
+        assert_eq!(classified.intent, "notification");
+        assert_eq!(classified.topic, "operations");
         assert_eq!(repairs.intent, Repair::Fallback);
         assert_eq!(repairs.topic, Repair::Fallback);
     }

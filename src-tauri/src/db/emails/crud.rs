@@ -351,7 +351,10 @@ impl Database {
     /// view across `scope`. Returns `Ok(None)` when every in-scope account uses
     /// the canonical `'archive'` mailbox (Gmail/Outlook), keeping the untouched
     /// single-table indexed query with zero overhead.
-    fn resolve_archive_targets(&self, scope: crate::db::AccountScope<'_>) -> Result<Option<Vec<(String, String)>>> {
+    pub(super) fn resolve_archive_targets(
+        &self,
+        scope: crate::db::AccountScope<'_>,
+    ) -> Result<Option<Vec<(String, String)>>> {
         let conn = self.reader();
         let account_ids: Vec<String> = match scope {
             crate::db::AccountScope::Account(id) => vec![id.to_string()],
@@ -380,8 +383,28 @@ impl Database {
                 targets.push((account_id, format!("folder:{path}")));
                 continue;
             }
-            // No explicit mapping yet: probe standard IMAP archive folder names
-            // via an indexed seek on `idx_emails_account_mailbox`.
+            // No explicit mapping yet: first check the small `folders` table
+            // case-insensitively (handles lowercase `archive`/`archiv` on IMAP
+            // servers before the first sync after upgrade), then fall back to
+            // an indexed exact-name seek on `emails`.
+            let folder_match: Option<String> = conn
+                .query_row(
+                    "SELECT server_path FROM folders
+                     WHERE account_id = ?1
+                       AND LOWER(server_path) IN (
+                         'archive', 'archives', 'inbox.archive', 'inbox/archive',
+                         'archiv', 'inbox.archiv', 'inbox/archiv', 'archivo'
+                       )
+                     LIMIT 1",
+                    params![account_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            if let Some(path) = folder_match {
+                has_imap_folder = true;
+                targets.push((account_id, format!("folder:{path}")));
+                continue;
+            }
             let fallback: Option<String> = conn
                 .query_row(
                     "SELECT mailbox FROM emails
@@ -2054,6 +2077,12 @@ mod tests {
                 .unwrap(),
             3
         );
+        // Verify page 2 offset pagination over the UNION ALL query.
+        let page2 = db
+            .get_emails(AccountScope::AllEnabled, 2, 1, None, Some("archive"), None, false)
+            .unwrap();
+        let page2_ids: Vec<&str> = page2.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(page2_ids, vec!["p-archiv", "g-arch"]);
 
         // Verify query plans stay indexed: no full-table scan and no correlated
         // subqueries on either single-account Gmail or mixed Gmail+IMAP archive.

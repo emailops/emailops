@@ -99,6 +99,18 @@ fn attachment_search_rejections() -> &'static std::sync::Mutex<std::collections:
     REJECTIONS.get_or_init(Default::default)
 }
 
+/// Record one attachment-search rejection for `key`; returns `true` once the
+/// account hits [`ATTACHMENT_SEARCH_SKIP_THRESHOLD`] consecutive rejections. Pure.
+fn record_attachment_search_rejection(
+    map: &mut std::collections::HashMap<(String, String), u32>,
+    key: (String, String),
+) -> (u32, bool) {
+    let entry = map.entry(key).or_insert(0);
+    *entry += 1;
+    let count = *entry;
+    (count, count >= ATTACHMENT_SEARCH_SKIP_THRESHOLD)
+}
+
 /// True when an IMAP `UID SEARCH` failure looks like a server-side rejection
 /// of `OR HEADER Content-Type` (e.g. iCloud's `"Unexpected exception"` or a
 /// `BAD` syntax rejection), as opposed to a generic transient `[UNAVAILABLE]`
@@ -2459,16 +2471,14 @@ impl EmailProvider for ImapClient {
                 match imap_search::uid_search(&mut session, ATTACHMENT_SEARCH_QUERY) {
                     Ok(uids) => hits.push((folder, uids)),
                     Err(e) if is_attachment_search_rejected(&e) => {
-                        let count = {
+                        let (count, should_skip) = {
                             let mut map = attachment_search_rejections()
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            let entry = map.entry(key_for_worker.clone()).or_insert(0);
-                            *entry += 1;
-                            *entry
+                            record_attachment_search_rejection(&mut map, key_for_worker.clone())
                         };
                         slot.checkin(session);
-                        if count >= ATTACHMENT_SEARCH_SKIP_THRESHOLD {
+                        if should_skip {
                             crate::services::logger::log(
                                 "debug",
                                 "sync",
@@ -4574,6 +4584,19 @@ mod tests {
         assert!(!is_attachment_search_rejected(&AppError::SyncError(
             "IMAP SEARCH timed out".into()
         )));
+    }
+
+    #[test]
+    fn attachment_search_rejection_threshold_is_per_account_and_needs_two_consecutive_hits() {
+        let mut counts = std::collections::HashMap::new();
+        let a1 = ("imap.mail.me.com".to_string(), "alice@icloud.com".to_string());
+        let a2 = ("imap.mail.me.com".to_string(), "bob@icloud.com".to_string());
+
+        assert_eq!(record_attachment_search_rejection(&mut counts, a1.clone()), (1, false));
+        assert_eq!(record_attachment_search_rejection(&mut counts, a2.clone()), (1, false));
+        assert_eq!(record_attachment_search_rejection(&mut counts, a1.clone()), (2, true));
+        // Second account on the same host is not skipped yet.
+        assert_eq!(counts.get(&a2), Some(&1));
     }
 
     #[test]

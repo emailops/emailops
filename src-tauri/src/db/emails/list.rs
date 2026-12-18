@@ -150,11 +150,22 @@ pub fn subject_fts_query(subject: &str) -> Option<String> {
 /// The SQL and binds of one page, or `None` when the query cannot match
 /// anything. One set of conditions for every query: the origin only names the
 /// table SQLite starts from.
+#[cfg(test)]
 pub(crate) fn build_list_query(
     plan: &ListPlan,
     scope: AccountScope<'_>,
     cursor: Option<&ThreadCursor>,
     limit: i32,
+) -> Option<(String, Binds)> {
+    build_list_query_with_archive(plan, scope, cursor, limit, None)
+}
+
+fn build_list_query_with_archive(
+    plan: &ListPlan,
+    scope: AccountScope<'_>,
+    cursor: Option<&ThreadCursor>,
+    limit: i32,
+    archive_targets: Option<&[(String, String)]>,
 ) -> Option<(String, Binds)> {
     let mut binds: Binds = Vec::new();
     let mut idx = 1usize;
@@ -169,9 +180,35 @@ pub(crate) fn build_list_query(
     };
     let mut conditions = vec![format!("e2.{account_cond}")];
 
-    let (view_sql, view_binds) = plan.view.match_sql("e2", &mut idx);
-    conditions.push(view_sql);
-    binds.extend(view_binds);
+    if plan.view == ListView::Archive {
+        if let Some(targets) = archive_targets {
+            conditions.push("e2.is_deleted = 0".to_string());
+            if targets.len() == 1 {
+                conditions.push(format!("e2.mailbox = ?{idx}"));
+                binds.push(Box::new(targets[0].1.clone()));
+                idx += 1;
+            } else {
+                let mut pairs = Vec::with_capacity(targets.len());
+                for (acct_id, mbox) in targets {
+                    let p_acct = idx;
+                    let p_mbox = idx + 1;
+                    binds.push(Box::new(acct_id.clone()));
+                    binds.push(Box::new(mbox.clone()));
+                    idx += 2;
+                    pairs.push(format!("(e2.account_id = ?{p_acct} AND e2.mailbox = ?{p_mbox})"));
+                }
+                conditions.push(format!("({})", pairs.join(" OR ")));
+            }
+        } else {
+            let (view_sql, view_binds) = plan.view.match_sql("e2", &mut idx);
+            conditions.push(view_sql);
+            binds.extend(view_binds);
+        }
+    } else {
+        let (view_sql, view_binds) = plan.view.match_sql("e2", &mut idx);
+        conditions.push(view_sql);
+        binds.extend(view_binds);
+    }
 
     let mut text_queries = Vec::new();
     if !plan.words.is_empty() {
@@ -361,7 +398,13 @@ impl Database {
         cursor: Option<&ThreadCursor>,
         limit: i32,
     ) -> Result<crate::models::FilteredEmailsResult> {
-        let Some((sql, binds)) = build_list_query(plan, scope, cursor, limit) else {
+        let archive_targets = if plan.view == ListView::Archive {
+            self.resolve_archive_targets(scope)?
+        } else {
+            None
+        };
+        let Some((sql, binds)) = build_list_query_with_archive(plan, scope, cursor, limit, archive_targets.as_deref())
+        else {
             return Ok(crate::models::FilteredEmailsResult {
                 emails: Vec::new(),
                 total_count: -1,
@@ -377,7 +420,13 @@ impl Database {
 
     #[cfg(test)]
     fn explain_list_threads(&self, plan: &ListPlan, scope: AccountScope<'_>) -> Vec<String> {
-        let (sql, binds) = build_list_query(plan, scope, None, 51).expect("the explained plan can match");
+        let archive_targets = if plan.view == ListView::Archive {
+            self.resolve_archive_targets(scope).unwrap()
+        } else {
+            None
+        };
+        let (sql, binds) = build_list_query_with_archive(plan, scope, None, 51, archive_targets.as_deref())
+            .expect("the explained plan can match");
         let conn = self.reader();
         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
@@ -1101,5 +1150,55 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn searching_in_unified_archive_includes_imap_archive_folders() {
+        let db = Database::new_for_testing().unwrap();
+        insert_account(&db, "gmail", "g@example.test");
+        insert_account(&db, "imap-acc", "i@example.test");
+        insert_search_email_in_mailbox(
+            &db,
+            "g-arch",
+            "gmail",
+            "tg",
+            "Ada",
+            "ada@example.test",
+            "Q4 invoice",
+            "invoice attached",
+            100,
+            "archive",
+        );
+        insert_search_email_in_mailbox(
+            &db,
+            "i-archiv",
+            "imap-acc",
+            "ti",
+            "Ada",
+            "ada@example.test",
+            "Q4 invoice",
+            "invoice attached",
+            200,
+            "folder:Archiv",
+        );
+        insert_search_email_in_mailbox(
+            &db,
+            "i-work",
+            "imap-acc",
+            "tw",
+            "Ada",
+            "ada@example.test",
+            "Q4 invoice",
+            "invoice attached",
+            300,
+            "folder:Work",
+        );
+
+        let plan = ListPlan {
+            view: ListView::Archive,
+            ..words("invoice")
+        };
+        let res = db.list_threads(&plan, AllEnabled, None, 50).unwrap();
+        assert_eq!(ids(&res), vec!["i-archiv", "g-arch"]);
     }
 }
