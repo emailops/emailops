@@ -417,12 +417,26 @@ fn refused_chat_template_kwargs() -> &'static std::sync::Mutex<std::collections:
 }
 
 /// Probe URLs (`/api/v0/models`, `/props`) that answered HTTP 404/405 for a
-/// server this session. Only negative (404/405) probes are cached so LM Studio
-/// and llama-server (which return 200) still re-read their live window.
+/// remote server this session. Only negative (404/405) probes on non-loopback
+/// URLs are cached so LM Studio and llama-server (which run locally and may
+/// swap ports or reload models dynamically) are always queried fresh, while
+/// cloud APIs like Mistral/Hetzner are never spammed with repeated 404s.
 fn missing_probe_urls() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
     static MISSING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
         std::sync::OnceLock::new();
     MISSING.get_or_init(Default::default)
+}
+
+/// Whether a 404/405 probe response for `url` should be cached for the session:
+/// true for remote servers, false for loopback (`127.0.0.1`, `localhost`, `::1`).
+fn should_cache_missing_probe(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    !matches!(
+        parsed.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+    )
 }
 
 /// The context window of `model_id` according to the model catalogue: the
@@ -1276,15 +1290,35 @@ impl OpenRouterClient {
     }
 
     /// `GET url` as JSON; `None` when the server has no such route or the
-    /// body is not JSON. A 404/405 is remembered for the session so cloud
-    /// endpoints that lack local-server routes aren't probed on every turn.
+    /// body is not JSON. A 404/405 on a remote server is remembered for the
+    /// session so cloud endpoints that lack local-server routes aren't probed
+    /// on every turn.
     async fn get_json(&self, url: &str) -> Option<serde_json::Value> {
-        if missing_probe_urls()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(url)
+        let cacheable = should_cache_missing_probe(url);
+        if cacheable
+            && missing_probe_urls()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(url)
         {
             return None;
+        }
+        self.get_json_cached(url, cacheable.then_some(missing_probe_urls()))
+            .await
+    }
+
+    async fn get_json_cached(
+        &self,
+        url: &str,
+        cache: Option<&std::sync::Mutex<std::collections::HashSet<String>>>,
+    ) -> Option<serde_json::Value> {
+        if let Some(c) = cache {
+            if c.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(url)
+            {
+                return None;
+            }
         }
         let response = match self
             .authorized(self.client.get(url))
@@ -1296,10 +1330,11 @@ impl OpenRouterClient {
             Ok(response) => {
                 let status = response.status();
                 if matches!(status.as_u16(), 404 | 405) {
-                    missing_probe_urls()
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(url.to_string());
+                    if let Some(c) = cache {
+                        c.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .insert(url.to_string());
+                    }
                 }
                 crate::services::logger::log("debug", "ai", format!("GET {url}: HTTP {status}"));
                 return None;
@@ -3859,24 +3894,24 @@ mod compatible_server_tests {
 
     #[tokio::test]
     async fn missing_probe_routes_are_only_requested_once_per_server() {
+        assert!(should_cache_missing_probe("https://api.mistral.ai/api/v0/models"));
+        assert!(should_cache_missing_probe("https://inference.hetzner.com/props"));
+        assert!(!should_cache_missing_probe("http://127.0.0.1:1234/api/v0/models"));
+        assert!(!should_cache_missing_probe("http://localhost:8080/props"));
+
         let server = MockServer::start().await;
-        silent_models(&server).await;
         Mock::given(method("GET"))
             .and(path("/api/v0/models"))
             .respond_with(ResponseTemplate::new(404))
             .expect(1)
             .mount(&server)
             .await;
-        Mock::given(method("GET"))
-            .and(path("/props"))
-            .respond_with(ResponseTemplate::new(404))
-            .expect(1)
-            .mount(&server)
-            .await;
 
         let client = compatible(&server);
-        assert_eq!(client.resolve_context_window().await, None);
-        assert_eq!(client.resolve_context_window().await, None);
+        let cache = std::sync::Mutex::new(std::collections::HashSet::new());
+        let url = format!("{}/api/v0/models", server.uri());
+        assert!(client.get_json_cached(&url, Some(&cache)).await.is_none());
+        assert!(client.get_json_cached(&url, Some(&cache)).await.is_none());
     }
 
     #[tokio::test]
