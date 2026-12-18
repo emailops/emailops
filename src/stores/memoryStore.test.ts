@@ -11,11 +11,11 @@ import type { MemoryFact, PendingTask, TaskCountsSummary, ThreadState } from '@/
 
 type FactsChanged = (event: { payload?: { accountId?: string } }) => void;
 // Hoisted with the mock: the store subscribes while its module is imported.
-const subscription = vi.hoisted(() => ({ handler: null as FactsChanged | null }));
+const subscription = vi.hoisted(() => ({ handlers: {} as Record<string, FactsChanged> }));
 
 vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn((_name: string, handler: FactsChanged) => {
-    subscription.handler = handler;
+  listen: vi.fn((name: string, handler: FactsChanged) => {
+    subscription.handlers[name] = handler;
     return Promise.resolve(() => {});
   }),
 }));
@@ -346,8 +346,9 @@ describe('memoryStore facts', () => {
 
 describe('memory-facts-changed event', () => {
   function emit(accountId?: string) {
-    if (!subscription.handler) throw new Error('store never subscribed to memory-facts-changed');
-    subscription.handler({ payload: accountId === undefined ? {} : { accountId } });
+    const handler = subscription.handlers['memory-facts-changed'];
+    if (!handler) throw new Error('store never subscribed to memory-facts-changed');
+    handler({ payload: accountId === undefined ? {} : { accountId } });
   }
 
   it('refreshes the facts and counts of the active account', async () => {
@@ -378,5 +379,55 @@ describe('memory-facts-changed event', () => {
     await settle();
 
     expect(api.getMemoryCounts).toHaveBeenCalledWith('acc-1');
+  });
+
+  it('refreshes in unified All accounts mode when any account updates', async () => {
+    const { ALL_ACCOUNTS_ID } = await import('./accountStore');
+    useMemoryStore.setState({ accountId: ALL_ACCOUNTS_ID });
+
+    emit('acc-2');
+    await settle();
+
+    expect(api.listMemoryFacts).toHaveBeenCalledWith(ALL_ACCOUNTS_ID, { status: undefined });
+    expect(api.getMemoryCounts).toHaveBeenCalledWith(ALL_ACCOUNTS_ID);
+  });
+});
+
+describe('tasks-changed event', () => {
+  function emit(accountId?: string) {
+    const handler = subscription.handlers['tasks-changed'];
+    if (!handler) throw new Error('store never subscribed to tasks-changed');
+    handler({ payload: accountId === undefined ? {} : { accountId } });
+  }
+
+  it('refreshes task counts, tasks and open threads for the active account', async () => {
+    useMemoryStore.setState({ accountId: 'acc-1' });
+
+    emit('acc-1');
+    await settle();
+
+    expect(api.getTaskCounts).toHaveBeenCalledWith('acc-1');
+    expect(api.listPendingTasks).toHaveBeenCalledWith('acc-1', { status: 'open' });
+    expect(api.listOpenThreads).toHaveBeenCalledWith('acc-1', { awaiting: 'them' });
+  });
+
+  it('refreshes in unified All accounts mode when any account extracts tasks', async () => {
+    const { ALL_ACCOUNTS_ID } = await import('./accountStore');
+    useMemoryStore.setState({ accountId: ALL_ACCOUNTS_ID });
+
+    emit('acc-2');
+    await settle();
+
+    expect(api.getTaskCounts).toHaveBeenCalledWith(ALL_ACCOUNTS_ID);
+  });
+
+  it('ignores events for another account or when no account is active', async () => {
+    useMemoryStore.setState({ accountId: 'acc-1' });
+    emit('acc-2');
+    useMemoryStore.setState({ accountId: null });
+    emit('acc-1');
+    await settle();
+
+    expect(api.getTaskCounts).not.toHaveBeenCalled();
   });
 });

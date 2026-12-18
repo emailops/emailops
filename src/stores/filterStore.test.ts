@@ -483,3 +483,84 @@ describe('buildTagFilters', () => {
     expect(out.map((f) => f.value)).toEqual(['billing']);
   });
 });
+
+describe('refreshTags', () => {
+  beforeEach(() => {
+    useFilterStore.setState({ ...initialFilterState });
+    vi.clearAllMocks();
+  });
+
+  it('reloads live ranked tags in place without running refreshFilterStats or toggling spinner', async () => {
+    useFilterStore.setState({
+      currentAccountId: 'acc-A',
+      suggestions: [{ type: 'topic', value: 'operations', count: 5 }],
+    });
+    vi.mocked(api.getTagBoardStats).mockImplementation(async (_acct, tagType) =>
+      tagType === 'topic'
+        ? [
+            {
+              accountId: 'acc-A',
+              tagValue: 'product',
+              count: 4,
+              sentShare: 0,
+              readShare: 0,
+              lastActivityAt: null,
+              score: 1,
+            },
+          ]
+        : [],
+    );
+
+    await useFilterStore.getState().refreshTags('acc-A');
+
+    expect(vi.mocked(api.refreshFilterStats)).not.toHaveBeenCalled();
+    expect(useFilterStore.getState().isLoadingStats).toBe(false);
+    expect(useFilterStore.getState().suggestions).toEqual([{ type: 'topic', value: 'product', count: 4 }]);
+  });
+
+  it('ignores classification updates for another account when viewing a single account', async () => {
+    useFilterStore.setState({ currentAccountId: 'acc-A' });
+
+    await useFilterStore.getState().refreshTags('acc-B');
+
+    expect(vi.mocked(api.getTagBoardStats)).not.toHaveBeenCalled();
+    expect(vi.mocked(api.getSavedSuggestions)).not.toHaveBeenCalled();
+  });
+
+  it('reloads unified All accounts filters when any account finishes classifying', async () => {
+    const { ALL_ACCOUNTS_ID } = await import('./accountStore');
+    useFilterStore.setState({ currentAccountId: ALL_ACCOUNTS_ID });
+
+    await useFilterStore.getState().refreshTags('acc-2');
+
+    expect(vi.mocked(api.getSavedSuggestions)).toHaveBeenCalledWith(null);
+    expect(vi.mocked(api.getTagBoardStats)).toHaveBeenCalledWith(null, 'topic', { matchList: true }, 40);
+  });
+
+  it('coalesces concurrent calls into one in-flight and one trailing reload', async () => {
+    useFilterStore.setState({ currentAccountId: 'acc-A' });
+    let release!: () => void;
+    vi.mocked(api.getSavedSuggestions).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([]);
+        }),
+    );
+
+    const store = useFilterStore.getState();
+    const done = Promise.all([store.refreshTags('acc-A'), store.refreshTags('acc-A'), store.refreshTags('acc-A')]);
+    release();
+    await done;
+
+    expect(vi.mocked(api.getSavedSuggestions)).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes sidebar filters when emailStore bumps filterStatsRevision', async () => {
+    useFilterStore.setState({ currentAccountId: 'acc-A' });
+    useEmailStore.getState().bumpFilterStats();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(vi.mocked(api.getSavedSuggestions)).toHaveBeenCalledWith('acc-A');
+    expect(vi.mocked(api.getTagBoardStats)).toHaveBeenCalledWith('acc-A', 'intent', { matchList: true }, 40);
+  });
+});

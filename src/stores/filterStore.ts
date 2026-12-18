@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import * as api from '@/lib/api';
 import { filterFromQuery } from '@/lib/filterQuery';
 import { createKeyedCoalescer } from '@/lib/refreshScheduling';
-import { toQueryAccountId } from '@/stores/accountStore';
+import { ALL_ACCOUNTS_ID, toQueryAccountId } from '@/stores/accountStore';
 import { useEmailStore } from '@/stores/emailStore';
 import type { ActiveFilter, SmartFilter, SmartFilterPref, TagStat } from '@/types';
 
@@ -195,6 +195,11 @@ interface FilterStore extends FilterState {
    *  rows of every account), and syncs that finish while a refresh runs are
    *  folded into one more refresh. */
   refreshAfterSync: (syncedAccountId: string) => Promise<void>;
+  /** Reload the sidebar's live tag filters, saved suggestions, and prefs in
+   *  place (without flashing a spinner or rescanning domains/senders). When
+   *  `affectedAccountId` is given and the sidebar is scoped to a different
+   *  single account, the request is a no-op. Concurrent calls coalesce. */
+  refreshTags: (affectedAccountId?: string) => Promise<void>;
   clearActiveFilter: () => void;
   pinFilter: (accountId: string, filter: ActiveFilter) => Promise<void>;
   unpinFilter: (accountId: string, filter: ActiveFilter) => Promise<void>;
@@ -246,6 +251,18 @@ export const useFilterStore = create<FilterStore>((set, get) => {
     }
   });
 
+  // Lightweight in-place reload after tag/classification/rule/visibility
+  // changes. Coalesced so bursts (e.g. classification progress flushes or
+  // rapid bulk deletes) fold into at most one in-flight + one trailing read.
+  const refreshTagsCoalesced = createKeyedCoalescer<string | null>(async (affectedIds) => {
+    const accountId = get().currentAccountId;
+    if (!accountId) return;
+    if (accountId !== ALL_ACCOUNTS_ID && affectedIds.every((id) => id !== null && id !== accountId)) {
+      return;
+    }
+    await reloadSuggestions(accountId);
+  });
+
   return {
     ...initialFilterState,
 
@@ -290,6 +307,8 @@ export const useFilterStore = create<FilterStore>((set, get) => {
     },
 
     refreshAfterSync: (syncedAccountId) => refreshSynced(syncedAccountId),
+
+    refreshTags: (affectedAccountId) => refreshTagsCoalesced(affectedAccountId ?? null),
 
     clearActiveFilter: () => dispatch(set, { type: 'CLEAR_ACTIVE_FILTER' }),
 
@@ -344,5 +363,11 @@ export const useFilterStore = create<FilterStore>((set, get) => {
 useEmailStore.subscribe((state, prev) => {
   if (state.searchQuery !== prev.searchQuery) {
     useFilterStore.setState((s) => filterReducer(s, { type: 'SYNC_FROM_QUERY', query: state.searchQuery }));
+  }
+  if (state.filterStatsRevision > prev.filterStatsRevision) {
+    void useFilterStore
+      .getState()
+      .refreshTags()
+      .catch(() => {});
   }
 });

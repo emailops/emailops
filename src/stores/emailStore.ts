@@ -563,6 +563,13 @@ interface EmailStore {
   /** Monotonic counter bumped after backend thread/flag/move/snooze actions settle
    *  so tab unread counters re-sync with SQLite even if the action outlived debounce. */
   threadActionTick: number;
+  /**
+   * Monotonic counter bumped when a committed email mutation changes mailbox
+   * visibility (delete, spam/unspam, untrash, move). `filterStore` watches it
+   * to keep sidebar Smart Filter counts in sync without a circular import.
+   */
+  filterStatsRevision: number;
+  bumpFilterStats: () => void;
   navigateToEmail: (accountId: string, emailId: string) => Promise<void>;
   markAsRead: (accountId: string, emailId: string) => Promise<void>;
   /** What the list on screen shows, recorded by `fetchEmails` — decides
@@ -1135,6 +1142,8 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
 
   sentRefreshTick: 0,
   bumpSentRefresh: () => set((state) => ({ sentRefreshTick: state.sentRefreshTick + 1 })),
+  filterStatsRevision: 0,
+  bumpFilterStats: () => set((state) => ({ filterStatsRevision: state.filterStatsRevision + 1 })),
 
   refreshThread: async (accountId, threadId) => {
     try {
@@ -1316,6 +1325,9 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
       failed = emailIds;
       detail = errorText(error);
     }
+    if (failed.length < emailIds.length) {
+      get().bumpFilterStats();
+    }
     if (failed.length === 0) {
       set((state) => ({ threadActionTick: state.threadActionTick + 1 }));
       return;
@@ -1495,6 +1507,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
           : {},
       );
       get().bumpSentRefresh();
+      get().bumpFilterStats();
     };
     setPending(true);
     const windowMs = undoWindowMs();
@@ -1513,6 +1526,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     // The email left its current mailbox — drop it from every visible slice;
     // the target folder view picks it up on its next fetch.
     set((state) => removeEmailFromSlices(state, emailId));
+    get().bumpFilterStats();
   },
 
   updateEmail: (updated) => {
@@ -1566,6 +1580,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
       activeTabId: null,
       pendingChatDraft: null,
       sentRefreshTick: 0,
+      filterStatsRevision: 0,
       listScope: 'inbox',
       snoozes: new Map<string, ThreadSnooze>(),
     });
@@ -1685,6 +1700,9 @@ async function commitThreadAction(
   } catch (error) {
     failed = keys;
     detail = errorText(error);
+  }
+  if (failed.size < threads.length && (action === 'delete' || action === 'notSpam' || action === 'moveToInbox')) {
+    useEmailStore.getState().bumpFilterStats();
   }
   if (failed.size === 0) {
     useEmailStore.setState((state) => ({ threadActionTick: state.threadActionTick + 1 }));
