@@ -151,6 +151,7 @@ Every user-facing operation must emit log entries so they appear in the output p
 - Before committing, pushing or opening a PR, run the `privacy-reviewer` subagent (see Privacy First) alongside the gates.
 - After implementing a feature, bug fix, or any moderate change, run the quality gates through the `gate-runner` subagent (`.claude/agents/gate-runner.md`, which runs `make gates`) with the `commit` set (clippy with and without `--features desktop`, rustfmt, biome, tsc — the exact CI flags live in `scripts/gates.sh`) and act on its report. Fix every reported issue before handing the change back to the developer — do not rely on the developer to discover lint/type/format failures. The `no-invoke-outside-api`, JSX-literal and docs guards run in the lefthook pre-commit hook itself.
 - For changes that affect Rust behavior, also run the `gate-runner` `push` set (`cargo test`, both clippy variants, `cargo-outdated`, `vitest` — matches the pre-push hook) before declaring the work done.
+- On every feature or moderate-fix branch, once the gates pass and before opening a PR, run the read-only `adversarial-reviewer` subagent (`.claude/agents/adversarial-reviewer.md`) against `origin/main...HEAD` to audit sibling paths, IPC/security boundaries, async/undo lifecycles, SQLite/Tokio scaling, and provider/UI edge cases. Resolve every `Blocking` finding before handing the branch off.
 
 ### Branch Naming
 - `feature/description` - New features
@@ -172,6 +173,8 @@ Every user-facing operation must emit log entries so they appear in the output p
 - **Bug fixes start with a regression test.** Reproduce the bug as a failing test first, then fix. The test and fix land in the same PR (see "Regression test in the same PR as a bug fix" in `src-tauri/CLAUDE.md`).
 - **Use the trait seams.** When a test would require mocking `reqwest`, `rusqlite`, the OS clock, the keychain, or `AppHandle`, route through the existing trait fakes (`EmailProvider`, `AIProvider`, `Clock`, `Keychain`, `Logger`) instead of reaching for heavy mocks. If a seam is missing, add it as the first step.
 - **Pure planners first.** Extract pure decision functions and unit-test them exhaustively before wiring the thin executor. Integration tests cover the executor against fakes.
+- **Three-axis test floor for features.** Happy-path unit tests alone are not TDD-complete: cover at least one failure/malformed-input case, one lifecycle/race/undo case (cancel, unmount, restore, retry), and one sibling/cross-boundary case (second account, second provider, or All Accounts / Archive / Trash).
+- **Declare unverified boundaries at handoff.** When the demo DB or fakes cannot exercise a live path (live IMAP/OAuth/Graph, real external LLM server, attachment-rule PDFs, fresh-install onboarding, release CSP), list those unverified boundaries explicitly instead of declaring the feature fully verified.
 - **Prefer `test-driven-development` skill.** When implementing any logic, fixing any bug, or changing any behavior, invoke the `test-driven-development` skill to drive the work.
 
 Language-specific testing guidance: `src-tauri/CLAUDE.md` (Rust) and `src/CLAUDE.md` (TypeScript).
