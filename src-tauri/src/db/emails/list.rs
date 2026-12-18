@@ -6,7 +6,7 @@
 
 use super::crud::mailbox_scope_sql;
 use super::search::{from_match_sql, FromMatch, TagQuery};
-use super::text_query::{text_filter, TextFilter};
+use super::text_query::{text_query_plan, TextFilter};
 use super::*;
 use crate::db::AccountScope;
 use crate::models::ThreadCursor;
@@ -157,7 +157,7 @@ pub(crate) fn build_list_query(
     cursor: Option<&ThreadCursor>,
     limit: i32,
 ) -> Option<(String, Binds)> {
-    build_list_query_with_archive(plan, scope, cursor, limit, None)
+    build_list_query_with_archive(plan, scope, cursor, limit, None).map(|(sql, binds, _)| (sql, binds))
 }
 
 fn build_list_query_with_archive(
@@ -166,7 +166,7 @@ fn build_list_query_with_archive(
     cursor: Option<&ThreadCursor>,
     limit: i32,
     archive_targets: Option<&[(String, String)]>,
-) -> Option<(String, Binds)> {
+) -> Option<(String, Binds, bool)> {
     let mut binds: Binds = Vec::new();
     let mut idx = 1usize;
 
@@ -211,10 +211,13 @@ fn build_list_query_with_archive(
     }
 
     let mut text_queries = Vec::new();
+    let mut rank_tiers = Vec::new();
     if !plan.words.is_empty() {
         // A word of only symbols can match nothing; dropping the condition
         // instead would match every conversation.
-        match text_filter(&plan.words)? {
+        let text_plan = text_query_plan(&plan.words)?;
+        rank_tiers = text_plan.rank_tiers;
+        match text_plan.filter {
             TextFilter::Match(query) => text_queries.push(query),
             TextFilter::Condition(expr) => {
                 let mut matches = Vec::new();
@@ -362,35 +365,72 @@ fn build_list_query_with_archive(
         ));
     }
 
+    let ranked = !rank_tiers.is_empty();
+    let rank_select = if ranked {
+        let mut cases = String::from(", CASE");
+        for tier in rank_tiers {
+            cases.push_str(&format!(
+                " WHEN e2.id IN (SELECT email_id FROM emails_fts WHERE emails_fts MATCH ?{idx}) THEN {}",
+                tier.rank
+            ));
+            binds.push(Box::new(tier.fts_match));
+            idx += 1;
+        }
+        cases.push_str(" ELSE 0 END AS rank");
+        cases
+    } else {
+        String::new()
+    };
+
     let mut after = String::new();
     if let Some(cursor) = cursor {
-        after = format!(
-            " AND (l.thread_ts, e.timestamp, e.id) < (?{idx}, ?{}, ?{})",
-            idx + 1,
-            idx + 2
-        );
-        binds.push(Box::new(cursor.thread_ts));
-        binds.push(Box::new(cursor.timestamp));
-        binds.push(Box::new(cursor.id.clone()));
-        idx += 3;
+        if ranked {
+            after = format!(
+                " AND (l.rank, l.thread_ts, e.timestamp, e.id) < (?{idx}, ?{}, ?{}, ?{})",
+                idx + 1,
+                idx + 2,
+                idx + 3
+            );
+            binds.push(Box::new(cursor.rank));
+            binds.push(Box::new(cursor.thread_ts));
+            binds.push(Box::new(cursor.timestamp));
+            binds.push(Box::new(cursor.id.clone()));
+            idx += 4;
+        } else {
+            after = format!(
+                " AND (l.thread_ts, e.timestamp, e.id) < (?{idx}, ?{}, ?{})",
+                idx + 1,
+                idx + 2
+            );
+            binds.push(Box::new(cursor.thread_ts));
+            binds.push(Box::new(cursor.timestamp));
+            binds.push(Box::new(cursor.id.clone()));
+            idx += 3;
+        }
     }
     binds.push(Box::new(limit));
 
+    let tail = if ranked {
+        Database::ranked_thread_tail(&plan.view.thread_sql("e3"), &after, &format!("LIMIT ?{idx}"))
+    } else {
+        Database::thread_tail(&plan.view.thread_sql("e3"), &after, &format!("LIMIT ?{idx}"))
+    };
+
     let sql = format!(
         "WITH {from_cte} matched AS (
-             SELECT e2.account_id AS aid, e2.thread_id AS tid, e2.id AS mid, e2.timestamp AS mts
+             SELECT e2.account_id AS aid, e2.thread_id AS tid, e2.id AS mid, e2.timestamp AS mts{rank_select}
              FROM {source}
              WHERE {conditions}
          ),
          {tail}",
         conditions = conditions.join(" AND "),
-        tail = Database::thread_tail(&plan.view.thread_sql("e3"), &after, &format!("LIMIT ?{idx}")),
     );
-    Some((sql, binds))
+    Some((sql, binds, ranked))
 }
 
 impl Database {
-    /// One page of the list. `thread_latest_at` carries each row's `thread_ts`.
+    /// One page of the list. `thread_latest_at` carries each row's `thread_ts`,
+    /// and `match_ranks` carries each row's rank tier for ranked text queries.
     pub fn list_threads(
         &self,
         plan: &ListPlan,
@@ -403,19 +443,25 @@ impl Database {
         } else {
             None
         };
-        let Some((sql, binds)) = build_list_query_with_archive(plan, scope, cursor, limit, archive_targets.as_deref())
+        let Some((sql, binds, ranked)) =
+            build_list_query_with_archive(plan, scope, cursor, limit, archive_targets.as_deref())
         else {
             return Ok(crate::models::FilteredEmailsResult {
                 emails: Vec::new(),
                 total_count: -1,
                 thread_latest_at: std::collections::HashMap::new(),
+                match_ranks: std::collections::HashMap::new(),
             });
         };
         let conn = self.reader();
         let mut stmt = conn.prepare(&sql)?;
         let refs: Vec<&dyn rusqlite::ToSql> = binds.iter().map(|b| b.as_ref()).collect();
         let mut rows = stmt.query(refs.as_slice())?;
-        Self::read_representatives(&mut rows)
+        if ranked {
+            Self::read_ranked_representatives(&mut rows)
+        } else {
+            Self::read_representatives(&mut rows)
+        }
     }
 
     #[cfg(test)]
@@ -425,7 +471,7 @@ impl Database {
         } else {
             None
         };
-        let (sql, binds) = build_list_query_with_archive(plan, scope, None, 51, archive_targets.as_deref())
+        let (sql, binds, _) = build_list_query_with_archive(plan, scope, None, 51, archive_targets.as_deref())
             .expect("the explained plan can match");
         let conn = self.reader();
         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
@@ -549,6 +595,7 @@ mod tests {
             let got = db.list_threads(&plan, Account("acc"), cursor.as_ref(), 3).unwrap();
             let Some(last) = got.emails.last() else { break };
             cursor = Some(ThreadCursor {
+                rank: got.match_ranks.get(&last.id).copied().unwrap_or(0),
                 thread_ts: got.thread_latest_at[&last.id],
                 timestamp: last.timestamp,
                 id: last.id.clone(),
@@ -1111,6 +1158,7 @@ mod tests {
                 },
             ),
             ("common word", words("informe")),
+            ("multi-word ranked", words("word7 a informe")),
             (
                 "sender name",
                 ListPlan {
@@ -1138,6 +1186,7 @@ mod tests {
                     worst = worst.max(started.elapsed().as_secs_f64() * 1000.0);
                     let Some(last) = page.emails.get(49) else { break };
                     cursor = Some(ThreadCursor {
+                        rank: page.match_ranks.get(&last.id).copied().unwrap_or(0),
                         thread_ts: page.thread_latest_at[&last.id],
                         timestamp: last.timestamp,
                         id: last.id.clone(),
@@ -1200,5 +1249,464 @@ mod tests {
         };
         let res = db.list_threads(&plan, AllEnabled, None, 50).unwrap();
         assert_eq!(ids(&res), vec!["i-archiv", "g-arch"]);
+    }
+
+    #[test]
+    fn multi_word_search_ranks_whole_phrase_above_scattered_newer_matches() {
+        let db = Database::new_for_testing().unwrap();
+        // Oldest: exact phrase in subject (Tier 4)
+        insert_search_email(
+            &db,
+            "subj_phrase_old",
+            "acc",
+            "t1",
+            "Ada",
+            "ada@empresa.example",
+            "Viaje a Toledo",
+            "Detalle de vuelos",
+            100,
+        );
+        // Newer exact phrase in subject (Tier 4, must sort above older Tier 4)
+        insert_search_email(
+            &db,
+            "subj_phrase_new",
+            "acc",
+            "t2",
+            "Ada",
+            "ada@empresa.example",
+            "Re: Viaje a Toledo 2026",
+            "Todo listo",
+            200,
+        );
+        // Exact phrase in body (Tier 3)
+        insert_search_email(
+            &db,
+            "body_phrase",
+            "acc",
+            "t3",
+            "Ada",
+            "ada@empresa.example",
+            "Vacaciones julio",
+            "Estamos orgatoledondo el viaje a Toledo para este verano",
+            300,
+        );
+        // All substantive words in subject, different order, without connector "a" (Tier 2).
+        // Sender is "Luis" (no `a*` token anywhere in the row) to prove connector relaxation.
+        insert_search_email(
+            &db,
+            "subj_all_words",
+            "acc",
+            "t4",
+            "Luis",
+            "luis@empresa.example",
+            "Toledo - plan de viaje",
+            "Horarios del hotel",
+            400,
+        );
+        // Substantive words near each other in body, without connector "a" (Tier 1).
+        insert_search_email(
+            &db,
+            "body_near",
+            "acc",
+            "t5",
+            "Luis",
+            "luis@empresa.example",
+            "Escapada",
+            "Nuestro viaje en tren directo con destino Toledo fue genial",
+            500,
+        );
+        // Newest: scattered words far apart in a long body (Tier 0)
+        insert_search_email(
+            &db,
+            "scattered_newest",
+            "acc",
+            "t6",
+            "Ada",
+            "ada@empresa.example",
+            "Oferta de viaje",
+            "Reserva ahora tu viaje con descuento especial en hoteles seleccionados de toda Europa incluyendo destinos populares como Paris Roma Berlin Londres Viena Praga Lisboa Atenas y Toledo",
+            900,
+        );
+        // Unrelated one-word email must not appear at all
+        insert_search_email(
+            &db,
+            "only_viaje",
+            "acc",
+            "t7",
+            "Ada",
+            "ada@empresa.example",
+            "Viaje a Madrid",
+            "Billetes del viaje a Madrid",
+            999,
+        );
+
+        assert_eq!(
+            page(&db, &words("viaje a toledo")),
+            [
+                "subj_phrase_new",
+                "subj_phrase_old",
+                "body_phrase",
+                "subj_all_words",
+                "body_near",
+                "scattered_newest",
+            ]
+        );
+    }
+
+    #[test]
+    fn multi_word_search_ranks_sender_name_phrase_at_top() {
+        let db = Database::new_for_testing().unwrap();
+        insert_search_email(
+            &db,
+            "from_person",
+            "acc",
+            "t1",
+            "Ana Garcia",
+            "ana@empresa.example",
+            "Presupuesto",
+            "Adjunto detalle",
+            100,
+        );
+        insert_search_email(
+            &db,
+            "body_mention",
+            "acc",
+            "t2",
+            "Luis",
+            "luis@empresa.example",
+            "Reunion",
+            "Hable con Ana Garcia ayer",
+            200,
+        );
+        insert_search_email(
+            &db,
+            "scattered",
+            "acc",
+            "t3",
+            "Marta",
+            "marta@empresa.example",
+            "Notas",
+            "Ana confirmo asistencia hoy y despues de revisar varias propuestas de proveedores el contrato de la calle Garcia quedo firmado",
+            500,
+        );
+
+        assert_eq!(
+            page(&db, &words("ana garcia")),
+            ["from_person", "body_mention", "scattered"]
+        );
+    }
+
+    #[test]
+    fn multi_word_search_with_negation_and_operator_still_ranks() {
+        let db = Database::new_for_testing().unwrap();
+        insert_search_email(
+            &db,
+            "exact",
+            "acc",
+            "t1",
+            "Ada",
+            "ada@empresa.example",
+            "Viaje a Toledo",
+            "Vuelos confirmados",
+            100,
+        );
+        insert_search_email(
+            &db,
+            "cancelled",
+            "acc",
+            "t2",
+            "Ada",
+            "ada@empresa.example",
+            "Viaje a Toledo cancelado",
+            "Lo sentimos",
+            200,
+        );
+        insert_search_email(
+            &db,
+            "scattered",
+            "acc",
+            "t3",
+            "Ada",
+            "ada@empresa.example",
+            "Boletin de viaje",
+            "Tu proximo viaje con ofertas en hoteles de toda Europa incluyendo Paris Roma Berlin Londres Viena Praga Lisboa Atenas y Toledo",
+            500,
+        );
+
+        let plan = ListPlan {
+            origin: ListOrigin::SenderName,
+            from_name: Some("ada".into()),
+            words: "viaje a toledo -cancelado".into(),
+            ..ListPlan::default()
+        };
+        assert_eq!(page(&db, &plan), ["exact", "scattered"]);
+    }
+
+    #[test]
+    fn single_char_non_connector_matches_exact_token_not_prefix() {
+        let db = Database::new_for_testing().unwrap();
+        insert_search_email(
+            &db,
+            "exact_b",
+            "acc",
+            "t1",
+            "Ada",
+            "ada@empresa.example",
+            "Plan B",
+            "Fallback strategy",
+            100,
+        );
+        insert_search_email(
+            &db,
+            "budget",
+            "acc",
+            "t2",
+            "Ada",
+            "ada@empresa.example",
+            "Plan budget",
+            "Q4 numbers",
+            200,
+        );
+
+        assert_eq!(page(&db, &words("plan b")), ["exact_b"]);
+    }
+
+    #[test]
+    fn quoted_phrase_ranks_subject_matches_ahead_of_body_matches() {
+        let db = Database::new_for_testing().unwrap();
+        insert_search_email(
+            &db,
+            "in_subject",
+            "acc",
+            "t1",
+            "Ada",
+            "ada@empresa.example",
+            "Viaje a Toledo",
+            "Detalles",
+            100,
+        );
+        insert_search_email(
+            &db,
+            "in_body",
+            "acc",
+            "t2",
+            "Ada",
+            "ada@empresa.example",
+            "Resumen",
+            "Sobre el viaje a Toledo",
+            500,
+        );
+        insert_search_email(
+            &db,
+            "not_phrase",
+            "acc",
+            "t3",
+            "Ada",
+            "ada@empresa.example",
+            "Toledo viaje",
+            "Otro orden",
+            900,
+        );
+
+        assert_eq!(page(&db, &words(r#""viaje a toledo""#)), ["in_subject", "in_body"]);
+    }
+
+    #[test]
+    fn thread_keeps_its_highest_ranking_message_and_latest_activity_timestamp() {
+        let db = Database::new_for_testing().unwrap();
+        // Thread t1: old exact phrase in subject (ts=100) + newer scattered reply (ts=800)
+        insert_search_email(
+            &db,
+            "t1_exact",
+            "acc",
+            "t1",
+            "Ada",
+            "ada@empresa.example",
+            "Viaje a Toledo",
+            "Propuesta inicial",
+            100,
+        );
+        insert_search_email(
+            &db,
+            "t1_reply",
+            "acc",
+            "t1",
+            "Bob",
+            "bob@otra.example",
+            "Re: Plan",
+            "El viaje parece bien aunque todavia quedan muchos detalles logisticos por cerrar antes de salir rumbo a Toledo",
+            800,
+        );
+        // Thread t2: exact phrase in subject at ts=500 (older thread activity than t1's 800)
+        insert_search_email(
+            &db,
+            "t2_exact",
+            "acc",
+            "t2",
+            "Ada",
+            "ada@empresa.example",
+            "Viaje a Toledo",
+            "Otro hilo",
+            500,
+        );
+
+        let got = db
+            .list_threads(&words("viaje a toledo"), Account("acc"), None, 50)
+            .unwrap();
+        assert_eq!(ids(&got), ["t1_exact", "t2_exact"]);
+        assert_eq!(got.thread_latest_at.get("t1_exact"), Some(&800));
+        assert_eq!(got.match_ranks.get("t1_exact"), Some(&4));
+    }
+
+    #[test]
+    fn ranked_cursor_walks_every_tier_without_skips_or_duplicates() {
+        let db = Database::new_for_testing().unwrap();
+        insert_search_email(
+            &db,
+            "t4_old",
+            "acc",
+            "th1",
+            "Luis",
+            "l@e.example",
+            "Viaje a Toledo",
+            "Vuelos",
+            100,
+        );
+        insert_search_email(
+            &db,
+            "t4_new",
+            "acc",
+            "th2",
+            "Luis",
+            "l@e.example",
+            "Viaje a Toledo 2",
+            "Hotel",
+            200,
+        );
+        insert_search_email(
+            &db,
+            "t3_body",
+            "acc",
+            "th3",
+            "Luis",
+            "l@e.example",
+            "Vacaciones",
+            "El viaje a Toledo",
+            300,
+        );
+        insert_search_email(
+            &db,
+            "t2_subj",
+            "acc",
+            "th4",
+            "Luis",
+            "l@e.example",
+            "Toledo plan viaje",
+            "Notas",
+            400,
+        );
+        insert_search_email(
+            &db,
+            "t1_near",
+            "acc",
+            "th5",
+            "Luis",
+            "l@e.example",
+            "Planes",
+            "Nuestro viaje en tren rumbo Toledo",
+            500,
+        );
+        insert_search_email(
+            &db,
+            "t0_far_a",
+            "acc",
+            "th6",
+            "Luis",
+            "l@e.example",
+            "Boletin",
+            "Oferta viaje descuento hoteles Europa ciudades Paris Roma Berlin Londres Viena Praga Lisboa Atenas Toledo",
+            600,
+        );
+        insert_search_email(
+            &db,
+            "t0_far_b",
+            "acc",
+            "th7",
+            "Luis",
+            "l@e.example",
+            "Boletin 2",
+            "Otro viaje descuento hoteles Europa ciudades Paris Roma Berlin Londres Viena Praga Lisboa Atenas Toledo",
+            700,
+        );
+
+        let plan = words("viaje a toledo");
+        let mut seen = Vec::new();
+        let mut cursor: Option<ThreadCursor> = None;
+        loop {
+            let got = db.list_threads(&plan, Account("acc"), cursor.as_ref(), 2).unwrap();
+            let Some(last) = got.emails.last() else { break };
+            cursor = Some(ThreadCursor {
+                rank: got.match_ranks.get(&last.id).copied().unwrap_or(0),
+                thread_ts: got.thread_latest_at[&last.id],
+                timestamp: last.timestamp,
+                id: last.id.clone(),
+            });
+            seen.extend(got.emails.iter().map(|e| e.id.clone()));
+        }
+        assert_eq!(
+            seen,
+            ["t4_new", "t4_old", "t3_body", "t2_subj", "t1_near", "t0_far_b", "t0_far_a"]
+        );
+    }
+
+    #[test]
+    fn ranked_multi_word_search_keeps_fts_as_driving_index() {
+        let db = Database::new_for_testing().unwrap();
+        for scope in [Account("acc"), AllEnabled] {
+            assert_starts_from(&db.explain_list_threads(&words("viaje a toledo"), scope), "emails_fts");
+        }
+    }
+
+    #[test]
+    fn ranked_search_handles_hyphens_addresses_and_diacritics_without_fts_errors() {
+        let db = Database::new_for_testing().unwrap();
+        insert_search_email(
+            &db,
+            "hyphen",
+            "acc",
+            "t1",
+            "Luis",
+            "l@e.example",
+            "e-mail client setup",
+            "Configure your e-mail client",
+            100,
+        );
+        insert_search_email(
+            &db,
+            "accent",
+            "acc",
+            "t2",
+            "Luis",
+            "l@e.example",
+            "Reunión en París",
+            "Confirmada la reunión en París",
+            200,
+        );
+        insert_search_email(
+            &db,
+            "addr",
+            "acc",
+            "t3",
+            "Luis",
+            "l@e.example",
+            "Invoice",
+            "Sent to user@example.com invoice attached",
+            300,
+        );
+
+        assert_eq!(page(&db, &words("e-mail client")), ["hyphen"]);
+        assert_eq!(page(&db, &words("reunion en paris")), ["accent"]);
+        assert_eq!(page(&db, &words("user@example.com invoice")), ["addr"]);
+        assert_eq!(page(&db, &words(r#""e-mail client" setup"#)), ["hyphen"]);
     }
 }

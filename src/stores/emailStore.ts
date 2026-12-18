@@ -653,10 +653,24 @@ interface EmailStore {
   resetForAccount: (accountKey: string) => void;
 }
 
-/** Stamp each row of a list with a query with when its thread last had activity. */
-function withThreadActivity(emails: Email[], threadLatestAt: Record<string, number> | undefined): Email[] {
-  if (!threadLatestAt) return emails;
-  return emails.map((e) => (threadLatestAt[e.id] === undefined ? e : { ...e, threadLatestAt: threadLatestAt[e.id] }));
+/** Stamp each row of a list with a query with its thread's latest activity
+ *  timestamp and (for ranked text searches) its match-quality tier. */
+function withThreadActivity(
+  emails: Email[],
+  threadLatestAt: Record<string, number> | undefined,
+  matchRanks?: Record<string, number>,
+): Email[] {
+  if (!threadLatestAt && !matchRanks) return emails;
+  return emails.map((e) => {
+    const latest = threadLatestAt?.[e.id];
+    const rank = matchRanks?.[e.id];
+    if (latest === undefined && rank === undefined) return e;
+    return {
+      ...e,
+      ...(latest !== undefined ? { threadLatestAt: latest } : {}),
+      ...(rank !== undefined ? { matchRank: rank } : {}),
+    };
+  });
 }
 
 export const useEmailStore = create<EmailStore>((set, get) => ({
@@ -902,7 +916,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
         // A typed search is a signal for the chat; a filter click is not.
         const recordSearch = !filterFromQuery(source.query);
         const page = await api.listThreads(accountId, source.query, view, unreadOnly, null, limit, recordSearch);
-        emails = withThreadActivity(page.emails, page.threadLatestAt);
+        emails = withThreadActivity(page.emails, page.threadLatestAt, page.matchRanks);
         totalCount = emails.length;
         loaded = { type: 'pageLoaded', cursor: page.nextCursor, offset: 0, hasMore: page.nextCursor !== null };
       } else {
@@ -978,7 +992,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
           PAGE_SIZE,
           false,
         );
-        moreEmails = withThreadActivity(page.emails, page.threadLatestAt);
+        moreEmails = withThreadActivity(page.emails, page.threadLatestAt, page.matchRanks);
         nextCursor = page.nextCursor;
       } else {
         moreEmails = await api.getEmails(accountId, PAGE_SIZE, paging.offset, mailbox, unreadOnly, listSort);
@@ -1510,7 +1524,7 @@ async function refreshQueryList(
   try {
     const limit = refetchLimit(emails.length);
     const page = await api.listThreads(accountId, query, view, unreadOnly, null, limit, false);
-    const head = withThreadActivity(page.emails, page.threadLatestAt);
+    const head = withThreadActivity(page.emails, page.threadLatestAt, page.matchRanks);
     void useEmailStore.getState().fetchSnoozes(accountId);
     await useJunkStore.getState().fetchVerdicts(head.map((e) => e.id));
     if (refreshRequestSeq !== requestId || useEmailStore.getState().currentFetchId !== currentFetchId) return;

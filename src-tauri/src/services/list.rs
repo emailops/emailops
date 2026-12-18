@@ -36,6 +36,8 @@ pub struct ListRequest<'a> {
 pub struct ThreadPage {
     pub emails: Vec<Email>,
     pub thread_latest_at: HashMap<String, i64>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub match_ranks: HashMap<String, i32>,
     pub next_cursor: Option<ThreadCursor>,
     pub parsed_query: Option<ParsedSearchQuery>,
 }
@@ -142,6 +144,7 @@ fn id_page(db: &Database, account_id: Option<&str>, parsed: ParsedSearchQuery) -
     Ok(ThreadPage {
         emails,
         thread_latest_at: HashMap::new(),
+        match_ranks: HashMap::new(),
         next_cursor: None,
         parsed_query: Some(parsed),
     })
@@ -163,6 +166,7 @@ pub fn list_threads(db: &Arc<Database>, request: ListRequest<'_>) -> Result<Thre
             let has_more = rows.emails.len() > request.limit as usize;
             rows.emails.truncate(request.limit as usize);
             let next_cursor = rows.emails.last().filter(|_| has_more).map(|last| ThreadCursor {
+                rank: rows.match_ranks.get(&last.id).copied().unwrap_or(0),
                 thread_ts: rows.thread_latest_at.get(&last.id).copied().unwrap_or(last.timestamp),
                 timestamp: last.timestamp,
                 id: last.id.clone(),
@@ -170,6 +174,7 @@ pub fn list_threads(db: &Arc<Database>, request: ListRequest<'_>) -> Result<Thre
             let page = ThreadPage {
                 emails: rows.emails,
                 thread_latest_at: rows.thread_latest_at,
+                match_ranks: rows.match_ranks,
                 next_cursor,
                 parsed_query: parsed,
             };
@@ -575,5 +580,75 @@ mod tests {
 
         let plan = plan_list("factura", None, ListView::Inbox, true);
         assert!(plan.thread_unread && !plan.message_unread);
+    }
+
+    #[test]
+    fn a_multi_word_search_walks_ranked_pages_through_the_service() {
+        let db = db();
+        let seed = |id: &str, thread: &str, subject: &str, body: &str, ts: i64| {
+            let conn = db.connection();
+            conn.execute(
+                "INSERT INTO emails
+                     (id, account_id, thread_id, subject, sender, sender_email, sender_domain,
+                      recipients_json, cc_json, snippet, timestamp, is_read, category, mailbox, created_at)
+                 VALUES (?1,'a',?2,?3,'Luis','luis@empresa.example','empresa.example','[]','[]','s',?4,0,'primary','inbox',0)",
+                rusqlite::params![id, thread, subject, ts],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO emails_fts(email_id, subject, sender, body) VALUES (?1, ?2, 'Luis', ?3)",
+                rusqlite::params![id, subject, body],
+            )
+            .unwrap();
+        };
+
+        seed("exact_subj", "t1", "Viaje a Toledo", "Vuelos confirmados", 100);
+        seed("exact_body", "t2", "Vacaciones", "Orgatoledondo el viaje a Toledo", 200);
+        seed(
+            "scattered",
+            "t3",
+            "Boletin de viaje",
+            "Ofertas de viaje en toda Europa con destinos Paris Roma Berlin Londres Viena Praga Lisboa Atenas Toledo",
+            900,
+        );
+
+        let page1 = list_threads(
+            &db,
+            ListRequest {
+                account_id: Some("a"),
+                query: "viaje a toledo",
+                view: ListView::Inbox,
+                unread_only: false,
+                cursor: None,
+                limit: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            page1.emails.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["exact_subj", "exact_body"]
+        );
+        assert_eq!(page1.match_ranks.get("exact_subj"), Some(&4));
+        assert_eq!(page1.match_ranks.get("exact_body"), Some(&3));
+        assert_eq!(page1.next_cursor.as_ref().map(|c| c.rank), Some(3));
+
+        let page2 = list_threads(
+            &db,
+            ListRequest {
+                account_id: Some("a"),
+                query: "viaje a toledo",
+                view: ListView::Inbox,
+                unread_only: false,
+                cursor: page1.next_cursor,
+                limit: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            page2.emails.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["scattered"]
+        );
+        assert_eq!(page2.match_ranks.get("scattered"), Some(&0));
+        assert!(page2.next_cursor.is_none());
     }
 }

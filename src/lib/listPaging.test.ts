@@ -104,6 +104,13 @@ describe('lowerCursor', () => {
     expect(lowerCursor(null, CURSOR)).toBeNull();
     expect(lowerCursor(CURSOR, null)).toBeNull();
   });
+
+  it('compares rank tier before timestamp', () => {
+    const highRankOld: ThreadCursor = { rank: 4, threadTs: 100, timestamp: 100, id: 'a' };
+    const lowRankNew: ThreadCursor = { rank: 0, threadTs: 900, timestamp: 900, id: 'z' };
+    expect(lowerCursor(highRankOld, lowRankNew)).toBe(lowRankNew);
+    expect(lowerCursor(lowRankNew, highRankOld)).toBe(lowRankNew);
+  });
 });
 
 describe('mergeHead', () => {
@@ -185,5 +192,22 @@ describe('mergeHead', () => {
     const merged = mergeHead([...rows(0, 2), mine], cursorAt(1), head);
 
     expect(merged.emails.filter((e) => e.threadId === 't0')).toHaveLength(2);
+  });
+
+  it('orders ranked search rows by rank tier ahead of timestamp during refresh merge', () => {
+    const rankedRow = (id: string, rank: number, ts: number): Email =>
+      ({ id, accountId: 'a', threadId: `th-${id}`, timestamp: ts, threadLatestAt: ts, matchRank: rank }) as Email;
+
+    // Older exact-phrase row (rank 4, ts 100) sits above newer scattered rows (rank 0, ts 900/800)
+    const exact = rankedRow('exact', 4, 100);
+    const farNew = rankedRow('far-new', 0, 900);
+    const farOld = rankedRow('far-old', 0, 800);
+    const freshExact = rankedRow('fresh-exact', 4, 500);
+
+    const head = { emails: [freshExact, exact, farNew], nextCursor: sortKeyOf(farNew) };
+    const merged = mergeHead([exact, farNew, farOld], sortKeyOf(farOld), head);
+
+    expect(ids(merged.emails)).toEqual(['fresh-exact', 'exact', 'far-new', 'far-old']);
+    expect(merged.cursor).toEqual(sortKeyOf(farOld));
   });
 });

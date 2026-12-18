@@ -453,10 +453,13 @@ pub struct SmartFilterPref {
 }
 
 /// Where a page of a list with a query continues: the last row delivered, in
-/// the list's `thread_ts, timestamp, id` order. Opaque to the UI.
+/// the list's `rank, thread_ts, timestamp, id` order (`rank = 0` for
+/// chronological lists). Opaque to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadCursor {
+    #[serde(default)]
+    pub rank: i32,
     pub thread_ts: i64,
     pub timestamp: i64,
     pub id: String,
@@ -481,6 +484,10 @@ pub struct FilteredEmailsResult {
     /// their latest activity, matching or not.
     #[serde(default)]
     pub thread_latest_at: std::collections::HashMap<String, i64>,
+    /// Email id → match-quality tier for ranked text searches. Empty for
+    /// chronological lists.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub match_ranks: std::collections::HashMap<String, i32>,
 }
 
 // Attachment types

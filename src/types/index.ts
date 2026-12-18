@@ -95,6 +95,8 @@ export interface Email {
    *  The row is the thread's newest MATCHING email, but the list sorts and
    *  dates threads by their newest email of any kind. */
   threadLatestAt?: number;
+  /** Ranked text-search rows: match-quality tier (higher sorts first). */
+  matchRank?: number;
 }
 
 /** What one message adds to its thread: its body minus the history an
@@ -401,6 +403,7 @@ export interface ActiveFilter {
 /** Where a page of a list with a query continues. Opaque to the UI: it comes
  *  from one page and goes back with the next. */
 export interface ThreadCursor {
+  rank?: number;
   threadTs: number;
   timestamp: number;
   id: string;
@@ -411,6 +414,8 @@ export interface FilteredEmailsResult {
   totalCount: number;
   /** Email id → when that row's thread last had activity (see `Email.threadLatestAt`). */
   threadLatestAt?: Record<string, number>;
+  /** Email id → match-quality tier for ranked text searches (see `Email.matchRank`). */
+  matchRanks?: Record<string, number>;
 }
 
 // Attachment types

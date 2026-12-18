@@ -5548,3 +5548,29 @@ mail.
 **Rejected:** Continuing to process Spam and Trash silently (wastes paid tokens and creates noisy
 tasks/facts from junk mail). Adding per-folder AI toggles in the same change (can be layered on
 later if a user explicitly asks to opt a folder back in).
+
+## 2026-12-18 — Multi-word and phrase list searches rank by match quality, then conversation date
+
+**Decision:** Regular search (`list_threads`) ranks multi-word conjunctions and quoted phrases by
+match-quality tiers before conversation date (`rank DESC, thread_ts DESC, timestamp DESC, id DESC`):
+(4) exact phrase in subject/sender, (3) exact phrase in body, (2) all substantive words in
+subject/sender, (1) all substantive words within an FTS5 `NEAR` window, and (0) scattered matches.
+Within each tier, conversations stay ordered by latest activity, and each thread picks its
+highest-ranking matching message as its row. Short articles/prepositions stay in the exact-phrase
+tiers and are relaxed from the broad conjunction when substantive words remain; single-character
+non-connectors in multi-word queries match exact tokens instead of prefix wildcards. `ThreadCursor`
+and `ThreadPage` carry the tier so infinite scroll and background refresh merges stay total. Pure
+filters, single-word queries, and explicit boolean `OR` / standalone `NOT` queries remain strictly
+chronological. This partially supersedes the "Relevance ordering" rejection in the 2026-11-10
+"Search text is a boolean query with uppercase operators" entry.
+**Context:** Searching a multi-word phrase sorted strictly by date surfaced recent emails whose
+words were scattered across unrelated parts of a long body (or matched via a 1-letter `"a"*`
+prefix wildcard) ahead of older emails matching the exact phrase in the subject or body.
+**Rejected:**
+- *Pure BM25 ordering*: buries recent invoices behind old dense emails and makes cursor pagination
+  fragile under floating-point scores.
+- *Ranking single-word queries by subject/exactness*: buries today's body match behind years of old
+  subject matches, and penalises Spanish plurals where the English `porter` stemmer does not fold
+  singular/plural.
+- *Falling back to single-word `OR` matches*: floods multi-word searches with unrelated one-word
+  hits and breaks implicit-`AND` semantics.

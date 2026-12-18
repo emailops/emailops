@@ -1,12 +1,16 @@
 //! The free text of a list search, read as a boolean query: words, quoted
 //! phrases, `AND` / `OR` / `NOT` (uppercase), `-word` and parentheses. `NOT`
 //! binds tighter than `AND`, `AND` tighter than `OR`, and words side by side
-//! are ANDed. Pure: it only builds the FTS5 query, or the condition, to run.
+//! are ANDed. Pure: it only builds the FTS5 query, or the condition, and any
+//! relevance tiers to run.
+
+use unicode_normalization::UnicodeNormalization;
 
 /// A parsed text query.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum TextExpr {
-    /// A word; it matches as a prefix, like the rest of the search.
+    /// A word; it matches as a prefix (except single-character words inside a
+    /// multi-word query, which match as exact tokens).
     Term(String),
     /// A quoted phrase; it matches exactly.
     Phrase(String),
@@ -26,9 +30,228 @@ pub(crate) enum TextFilter {
     Condition(TextExpr),
 }
 
-/// The filter for `text`, or `None` when it holds nothing that can match (only
-/// symbols, or only operators).
-pub(crate) fn text_filter(text: &str) -> Option<TextFilter> {
+/// One relevance boost tier for a text search, paired with its FTS5 MATCH
+/// expression. Higher `rank` sorts first; ties break by conversation date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RankTier {
+    pub rank: i32,
+    pub fts_match: String,
+}
+
+/// Everything the list SQL needs for a free-text query: the base filter plus
+/// optional match-quality tiers (ordered highest-rank first).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TextQueryPlan {
+    pub filter: TextFilter,
+    pub rank_tiers: Vec<RankTier>,
+}
+
+/// Common short articles and prepositions across the app's Latin-script
+/// languages. Kept intact in exact-phrase tiers (`"viaje" + "a" + "toledo"*`)
+/// and omitted from the broad AND / proximity filter when substantive terms
+/// remain, so connectors neither explode FTS5 prefix scans (`"a"*`) nor hide
+/// close phrasing (`"Toledo - plan de viaje"`).
+///
+/// Boolean keywords (`and`, `or`, `not`) are deliberately excluded so
+/// lowercase `"cats or dogs"` keeps requiring every typed word.
+fn is_connector(word: &str) -> bool {
+    let folded: String = word
+        .nfd()
+        .filter(|c| !matches!(c, '\u{0300}'..='\u{036f}'))
+        .collect::<String>()
+        .to_lowercase();
+    matches!(
+        folded.as_str(),
+        // Spanish
+        "a" | "al" | "de" | "del" | "el" | "la" | "las" | "los" | "en" | "un" | "una" | "unos" | "unas"
+            | "por" | "para" | "con" | "sin" | "y" | "e" | "o" | "u"
+            // English
+            | "an" | "the" | "of" | "to" | "in" | "on" | "at" | "for" | "with" | "by" | "from"
+            // French
+            | "au" | "aux" | "du" | "des" | "le" | "les" | "une" | "et" | "ou" | "pour" | "par" | "avec"
+            | "sur" | "dans"
+            // German
+            | "der" | "die" | "das" | "ein" | "eine" | "im" | "am" | "auf" | "fur" | "mit" | "von" | "vom"
+            | "zu" | "zum" | "zur" | "bei" | "und" | "oder"
+    )
+}
+
+/// Format one FTS5 term. Single-character words inside a multi-word query
+/// match as exact tokens (`"b"`, not `"b"*`) so `"plan b"` does not match
+/// `"plan budget"`.
+fn term_fts(word: &str, allow_single_char_prefix: bool) -> String {
+    if !allow_single_char_prefix && word.chars().count() == 1 {
+        format!("\"{word}\"")
+    } else {
+        format!("\"{word}\"*")
+    }
+}
+
+/// Contiguous FTS5 phrase built from typed words: `"w1" + "w2" + "wn"*`.
+/// Only the last word carries a prefix wildcard (when >= 2 chars), so
+/// live typing and Spanish plurals on the final word still match exact phrases.
+fn phrase_fts(words: &[&str]) -> String {
+    let last_idx = words.len().saturating_sub(1);
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            if i == last_idx && w.chars().count() >= 2 {
+                format!("\"{w}\"*")
+            } else {
+                format!("\"{w}\"")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+/// Deduplicated substantive terms (connectors dropped unless every word is a
+/// connector), preserving first-seen order.
+fn substantive_terms<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let mut seen = std::collections::HashSet::new();
+    let filtered: Vec<&'a str> = words
+        .iter()
+        .copied()
+        .filter(|w| !is_connector(w))
+        .filter(|w| seen.insert(w.to_lowercase()))
+        .collect();
+    if !filtered.is_empty() {
+        return filtered;
+    }
+    let mut seen_all = std::collections::HashSet::new();
+    words
+        .iter()
+        .copied()
+        .filter(|w| seen_all.insert(w.to_lowercase()))
+        .collect()
+}
+
+/// Drop connector `Term`s from a top-level conjunction when at least one
+/// substantive `Term` or `Phrase` remains, so the base filter matches the
+/// meaningful words while the exact-phrase tier still rewards the connectors.
+fn relax_connectors(expr: &TextExpr) -> TextExpr {
+    let TextExpr::And(items) = expr else {
+        return expr.clone();
+    };
+    let has_complex_positive = items
+        .iter()
+        .any(|item| matches!(item, TextExpr::Or(_) | TextExpr::And(_)));
+    if has_complex_positive {
+        return expr.clone();
+    }
+    let has_substantive = items.iter().any(|item| match item {
+        TextExpr::Term(w) => !is_connector(w),
+        TextExpr::Phrase(_) => true,
+        _ => false,
+    });
+    if !has_substantive {
+        return expr.clone();
+    }
+    let kept: Vec<TextExpr> = items
+        .iter()
+        .filter(|item| !matches!(item, TextExpr::Term(w) if is_connector(w)))
+        .cloned()
+        .collect();
+    group(kept, true).unwrap_or_else(|| expr.clone())
+}
+
+/// Build match-quality tiers (highest rank first) for a parsed text query.
+/// Single words, explicit `OR`, and standalone negations stay chronological
+/// (empty tiers).
+fn build_rank_tiers(expr: &TextExpr) -> Vec<RankTier> {
+    match expr {
+        TextExpr::Phrase(phrase) => vec![RankTier {
+            rank: 1,
+            fts_match: format!("{{subject sender}} : \"{phrase}\""),
+        }],
+        TextExpr::And(items) => {
+            let positive: Vec<&TextExpr> = items.iter().filter(|item| !matches!(item, TextExpr::Not(_))).collect();
+            if positive.is_empty()
+                || positive
+                    .iter()
+                    .any(|item| matches!(item, TextExpr::Or(_) | TextExpr::And(_)))
+            {
+                return Vec::new();
+            }
+
+            if positive.len() >= 2 && positive.iter().all(|item| matches!(item, TextExpr::Term(_))) {
+                let words: Vec<&str> = positive
+                    .iter()
+                    .filter_map(|item| match item {
+                        TextExpr::Term(w) => Some(w.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                let phrase = phrase_fts(&words);
+                let sub = substantive_terms(&words);
+                let mut tiers = vec![
+                    RankTier {
+                        rank: 4,
+                        fts_match: format!("{{subject sender}} : ({phrase})"),
+                    },
+                    RankTier {
+                        rank: 3,
+                        fts_match: phrase,
+                    },
+                ];
+                if sub.len() >= 2 {
+                    let sub_fts: Vec<String> = sub.iter().map(|w| term_fts(w, false)).collect();
+                    tiers.push(RankTier {
+                        rank: 2,
+                        fts_match: format!("{{subject sender}} : ({})", sub_fts.join(" AND ")),
+                    });
+                    let near_dist = 6 + sub.len();
+                    tiers.push(RankTier {
+                        rank: 1,
+                        fts_match: format!("NEAR({}, {near_dist})", sub_fts.join(" ")),
+                    });
+                }
+                return tiers;
+            }
+
+            // Single phrase plus negation (`"quarterly report" -draft`), or
+            // mixed phrases and terms (`"quarterly report" budget`).
+            if positive.len() == 1 {
+                if let TextExpr::Phrase(phrase) = positive[0] {
+                    return vec![RankTier {
+                        rank: 1,
+                        fts_match: format!("{{subject sender}} : \"{phrase}\""),
+                    }];
+                }
+                return Vec::new();
+            }
+
+            let parts: Vec<String> = positive
+                .iter()
+                .filter_map(|item| match item {
+                    TextExpr::Term(w) if !is_connector(w) => Some(term_fts(w, false)),
+                    TextExpr::Phrase(p) => Some(format!("\"{p}\"")),
+                    _ => None,
+                })
+                .collect();
+            if parts.len() >= 2 {
+                let near_dist = 6 + parts.len();
+                return vec![
+                    RankTier {
+                        rank: 2,
+                        fts_match: format!("{{subject sender}} : ({})", parts.join(" AND ")),
+                    },
+                    RankTier {
+                        rank: 1,
+                        fts_match: format!("NEAR({}, {near_dist})", parts.join(" ")),
+                    },
+                ];
+            }
+            Vec::new()
+        }
+        TextExpr::Term(_) | TextExpr::Or(_) | TextExpr::Not(_) => Vec::new(),
+    }
+}
+
+/// The filter and ranking tiers for `text`, or `None` when it holds nothing
+/// that can match (only symbols, or only operators).
+pub(crate) fn text_query_plan(text: &str) -> Option<TextQueryPlan> {
     let tokens = lex(text);
     let mut parser = Parser { tokens, pos: 0 };
     // A stray `)` ends a group early; what follows it still counts.
@@ -41,27 +264,41 @@ pub(crate) fn text_filter(text: &str) -> Option<TextFilter> {
         parser.pos += 1;
     }
     let expr = group(parts, true)?;
-    Some(match expr.fts() {
+    let rank_tiers = build_rank_tiers(&expr);
+    let filter_expr = relax_connectors(&expr);
+    let is_single_term = matches!(filter_expr, TextExpr::Term(_));
+    let filter = match filter_expr.fts(is_single_term) {
         Some(query) => TextFilter::Match(query),
-        None => TextFilter::Condition(expr),
-    })
+        None => TextFilter::Condition(filter_expr),
+    };
+    Some(TextQueryPlan { filter, rank_tiers })
+}
+
+/// The filter for `text`, or `None` when it holds nothing that can match (only
+/// symbols, or only operators).
+#[cfg(test)]
+pub(crate) fn text_filter(text: &str) -> Option<TextFilter> {
+    text_query_plan(text).map(|plan| plan.filter)
 }
 
 impl TextExpr {
     /// The FTS5 query for this expression, when FTS5 can run it as one MATCH:
     /// its `NOT` is binary, so a negation needs something to take mail from.
-    fn fts(&self) -> Option<String> {
+    fn fts(&self, allow_single_char_prefix: bool) -> Option<String> {
         match self {
-            TextExpr::Term(word) => Some(format!("\"{word}\"*")),
+            TextExpr::Term(word) => Some(term_fts(word, allow_single_char_prefix)),
             TextExpr::Phrase(phrase) => Some(format!("\"{phrase}\"")),
             TextExpr::Or(items) => {
-                let parts = items.iter().map(TextExpr::fts).collect::<Option<Vec<_>>>()?;
+                let parts = items.iter().map(|item| item.fts(false)).collect::<Option<Vec<_>>>()?;
                 Some(format!("({})", parts.join(" OR ")))
             }
             TextExpr::And(items) => {
                 let (negated, kept): (Vec<&TextExpr>, Vec<&TextExpr>) =
                     items.iter().partition(|item| matches!(item, TextExpr::Not(_)));
-                let kept = kept.into_iter().map(TextExpr::fts).collect::<Option<Vec<_>>>()?;
+                let kept = kept
+                    .into_iter()
+                    .map(|item| item.fts(false))
+                    .collect::<Option<Vec<_>>>()?;
                 let mut query = match kept.len() {
                     0 => return None,
                     1 => kept.join(""),
@@ -69,7 +306,7 @@ impl TextExpr {
                 };
                 for item in negated {
                     let TextExpr::Not(inner) = item else { continue };
-                    query = format!("({query} NOT {})", inner.fts()?);
+                    query = format!("({query} NOT {})", inner.fts(false)?);
                 }
                 Some(query)
             }
@@ -80,7 +317,8 @@ impl TextExpr {
     /// A condition on `{alias}.id`. Each MATCH value is pushed to `binds` and
     /// numbered from `idx`.
     pub(crate) fn sql(&self, alias: &str, idx: &mut usize, binds: &mut Vec<String>) -> String {
-        if let Some(query) = self.fts() {
+        let single = matches!(self, TextExpr::Term(_));
+        if let Some(query) = self.fts(single) {
             let sql = format!("{alias}.id IN (SELECT email_id FROM emails_fts WHERE emails_fts MATCH ?{idx})");
             binds.push(query);
             *idx += 1;
@@ -362,5 +600,106 @@ mod tests {
         for text in ["!!!", "OR", "( )", r#""" "#, "NOT", "- -"] {
             assert_eq!(text_filter(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn multi_word_query_with_connector_builds_phrase_and_proximity_tiers() {
+        let plan = text_query_plan("viaje a toledo").unwrap();
+        assert_eq!(plan.filter, TextFilter::Match(r#"("viaje"* AND "toledo"*)"#.into()));
+        assert_eq!(
+            plan.rank_tiers,
+            vec![
+                RankTier {
+                    rank: 4,
+                    fts_match: r#"{subject sender} : ("viaje" + "a" + "toledo"*)"#.into(),
+                },
+                RankTier {
+                    rank: 3,
+                    fts_match: r#""viaje" + "a" + "toledo"*"#.into(),
+                },
+                RankTier {
+                    rank: 2,
+                    fts_match: r#"{subject sender} : ("viaje"* AND "toledo"*)"#.into(),
+                },
+                RankTier {
+                    rank: 1,
+                    fts_match: r#"NEAR("viaje"* "toledo"*, 8)"#.into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn single_char_non_connector_in_multi_word_query_stays_exact() {
+        let plan = text_query_plan("plan b").unwrap();
+        assert_eq!(plan.filter, TextFilter::Match(r#"("plan"* AND "b")"#.into()));
+        assert_eq!(plan.rank_tiers[0].fts_match, r#"{subject sender} : ("plan" + "b")"#);
+        assert_eq!(plan.rank_tiers[1].fts_match, r#""plan" + "b""#);
+        assert_eq!(plan.rank_tiers[2].fts_match, r#"{subject sender} : ("plan"* AND "b")"#);
+        assert_eq!(plan.rank_tiers[3].fts_match, r#"NEAR("plan"* "b", 8)"#);
+    }
+
+    #[test]
+    fn connector_plus_single_substantive_word_keeps_phrase_tiers() {
+        let plan = text_query_plan("la factura").unwrap();
+        assert_eq!(plan.filter, TextFilter::Match(r#""factura"*"#.into()));
+        assert_eq!(
+            plan.rank_tiers,
+            vec![
+                RankTier {
+                    rank: 4,
+                    fts_match: r#"{subject sender} : ("la" + "factura"*)"#.into(),
+                },
+                RankTier {
+                    rank: 3,
+                    fts_match: r#""la" + "factura"*"#.into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn all_connector_query_keeps_every_word() {
+        let plan = text_query_plan("de la").unwrap();
+        assert_eq!(plan.filter, TextFilter::Match(r#"("de"* AND "la"*)"#.into()));
+        assert_eq!(plan.rank_tiers.len(), 4);
+    }
+
+    #[test]
+    fn single_word_and_boolean_or_stay_unranked() {
+        for text in [
+            "factura",
+            "invoice OR receipt",
+            "-draft",
+            "invoice OR -draft",
+            "(a OR b) c",
+        ] {
+            let plan = text_query_plan(text).unwrap();
+            assert!(plan.rank_tiers.is_empty(), "{text:?} should stay chronological");
+        }
+    }
+
+    #[test]
+    fn explicit_quoted_phrase_boosts_subject_and_sender() {
+        let plan = text_query_plan(r#""viaje a toledo""#).unwrap();
+        assert_eq!(plan.filter, TextFilter::Match(r#""viaje a toledo""#.into()));
+        assert_eq!(
+            plan.rank_tiers,
+            vec![RankTier {
+                rank: 1,
+                fts_match: r#"{subject sender} : "viaje a toledo""#.into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn multi_word_with_negation_keeps_negation_and_ranks_positive_words() {
+        let plan = text_query_plan("viaje a toledo -cancelado").unwrap();
+        assert_eq!(
+            plan.filter,
+            TextFilter::Match(r#"(("viaje"* AND "toledo"*) NOT "cancelado"*)"#.into())
+        );
+        assert_eq!(plan.rank_tiers.len(), 4);
+        assert_eq!(plan.rank_tiers[1].fts_match, r#""viaje" + "a" + "toledo"*"#);
     }
 }
