@@ -54,6 +54,7 @@ def _scan(repo: Path) -> subprocess.CompletedProcess:
         "export/inbox.mbox",
         ".emailops-data/notes.txt",
         "sub/.emailops-demo-data/emailops.db.stamp",
+        ".emailops-verify-fresh/attachments/acct/a.pdf",
     ],
 )
 def test_mail_store_or_app_data_file_blocks(repo, path):

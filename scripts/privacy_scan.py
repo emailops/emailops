@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 MAIL_STORE_SUFFIXES = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".eml", ".mbox")
-APP_DATA_DIR = re.compile(r"(^|/)\.emailops-(demo-)?data[^/]*/")
+APP_DATA_DIR = re.compile(r"(^|/)\.emailops-((demo-)?data|verify-fresh)[^/]*/")
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,\d+)? @@")
 
 
