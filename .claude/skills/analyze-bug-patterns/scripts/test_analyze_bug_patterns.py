@@ -60,6 +60,23 @@ class CommitClassificationTest(unittest.TestCase):
             collect_metrics.classify_fix_pr("fix/gmail-draft-half-typed-address", ["fix: skip bad address"]),
             "product_bug",
         )
+        # Task-worktree branches and substring matches like latest-/attest- must remain product_bug.
+        self.assertEqual(
+            collect_metrics.classify_fix_pr("worktree-task-273", ["fix: suppress CoT and verify allowlist"]),
+            "product_bug",
+        )
+        self.assertEqual(
+            collect_metrics.classify_fix_pr("fix/latest-email-order", ["fix: sort newest first"]),
+            "product_bug",
+        )
+        self.assertEqual(
+            collect_metrics.classify_fix_pr("fix/attest-sender", ["fix: verify sender header"]),
+            "product_bug",
+        )
+        self.assertEqual(
+            collect_metrics.classify_fix_pr("fix/test-runner-flake", ["fix: stabilize test runner"]),
+            "ci_tooling",
+        )
         self.assertEqual(
             collect_metrics.classify_fix_pr(
                 "custom-branch",
@@ -69,10 +86,21 @@ class CommitClassificationTest(unittest.TestCase):
             ),
             "audit_hardening",
         )
+        with self.assertRaises(ValueError):
+            collect_metrics.classify_fix_pr(
+                "custom-branch",
+                ["fix: something"],
+                overrides={"99": "not_a_real_bucket"},
+                pr_num=99,
+            )
 
     def test_classifies_root_cause_buckets(self):
         self.assertEqual(
             collect_metrics.classify_root_cause("fix: sanitize pasted html", ""),
+            "Security / Privacy / CSP",
+        )
+        self.assertEqual(
+            collect_metrics.classify_root_cause("fix: block tracking pixels", ""),
             "Security / Privacy / CSP",
         )
         self.assertEqual(

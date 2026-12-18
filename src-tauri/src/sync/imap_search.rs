@@ -186,7 +186,7 @@ fn parse_status_uid_next(raw: &[u8]) -> Option<u32> {
 
 /// Find the `[UIDVALIDITY n]` response code among the untagged lines of a
 /// `SELECT` / `EXAMINE` response.
-pub fn parse_uid_validity(raw: &[u8]) -> Option<u32> {
+pub(crate) fn parse_uid_validity(raw: &[u8]) -> Option<u32> {
     let text = String::from_utf8_lossy(raw);
     let (_, after) = split_once_ignore_ascii_case(&text, "[UIDVALIDITY ")?;
     after.split(']').next()?.trim().parse::<u32>().ok()
@@ -348,7 +348,7 @@ pub(crate) fn is_content_search(command_line: &[u8]) -> bool {
 /// The `UID SEARCH` key that finds a message by its `Message-ID` header.
 /// `None` when the value cannot be sent: the header is sender-controlled, and
 /// a line break in it would end the command and run the rest as a second one.
-pub fn message_id_search_key(message_id: &str) -> Option<String> {
+pub(crate) fn message_id_search_key(message_id: &str) -> Option<String> {
     quoted_string(message_id).map(|quoted| format!("HEADER Message-ID {quoted}"))
 }
 
@@ -496,7 +496,7 @@ const FLAGS_FETCH_CHUNK: usize = 200;
 
 /// The system flags the state refresh reads for one message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MessageFlags {
+pub(crate) struct MessageFlags {
     /// `\Seen`: read.
     pub seen: bool,
     /// `\Flagged`: starred.
@@ -539,7 +539,7 @@ pub(crate) fn uid_fetch_flags<T: Read + Write>(
 /// `(uid, flags)` pairs. Lines that are not FETCH data, or that carry no
 /// UID or no FLAGS list, are skipped: without both there is nothing to say
 /// about a stored message.
-pub fn parse_flags_response(raw: &[u8]) -> Vec<(u32, MessageFlags)> {
+pub(crate) fn parse_flags_response(raw: &[u8]) -> Vec<(u32, MessageFlags)> {
     let text = String::from_utf8_lossy(raw);
     text.split("\r\n")
         .flat_map(|l| l.split('\n'))
@@ -1870,5 +1870,64 @@ mod tests {
                 "{kind:?}"
             );
         }
+    }
+
+    #[test]
+    fn hostile_imap_wire_corpus_from_fixture() {
+        #[derive(serde::Deserialize)]
+        struct HostileImapWireCases {
+            hostile_message_ids_must_reject: Vec<String>,
+            valid_message_ids_must_quote: Vec<String>,
+            flags_wire_response: String,
+            uidvalidity_wire_response: String,
+            capability_trailing_space_wire_response: String,
+            omitted_internaldate_fetch_response: String,
+        }
+
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/hostile_corpus/imap/hostile_wire_cases.json");
+        let raw = std::fs::read_to_string(&path).expect("read hostile imap fixture");
+        let cases: HostileImapWireCases = serde_json::from_str(&raw).expect("parse imap fixture");
+
+        for bad_mid in &cases.hostile_message_ids_must_reject {
+            assert!(
+                message_id_search_key(bad_mid).is_none(),
+                "Hostile Message-ID `{bad_mid:?}` must be rejected before IMAP SEARCH"
+            );
+        }
+        for ok_mid in &cases.valid_message_ids_must_quote {
+            let quoted = message_id_search_key(ok_mid)
+                .unwrap_or_else(|| panic!("Valid Message-ID `{ok_mid}` should produce a quoted IMAP SEARCH key"));
+            assert!(quoted.contains("HEADER Message-ID \""));
+        }
+
+        let parsed_flags = parse_flags_response(cases.flags_wire_response.as_bytes());
+        assert_eq!(parsed_flags.len(), 2);
+        assert!(parsed_flags[0].1.seen);
+        assert!(parsed_flags[1].1.flagged);
+
+        assert_eq!(
+            parse_uid_validity(cases.uidvalidity_wire_response.as_bytes()),
+            Some(429_496_729)
+        );
+
+        // Trailing space on `* CAPABILITY ... UIDPLUS \r\n` (issue #368) must parse cleanly.
+        assert!(response_advertises(
+            cases.capability_trailing_space_wire_response.as_bytes(),
+            "UIDPLUS"
+        ));
+        assert!(response_advertises(
+            cases.capability_trailing_space_wire_response.as_bytes(),
+            "MOVE"
+        ));
+
+        // Omitted INTERNALDATE on a FETCH reply must yield `internal_date == None` cleanly
+        // so callers fall back to a clamped Date header instead of aborting the sync.
+        // (Note: literal `INTERNALDATE NIL` still panics inside upstream `imap-proto`.)
+        let (mut session, _) = recorded_session_for(&cases.omitted_internaldate_fetch_response);
+        let msg = uid_fetch_body(&mut session, 91).expect("FETCH without INTERNALDATE must succeed");
+        assert_eq!(msg.raw, b"hello");
+        assert_eq!(msg.internal_date, None);
+        assert!(msg.seen);
     }
 }

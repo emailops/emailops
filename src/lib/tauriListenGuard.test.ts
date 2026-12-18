@@ -216,7 +216,36 @@ function importsTauriListen(code: string): boolean {
   return /import\s*\{[^}]*\blisten\b[^}]*\}\s*from\s*['"]@tauri-apps\/api\/event['"]/.test(code);
 }
 
-/** Verify that after every `await listen(...)` call, the code explicitly branches on a cancellation flag. */
+/** Extract an `if (...) <stmt-or-block> [else <stmt-or-block>]` snippet starting at `ifIdx`. */
+function extractIfStatement(code: string, ifIdx: number): string {
+  const condOpen = code.indexOf('(', ifIdx);
+  if (condOpen < 0) return '';
+  const condClose = findMatching(code, condOpen, '(', ')');
+  if (condClose < 0) return '';
+
+  const consumeBranch = (start: number): number => {
+    let i = start;
+    while (i < code.length && /\s/.test(code[i])) i++;
+    if (i >= code.length) return i;
+    if (code[i] === '{') {
+      const end = findMatching(code, i, '{', '}');
+      return end >= 0 ? end + 1 : code.length;
+    }
+    const semi = code.indexOf(';', i);
+    return semi >= 0 ? semi + 1 : code.length;
+  };
+
+  let end = consumeBranch(condClose + 1);
+  const rest = code.slice(end).trimStart();
+  if (/^else\b/.test(rest)) {
+    const elseStart = code.indexOf('else', end) + 4;
+    end = consumeBranch(elseStart);
+  }
+  return code.slice(ifIdx, end);
+}
+
+/** Verify that after every `await listen(...)` call, the code explicitly branches on a
+ *  cancellation flag AND invokes the resolved unlisten handle on the cancelled path. */
 function everyAwaitListenChecksFlagAfter(body: string): boolean {
   const re = /\bawait\s+listen(?:\s*<[^>]+>)?\s*\(/g;
   const flagBranchRe = new RegExp(`\\bif\\s*\\(\\s*!?\\s*${FLAG_IDENT}\\b`);
@@ -228,36 +257,60 @@ function everyAwaitListenChecksFlagAfter(body: string): boolean {
     const parenOpen = body.indexOf('(', m.index);
     const parenClose = findMatching(body, parenOpen, '(', ')');
     if (parenClose < 0) return false;
-    // Inspect the statements immediately following this awaited listen() (up to 300 chars).
+
+    // Extract handle variable assigned from `await listen(...)`, if any.
+    const before = body.slice(Math.max(0, m.index - 80), m.index);
+    const lhsMatch = before.match(/([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*$/);
+    const handleVar = lhsMatch?.[1];
+
+    // Inspect the statements immediately following this awaited listen() (up to 320 chars).
     const afterAwait = body.slice(parenClose + 1, parenClose + 320);
-    if (!flagBranchRe.test(afterAwait)) {
+    const branchMatch = flagBranchRe.exec(afterAwait);
+    if (!branchMatch) {
       return false;
+    }
+    const ifStmt = extractIfStatement(body, parenClose + 1 + branchMatch.index);
+    if (handleVar) {
+      const callsHandle = new RegExp(`\\b${handleVar}\\s*(?:\\?\\.)?\\s*\\(`).test(ifStmt);
+      if (!callsHandle) {
+        return false;
+      }
     }
   }
   return matchedAny;
 }
 
-/** Verify that every `listen(...).then(...)` callback checks a cancellation flag inside `.then(...)`. */
-function everyChainedThenChecksFlag(body: string): boolean {
-  const re = /\blisten(?:\s*<[^>]+>)?\s*\(/g;
+/** Verify that every `.then(...)` callback attached to a listen Promise in the setup body
+ *  checks a cancellation flag AND invokes the resolved unlisten parameter on cancellation. */
+function everySetupThenChecksFlagAndUnlistens(setupBody: string): boolean {
+  const re = /\.then\s*\(/g;
   const flagBranchRe = new RegExp(`\\bif\\s*\\(\\s*!?\\s*${FLAG_IDENT}\\b`);
+  let matchedAny = false;
   for (;;) {
-    const m = re.exec(body);
+    const m = re.exec(setupBody);
     if (!m) break;
-    const parenOpen = body.indexOf('(', m.index);
-    const parenClose = findMatching(body, parenOpen, '(', ')');
-    if (parenClose < 0) continue;
-    const afterListen = body.slice(parenClose + 1).trimStart();
-    if (!afterListen.startsWith('.then')) continue;
-    const thenOpen = body.indexOf('(', parenClose + 1);
-    const thenClose = findMatching(body, thenOpen, '(', ')');
+    matchedAny = true;
+    const thenOpen = setupBody.indexOf('(', m.index);
+    const thenClose = findMatching(setupBody, thenOpen, '(', ')');
     if (thenClose < 0) return false;
-    const thenBlock = body.slice(thenOpen + 1, thenClose);
-    if (!flagBranchRe.test(thenBlock)) {
+    const thenBlock = setupBody.slice(thenOpen + 1, thenClose);
+    const branchMatch = flagBranchRe.exec(thenBlock);
+    if (!branchMatch) {
       return false;
     }
+    const paramMatch = thenBlock.match(
+      /^\s*(?:async\s+)?(?:\(\s*([A-Za-z_$][A-Za-z0-9_$]*)|([A-Za-z_$][A-Za-z0-9_$]*)\s*=>|function\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*))/,
+    );
+    const paramName = paramMatch?.[1] ?? paramMatch?.[2] ?? paramMatch?.[3];
+    if (paramName) {
+      const ifStmt = extractIfStatement(thenBlock, branchMatch.index);
+      const callsParam = new RegExp(`\\b${paramName}\\s*(?:\\?\\.)?\\s*\\(`).test(ifStmt);
+      if (!callsParam) {
+        return false;
+      }
+    }
   }
-  return true;
+  return matchedAny;
 }
 
 function findUnsafeListenEffects(rawCode: string, relPath: string): ListenViolation[] {
@@ -269,8 +322,9 @@ function findUnsafeListenEffects(rawCode: string, relPath: string): ListenViolat
     if (!/\blisten(?:\s*<[^>]+>)?\s*\(/.test(body)) continue;
 
     const cleanup = extractCleanupReturns(body);
-    const hasAwaitedListen = /\bawait\s+listen(?:\s*<[^>]+>)?\s*\(/.test(body);
-    const hasChainedThen = /\)\s*\.then\s*\(/.test(body);
+    const setupBody = cleanup ? body.replace(cleanup.trim(), '') : body;
+    const hasAwaitedListen = /\bawait\s+listen(?:\s*<[^>]+>)?\s*\(/.test(setupBody);
+    const hasSetupThen = /\.then\s*\(/.test(setupBody);
     const cleanupChainsThen = /\.then\s*\(/.test(cleanup);
     const cleanupSetsFlag = new RegExp(`\\b${FLAG_IDENT}\\s*=`).test(cleanup);
 
@@ -281,19 +335,21 @@ function findUnsafeListenEffects(rawCode: string, relPath: string): ListenViolat
         reason: 'effect calls listen() without returning a cleanup function',
       });
     } else if (hasAwaitedListen) {
-      if (!cleanupSetsFlag || !everyAwaitListenChecksFlagAfter(body)) {
+      if (!cleanupSetsFlag || !everyAwaitListenChecksFlagAfter(setupBody)) {
         violations.push({
           file: relPath,
           line,
-          reason: 'effect awaits listen() without checking a cancellation flag immediately after await',
+          reason:
+            'effect awaits listen() without checking a cancellation flag and calling the unlisten handle immediately after await',
         });
       }
-    } else if (hasChainedThen && !cleanupChainsThen) {
-      if (!cleanupSetsFlag || !everyChainedThenChecksFlag(body)) {
+    } else if (hasSetupThen && !cleanupChainsThen) {
+      if (!cleanupSetsFlag || !everySetupThenChecksFlagAndUnlistens(setupBody)) {
         violations.push({
           file: relPath,
           line,
-          reason: 'effect attaches listen().then(...) without checking a cancellation flag inside .then()',
+          reason:
+            'effect attaches .then(...) to a listen() Promise without checking a cancellation flag and calling the unlisten handle inside .then()',
         });
       }
     } else if (!cleanupChainsThen && !cleanupSetsFlag) {
@@ -343,6 +399,45 @@ describe('Tauri listen() unmount-cleanup guard', () => {
       }
     `;
     expect(findUnsafeListenEffects(bypass, 'Bypass.tsx')).toHaveLength(1);
+  });
+
+  it('flags awaited listen() that checks the flag but returns without calling the unlisten handle', () => {
+    const leaky = `
+      import { useEffect } from 'react';
+      import { listen } from '@tauri-apps/api/event';
+      export function LeakyReturn() {
+        useEffect(() => {
+          let active = true;
+          let unlisten: (() => void) | undefined;
+          void (async () => {
+            const u = await listen('foo', () => {});
+            if (!active) return;
+            unlisten = u;
+          })();
+          return () => { active = false; unlisten?.(); };
+        }, []);
+        return null;
+      }
+    `;
+    expect(findUnsafeListenEffects(leaky, 'LeakyReturn.tsx')).toHaveLength(1);
+  });
+
+  it('flags listen() stored in a variable with an unguarded p.then(...) assignment', () => {
+    const leaky = `
+      import { useEffect } from 'react';
+      import { listen } from '@tauri-apps/api/event';
+      export function LeakyVarThen() {
+        useEffect(() => {
+          let disposed = false;
+          let unlisten: (() => void) | undefined;
+          const p = listen('foo', () => {});
+          void p.then((u) => { unlisten = u; });
+          return () => { disposed = true; unlisten?.(); };
+        }, []);
+        return null;
+      }
+    `;
+    expect(findUnsafeListenEffects(leaky, 'LeakyVarThen.tsx')).toHaveLength(1);
   });
 
   it('flags listen().then() that assigns unlisten without checking the flag inside .then()', () => {
@@ -409,5 +504,22 @@ describe('Tauri listen() unmount-cleanup guard', () => {
       allViolations.push(...findUnsafeListenEffects(code, relative(SRC_ROOT, file)));
     }
     expect(allViolations).toEqual([]);
+  });
+
+  it('every store module importing Tauri listen() either guards singleton registration or returns/stores the unlisten handle', () => {
+    const storesRoot = join(SRC_ROOT, 'stores');
+    const offenders: string[] = [];
+    for (const file of walkSourceFiles(storesRoot)) {
+      const raw = readFileSync(file, 'utf8');
+      const code = stripComments(raw);
+      if (!importsTauriListen(code)) continue;
+      const hasSingletonGuard = /\bif\s*\(\s*(?:listenersStarted|unlistenFn|initialized)\s*\)\s*return\b/.test(code);
+      const returnsUnlisten = /\breturn\s+unlisten\b/.test(code);
+      const isTopLevelModuleSubscription = /^(?:void\s+)?listen(?:\s*<[^>]+>)?\s*\(/m.test(code);
+      if (!hasSingletonGuard && !returnsUnlisten && !isTopLevelModuleSubscription) {
+        offenders.push(relative(SRC_ROOT, file));
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });

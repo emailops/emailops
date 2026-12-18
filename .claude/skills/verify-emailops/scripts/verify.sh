@@ -116,6 +116,10 @@ cmd_launch() {
   elif [ "$DATA_DIR" = "$REPO/.emailops-demo-data" ]; then
     (cd "$REPO" && bash scripts/ensure_demo_db.sh "$DATA_DIR" demo-db demo-embed)
   fi
+  if [ "${VERIFY_LAUNCH_STOP_AFTER_PREP:-}" = "1" ]; then
+    echo "prep-complete: fresh=$fresh data_dir=$DATA_DIR"
+    return 0
+  fi
   # Mark this build's release notes as seen on non-fresh runs: otherwise the "What's new"
   # modal opens on top of every view and no step can click past it (ReleaseNotesDialog.test.tsx covers it).
   if [ "$fresh" = 0 ] && [ -f "$DATA_DIR/emailops.db" ]; then

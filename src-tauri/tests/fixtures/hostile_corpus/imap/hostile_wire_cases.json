@@ -9,5 +9,9 @@
     "<quoted\"id@example.test>"
   ],
   "flags_wire_response": "* 1 FETCH (UID 101 FLAGS (\\Seen \\Deleted))\r\n* 2 FETCH (UID 102 FLAGS (\\Flagged))\r\n* MALFORMED GARBAGE LINE\r\nA1 OK FETCH completed\r\n",
-  "uidvalidity_wire_response": "* OK [UIDVALIDITY 429496729] UIDs valid\r\nA1 OK [READ-ONLY] EXAMINE completed\r\n"
+  "uidvalidity_wire_response": "* OK [UIDVALIDITY 429496729] UIDs valid\r\nA1 OK [READ-ONLY] EXAMINE completed\r\n",
+  "capability_trailing_space_wire_response": "* CAPABILITY IMAP4 IMAP4rev1 XLIST MOVE IDLE NAMESPACE CHILDREN ID UIDPLUS \r\nA1 OK CAPABILITY completed\r\n",
+  "workmail_unavailable_login_error": "[UNAVAILABLE] Try again later",
+  "bad_credentials_login_error": "[AUTHENTICATIONFAILED] Invalid credentials",
+  "omitted_internaldate_fetch_response": "* 1 FETCH (UID 91 FLAGS (\\Seen) BODY[] {5}\r\nhello)\r\na2 OK FETCH completed\r\n"
 }

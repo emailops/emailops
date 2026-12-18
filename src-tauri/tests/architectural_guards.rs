@@ -93,6 +93,23 @@ fn seed_two_accounts_with_beta_sentinel(db: &Database) {
     .expect("insert beta email fts");
 
     conn.execute(
+        "INSERT INTO emails (
+            id, account_id, thread_id, message_id, subject, sender, sender_email, sender_domain,
+            recipients_json, cc_json, snippet, timestamp, is_read, is_deleted, mailbox, category, created_at
+         ) VALUES (
+            'email-beta-2', 'acct-beta', 'thread-beta-1', '<beta2@example.test>',
+            'Re: ZirconiumQueryToken BETA_ONLY_SECRET_PAYLOAD_9941',
+            'Beta Followup',
+            'vendor-beta@example.test', 'example.test',
+            '[\"beta@example.test\"]', '[]',
+            'Follow-up BETA_ONLY_SECRET_PAYLOAD_9941',
+            ?1, 0, 0, 'inbox', 'primary', ?1
+         )",
+        [now - 600],
+    )
+    .expect("insert beta followup email");
+
+    conn.execute(
         "INSERT INTO email_attachment_meta (
             id, email_id, account_id, provider_attachment_id, filename, mime_type, file_size
          ) VALUES (
@@ -272,16 +289,14 @@ async fn every_default_read_chat_tool_is_isolated_to_active_account() {
         ("list_drafts", json!({})),
         ("list_lenses", json!({})),
         ("get_lens_data", json!({ "lens_id": "lens-beta-1" })),
+        // Reply mode reads the target email + thread via `ctx.readable_email` and returns
+        // the full thread when a newer message exists (`email-beta-2`), so it must be
+        // account-isolated just like every read tool.
+        ("generate_email_draft", json!({ "email_id": "email-beta-1" })),
     ];
 
     // Write/control tools that do not query cross-account mail data.
-    let non_read_tools: HashSet<&str> = HashSet::from([
-        "remember",
-        "create_task",
-        "generate_email_draft",
-        "next_page",
-        "load_skill",
-    ]);
+    let non_read_tools: HashSet<&str> = HashSet::from(["remember", "create_task", "next_page", "load_skill"]);
 
     // Exhaustiveness check: adding a new tool to default_registry() MUST
     // register it in read_cases (or non_read_tools) so isolation is never forgotten.
@@ -329,7 +344,10 @@ async fn every_default_read_chat_tool_is_isolated_to_active_account() {
             alpha_out.text
         );
         assert!(
-            !alpha_out.email_refs.iter().any(|id| id == "email-beta-1"),
+            !alpha_out
+                .email_refs
+                .iter()
+                .any(|id| id == "email-beta-1" || id == "email-beta-2"),
             "Chat tool `{name}` leaked acct-beta's email_id in email_refs"
         );
         assert!(
@@ -359,10 +377,11 @@ fn strip_cfg_test_items(src: &str) -> String {
     while i < len {
         // Check if a `#[cfg(test)]` attribute starts here (outside comments/strings).
         if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            let start = i;
             while i < len && bytes[i] != b'\n' {
-                out.push(bytes[i] as char);
                 i += 1;
             }
+            out.push_str(&src[start..i]);
             continue;
         }
         if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
@@ -389,7 +408,7 @@ fn strip_cfg_test_items(src: &str) -> String {
             out.push_str(&src[start..i]);
             continue;
         }
-        if src[i..].starts_with("#[cfg(test)]") {
+        if bytes[i..].starts_with(b"#[cfg(test)]") {
             let attr_start = i;
             i += "#[cfg(test)]".len();
             // Skip following attributes, whitespace, comments, and item signature until `{` or `;`.
@@ -583,17 +602,207 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Strip comments from Rust code (preserving newlines) so guard checks never match
+/// comments or docstrings.
+fn strip_comments(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+    while i < len {
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut depth = 1usize;
+            while i + 1 < len && depth > 0 {
+                if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if bytes[i] == b'"' {
+            let start = i;
+            i = skip_string(bytes, i);
+            out.push_str(&src[start..i]);
+            continue;
+        }
+        if bytes[i] == b'r' && i + 1 < len && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#') {
+            if let Some(next_i) = try_skip_raw_string(bytes, i) {
+                out.push_str(&src[i..next_i]);
+                i = next_i;
+                continue;
+            }
+        }
+        let ch = src[i..].chars().next().expect("valid utf-8");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// True when `code` (already comment-stripped) actually calls a prompt_guard helper
+/// (`frame_untrusted_email(...)`, `neutralize_untrusted_delimiters(...)`, or an alias
+/// imported via `neutralize_untrusted_delimiters as guard`).
+fn has_prompt_guard_call(code: &str, module_aliases_guard: bool) -> bool {
+    code.contains("frame_untrusted_email(")
+        || code.contains("neutralize_untrusted_delimiters(")
+        || (module_aliases_guard && code.contains("guard("))
+}
+
+/// Extract production `fn` items whose name contains `prompt` and whose body embeds
+/// untrusted email fields without calling a prompt-guard helper inside that function.
+fn find_unguarded_email_prompt_fns(prod_no_comments: &str) -> Vec<String> {
+    let module_aliases_guard = prod_no_comments.contains("neutralize_untrusted_delimiters as guard");
+    let bytes = prod_no_comments.as_bytes();
+    let len = bytes.len();
+    let mut offenders = Vec::new();
+    let mut i = 0;
+
+    while i < len {
+        // Look for `\bfn <ident>` (byte-level check is safe across multi-byte UTF-8)
+        if bytes[i..].starts_with(b"fn ") && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            let name_start = i + 3;
+            let mut name_end = name_start;
+            while name_end < len && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'_') {
+                name_end += 1;
+            }
+            let fn_name = &prod_no_comments[name_start..name_end];
+            // Find opening `{` of the function body (skipping trait method signatures ending in `;`).
+            let mut j = name_end;
+            let mut body_start = None;
+            while j < len {
+                if bytes[j] == b'"' {
+                    j = skip_string(bytes, j);
+                    continue;
+                }
+                if bytes[j] == b'{' {
+                    body_start = Some(j);
+                    break;
+                }
+                if bytes[j] == b';' {
+                    break;
+                }
+                j += 1;
+            }
+            if let Some(open) = body_start {
+                let mut depth = 0usize;
+                let mut k = open;
+                while k < len {
+                    if bytes[k] == b'"' {
+                        k = skip_string(bytes, k);
+                        continue;
+                    }
+                    if bytes[k] == b'r' && k + 1 < len && (bytes[k + 1] == b'"' || bytes[k + 1] == b'#') {
+                        if let Some(next_k) = try_skip_raw_string(bytes, k) {
+                            k = next_k;
+                            continue;
+                        }
+                    }
+                    if bytes[k] == b'\'' {
+                        if let Some(next_k) = try_skip_char_literal(bytes, k) {
+                            k = next_k;
+                            continue;
+                        }
+                    }
+                    if bytes[k] == b'{' {
+                        depth += 1;
+                    } else if bytes[k] == b'}' {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            let body = &prod_no_comments[open..=k];
+                            let embeds_email = (body.contains(".subject")
+                                && (body.contains(".snippet") || body.contains(".body") || body.contains(".sender")))
+                                || (body.contains("email.subject") && body.contains("email.sender"));
+                            if fn_name.contains("prompt")
+                                && embeds_email
+                                && !has_prompt_guard_call(body, module_aliases_guard)
+                            {
+                                offenders.push(fn_name.to_string());
+                            }
+                            i = k + 1;
+                            break;
+                        }
+                    }
+                    k += 1;
+                }
+                if depth > 0 {
+                    i = k;
+                }
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    offenders
+}
+
+#[test]
+fn unguarded_second_prompt_fn_in_already_guarded_module_is_caught() {
+    let synthetic = r#"
+        fn build_safe_prompt(email: &Email) -> String {
+            frame_untrusted_email(&format!("{} {}", email.subject, email.sender))
+        }
+        fn build_leaked_prompt(email: &Email) -> String {
+            format!("Subject: {} From: {} Snippet: {}", email.subject, email.sender, email.snippet)
+        }
+    "#;
+    let offenders = find_unguarded_email_prompt_fns(&strip_comments(synthetic));
+    assert_eq!(offenders, vec!["build_leaked_prompt".to_string()]);
+}
+
 #[test]
 fn every_email_prompt_builder_uses_prompt_guard() {
     let services_root = manifest_dir().join("src/services");
     let mut files = Vec::new();
     collect_rs_files(&services_root, &mut files);
 
-    // Dynamically discover every service module that both invokes an LLM / builds a user
-    // chat message AND embeds email fields (subject / snippet / body / sender) in prod code.
-    // Modules listed here are explicitly documented non-email prompt builders (e.g. query
-    // planners that only see the user's own search query, not untrusted email content).
+    // Mandatory baseline: every known mail-derived prompt builder (including standalone
+    // prompt modules that do not invoke the LLM client directly in the same file).
+    // If any of these is renamed or moved, this test fails loudly instead of silently skipping it.
+    let mandatory_modules: HashSet<&str> = HashSet::from([
+        "agent_search/mod.rs",
+        "chat/open_document.rs",
+        "chat/open_draft.rs",
+        "chat/research/prompts.rs",
+        "chat/retrieval.rs",
+        "chat/turn.rs",
+        "classification.rs",
+        "emails/drafts.rs",
+        "lenses/extractor.rs",
+        "memory/extractor.rs",
+        "memory/header.rs",
+        "tasks/extractor.rs",
+        "translation.rs",
+    ]);
+
+    for required in &mandatory_modules {
+        assert!(
+            services_root.join(required).is_file(),
+            "Mandatory prompt-guard module `{required}` was moved or deleted; update the guard list"
+        );
+    }
+
+    // Explicitly documented non-email prompt builders (e.g. query planners that only see
+    // the user's own search query, not untrusted email content).
     let non_email_prompt_allowlist: HashSet<&str> = HashSet::from([
+        "chat/research/mod.rs", // delegates all email/note prompt assembly to chat/research/prompts.rs
         "chat/tools/generate_email_draft.rs", // delegates prompt assembly to services/emails/drafts.rs
         "chat/shortcuts/planner.rs",
         "chat/routing.rs",
@@ -602,8 +811,9 @@ fn every_email_prompt_builder_uses_prompt_guard() {
         "search.rs",       // LLM call (search_parse_query) only sees the user's own search query, not emails
     ]);
 
-    let mut discovered_checked = 0usize;
-    let mut offenders = Vec::new();
+    let mut checked_modules = HashSet::new();
+    let mut module_offenders = Vec::new();
+    let mut fn_offenders = Vec::new();
 
     for file in files {
         let rel = file
@@ -615,34 +825,50 @@ fn every_email_prompt_builder_uses_prompt_guard() {
             continue;
         }
         let content = std::fs::read_to_string(&file).expect("read rs");
-        let prod = strip_cfg_test_items(&content);
+        let prod = strip_comments(&strip_cfg_test_items(&content));
 
+        let is_mandatory = mandatory_modules.contains(rel.as_str());
         let builds_llm_prompt = prod.contains(".complete(")
+            || prod.contains("::complete(")
             || prod.contains(".complete_with_prefix")
+            || prod.contains("::complete_with_prefix")
             || prod.contains(".chat(")
+            || prod.contains("::chat(")
             || prod.contains(".chat_with_tools(")
+            || prod.contains("::chat_with_tools(")
             || prod.contains("ChatMessage::user(")
             || prod.contains("ChatMessage {")
+            || prod.contains("AiMessage {")
             || prod.contains("prompts::render(");
         let embeds_email_fields = (prod.contains(".subject")
             && (prod.contains(".snippet") || prod.contains(".body") || prod.contains(".sender")))
             || (prod.contains("email.subject") && prod.contains("email.sender"));
 
-        if builds_llm_prompt && embeds_email_fields {
-            discovered_checked += 1;
-            if !prod.contains("frame_untrusted_email") && !prod.contains("neutralize_untrusted_delimiters") {
-                offenders.push(rel);
+        if is_mandatory || (builds_llm_prompt && embeds_email_fields) {
+            checked_modules.insert(rel.clone());
+            let aliases_guard = prod.contains("neutralize_untrusted_delimiters as guard");
+            if !has_prompt_guard_call(&prod, aliases_guard) {
+                module_offenders.push(rel.clone());
+            }
+            for fn_name in find_unguarded_email_prompt_fns(&prod) {
+                fn_offenders.push(format!("{rel}::{fn_name}"));
             }
         }
     }
 
     assert!(
-        discovered_checked >= 6,
-        "Prompt-guard discovery found suspiciously few modules ({discovered_checked}); check heuristics"
+        checked_modules.len() >= mandatory_modules.len(),
+        "Prompt-guard check covered only {} modules, expected at least {}",
+        checked_modules.len(),
+        mandatory_modules.len()
     );
     assert!(
-        offenders.is_empty(),
-        "Discovered email prompt builders missing prompt_guard framing/neutralization: {offenders:?}"
+        module_offenders.is_empty(),
+        "Email prompt builders missing prompt_guard calls: {module_offenders:?}"
+    );
+    assert!(
+        fn_offenders.is_empty(),
+        "Email prompt functions embedding email fields without calling prompt_guard: {fn_offenders:?}"
     );
 }
 

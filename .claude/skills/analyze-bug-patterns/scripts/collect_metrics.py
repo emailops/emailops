@@ -24,7 +24,7 @@ ROOT_CAUSE_PATTERNS: List[Tuple[str, str]] = [
         "Security / Privacy / CSP",
         r"\b(csp|sanitiz\w*|security|rustsec|cve-\d+|advisory|advisories|minimatch|glob|ammonia|lettre|"
         r"app.?lock|main.?password|credential|keychain|detail out of|leak|injection|escape|scheme|"
-        r"confirmation|remote content|tracking pixel|csp.*hash|sha-?256|pin.*release)\b",
+        r"confirmation|remote content|tracking pixels?|csp.*hash|sha-?256|pin.*release)\b",
     ),
     (
         "Provider & Protocol Quirks",
@@ -161,6 +161,20 @@ def diff_has_test(files: Sequence[str], diff_text: str) -> bool:
     return bool(re.search(r"#\[(?:tokio::)?test\]|\b(?:it|test|describe)\s*\(|def test_", added))
 
 
+VALID_PR_BUCKETS = ("product_bug", "audit_hardening", "dep_security", "ci_tooling")
+
+
+def validate_bucket_overrides(overrides: Dict[str, str]) -> Dict[str, str]:
+    if not isinstance(overrides, dict):
+        raise ValueError("bucket overrides JSON must be an object mapping PR/branch -> bucket")
+    bad = {k: v for k, v in overrides.items() if v not in VALID_PR_BUCKETS}
+    if bad:
+        raise ValueError(
+            f"Invalid bucket override(s): {bad}. Allowed values: {', '.join(VALID_PR_BUCKETS)}"
+        )
+    return overrides
+
+
 def classify_fix_pr(
     branch: str,
     subjects: Sequence[str],
@@ -168,6 +182,7 @@ def classify_fix_pr(
     pr_num: Optional[int] = None,
 ) -> str:
     if overrides:
+        validate_bucket_overrides(overrides)
         if pr_num is not None and str(pr_num) in overrides:
             return overrides[str(pr_num)]
         if branch in overrides:
@@ -181,7 +196,10 @@ def classify_fix_pr(
         joined,
     ):
         return "dep_security"
-    if re.search(r"(scripts-|verify-sweep|docs-claims|model-memory|ci-|worktree|gates|mutants|test-)", br):
+    if re.search(
+        r"(?:^|/)(?:scripts-|ci-|test-)|\b(?:verify-sweep|docs-claims|model-memory|worktree-setup|gates|mutants)\b",
+        br,
+    ):
         return "ci_tooling"
     return "product_bug"
 
@@ -762,7 +780,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     overrides: Dict[str, str] = {}
     if args.bucket_overrides:
-        overrides = json.loads(pathlib.Path(args.bucket_overrides).read_text(encoding="utf-8"))
+        raw_overrides = json.loads(pathlib.Path(args.bucket_overrides).read_text(encoding="utf-8"))
+        try:
+            overrides = validate_bucket_overrides(raw_overrides)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     private_strings = load_private_strings(repo)
     project_match = args.project_match or re.sub(r"v\d+$", "", repo_name) or repo_name

@@ -5554,13 +5554,13 @@ later if a user explicitly asks to opt a folder back in).
 **Decision:** Encode EmailOps' recurring cross-cutting invariants directly in automated architectural
 tests (`src/lib/tauriListenGuard.test.ts`, `src-tauri/tests/architectural_guards.rs`,
 `src-tauri/tests/hostile_provider_corpus.rs`, and production `EXPLAIN QUERY PLAN` helpers) and
-require a read-only `adversarial-reviewer` pass against `origin/main...HEAD` on feature and
+introduce a read-only `adversarial-reviewer` agent against `origin/main...HEAD` for feature and
 moderate-fix branches before opening a PR.
-**Context:** A 7-month retrospective of 1,957 commits and 259 sessions showed ~42% of non-merge
-commits remained bug fixes despite 86.5% regression-test compliance and strong TDD adherence.
+**Context:** A 7-month retrospective of git history and Claude Code sessions showed ~42% of non-merge
+commits remained bug fixes even though ~87% of recent fix commits already touched a test file.
 Author-written tests shared the author's blind spots, while independent post-implementation diff
 reviews repeatedly caught 5–10 real bugs per PR and static architectural gates reliably eliminated
 whole defect classes.
-**Rejected:** Adding more prose checklists to `CLAUDE.md` alone (decays over long sessions and
-cannot catch sibling-path omissions); relying solely on front-loaded plan-time review (misses
-implementation-level bugs in callers, concurrency, and provider quirks).
+**Rejected:** Adding prose checklists to `CLAUDE.md` alone without automated enforcement (decays over
+long sessions and cannot catch sibling-path omissions); relying solely on front-loaded plan-time
+review (misses implementation-level bugs in callers, concurrency, and provider quirks).

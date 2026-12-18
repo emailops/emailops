@@ -22,7 +22,6 @@ use emailops_lib::sync::calendar_provider::CalendarKind;
 use emailops_lib::sync::gmail::{decode_base64_url_bytes, GmailClient};
 use emailops_lib::sync::ics_feed_calendar::expand_events;
 use emailops_lib::sync::imap::{check_smtp_options, ImapCredentials, SmtpSecurity};
-use emailops_lib::sync::imap_search::{message_id_search_key, parse_flags_response, parse_uid_validity};
 use emailops_lib::sync::provider::{EmailBody, EmailProvider};
 use serde::Deserialize;
 use serde_json::json;
@@ -168,51 +167,8 @@ fn hostile_openai_compatible_server_origin_switch_never_leaks_previous_api_key()
     assert!(plan_server_settings_with_previous(&cleartext_remote, Some("remote.example"), None, true).is_err());
 }
 
-#[derive(Deserialize)]
-struct HostileImapWireCases {
-    hostile_message_ids_must_reject: Vec<String>,
-    valid_message_ids_must_quote: Vec<String>,
-    flags_wire_response: String,
-    uidvalidity_wire_response: String,
-}
-
 #[test]
-fn hostile_imap_wire_message_ids_flags_and_smtp_auth() {
-    let raw = std::fs::read_to_string(corpus_path("imap/hostile_wire_cases.json")).expect("read hostile imap fixture");
-    let cases: HostileImapWireCases = serde_json::from_str(&raw).expect("parse imap fixture");
-
-    for bad_mid in &cases.hostile_message_ids_must_reject {
-        assert!(
-            message_id_search_key(bad_mid).is_none(),
-            "Hostile Message-ID `{bad_mid:?}` must be rejected before IMAP SEARCH"
-        );
-    }
-    for ok_mid in &cases.valid_message_ids_must_quote {
-        let quoted = message_id_search_key(ok_mid)
-            .unwrap_or_else(|| panic!("Valid Message-ID `{ok_mid}` should produce a quoted IMAP SEARCH key"));
-        assert!(
-            quoted.contains("HEADER Message-ID \""),
-            "Expected quoted SEARCH key, got: {quoted}"
-        );
-    }
-
-    let parsed_flags = parse_flags_response(cases.flags_wire_response.as_bytes());
-    assert_eq!(
-        parsed_flags.len(),
-        2,
-        "Malformed wire line must not abort valid FETCH flag rows"
-    );
-    assert!(
-        parsed_flags[0].1.seen,
-        "UID 101 must parse \\Seen despite unknown flags and trailing garbage"
-    );
-    assert!(parsed_flags[1].1.flagged, "UID 102 must parse \\Flagged");
-
-    assert_eq!(
-        parse_uid_validity(cases.uidvalidity_wire_response.as_bytes()),
-        Some(429_496_729)
-    );
-
+fn hostile_imap_smtp_auth_options_validation() {
     let mut creds = ImapCredentials {
         host: "imap.example.test".to_string(),
         port: 993,
@@ -365,9 +321,12 @@ async fn hostile_openai_compatible_sse_huge_tool_index_does_not_oom() {
             Box::new(|_| true),
         )
         .await;
-    // Must never panic or OOM; either rejects the hostile slot cleanly or ignores it safely.
-    if let Ok(stream_res) = res {
-        let n_calls = stream_res.message.tool_calls.as_ref().map_or(0, Vec::len);
-        assert!(n_calls <= 64, "Unbounded tool_calls allocation: {n_calls}");
-    }
+    // Must succeed cleanly without panicking or OOM-ing on the 1_000_000_000 index.
+    let stream_res = res.expect("hostile SSE stream with huge tool_calls index must complete without error or OOM");
+    let calls = stream_res
+        .message
+        .tool_calls
+        .expect("stream must preserve the tool_call entry in a bounded sparse map");
+    assert_eq!(calls.len(), 1, "Expected 1 bounded tool call, got: {}", calls.len());
+    assert_eq!(calls[0].function.name, "search_emails");
 }
