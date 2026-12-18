@@ -614,8 +614,8 @@ Return JSON only, no markdown."#,
             "search_parse_query",
             Some(CompletionOptions {
                 temperature: Some(0.0),
-                max_tokens: Some(300),
-                think: None,
+                max_tokens: Some(512),
+                think: Some(false),
                 json_shape: None,
             }),
         )

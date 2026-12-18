@@ -5536,3 +5536,15 @@ latest, as Gmail does. Designed and reviewed with the EGM flow.
   in seven places, rebuilding the row and race guards; filtering on read avoids all of it.
 - *Storing the reply mode in the draft* (Alt-12): a schema change, when inferring it from the
   recipients is enough.
+
+## 2026-12-17 — Exclude Spam and Trash from background AI pipelines by default
+
+**Decision:** Background AI pipelines — email classification (both incremental and "Reclassify all"),
+task extraction, and memory fact extraction — skip `mailbox IN ('spam', 'trash')` and
+`is_deleted = 1` rows by default, matching the existing exclusion in embeddings and chat retrieval.
+**Context:** Users connecting paid remote OpenAI-compatible or OpenRouter endpoints saw trash and
+spam sync batches immediately consume paid classification and task-extraction tokens on unwanted
+mail.
+**Rejected:** Continuing to process Spam and Trash silently (wastes paid tokens and creates noisy
+tasks/facts from junk mail). Adding per-folder AI toggles in the same change (can be layered on
+later if a user explicitly asks to opt a folder back in).

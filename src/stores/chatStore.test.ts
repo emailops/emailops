@@ -988,6 +988,80 @@ describe('leaving a conversation with a running turn for a new or deleted one', 
   });
 });
 
+describe('createConversationFromThread aligns account state before ChatView mounts', () => {
+  it('sets currentAccountId when chat has not been opened yet so selectAccount does not wipe the thread card', async () => {
+    vi.clearAllMocks();
+    useChatStore.setState({
+      currentAccountId: null,
+      conversations: [],
+      lastConversationByAccount: {},
+      activeConversationId: null,
+      messages: [],
+      streamingMessageId: null,
+      streamingPhase: null,
+      backgroundTurns: {},
+      isSending: false,
+      error: null,
+    });
+    const conv = { id: 'conv-thread', accountId: 'acc-1', title: 'Payment failed', createdAt: 1, updatedAt: 1 };
+    const sysMsg = {
+      ...assistantMessage('sys-1'),
+      conversationId: 'conv-thread',
+      role: 'system' as const,
+      content: 'EMAIL THREAD CONTEXT\n...',
+    };
+    vi.mocked(api.createChatConversationWithThread).mockResolvedValue(conv as never);
+    vi.mocked(api.getChatMessages).mockResolvedValue([sysMsg]);
+    vi.mocked(api.listChatConversations).mockResolvedValue([conv] as never);
+
+    await useChatStore.getState().createConversationFromThread('acc-1', 'thread-1');
+
+    // Simulate ChatView's mount effect: `if (currentAccountId !== accountId) selectAccount(accountId)`.
+    await useChatStore.getState().selectAccount('acc-1');
+
+    const s = useChatStore.getState();
+    expect(s.currentAccountId).toBe('acc-1');
+    expect(s.activeConversationId).toBe('conv-thread');
+    expect(s.messages).toEqual([sysMsg]);
+    expect(s.lastConversationByAccount['acc-1']).toBe('conv-thread');
+  });
+
+  it('switches from another account without losing the previous account memory or wiping the new thread', async () => {
+    vi.clearAllMocks();
+    useChatStore.setState({
+      currentAccountId: 'acc-1',
+      conversations: [{ id: 'conv-old', accountId: 'acc-1', title: 'Old', createdAt: 0, updatedAt: 0 }],
+      lastConversationByAccount: {},
+      activeConversationId: 'conv-old',
+      messages: [assistantMessage('m-old')],
+      streamingMessageId: null,
+      streamingPhase: null,
+      backgroundTurns: {},
+      isSending: false,
+      error: null,
+    });
+    const conv = { id: 'conv-b', accountId: 'acc-2', title: 'Subject B', createdAt: 2, updatedAt: 2 };
+    const sysMsg = {
+      ...assistantMessage('sys-b'),
+      conversationId: 'conv-b',
+      role: 'system' as const,
+      content: 'EMAIL THREAD CONTEXT\n...',
+    };
+    vi.mocked(api.createChatConversationWithThread).mockResolvedValue(conv as never);
+    vi.mocked(api.getChatMessages).mockResolvedValue([sysMsg]);
+    vi.mocked(api.listChatConversations).mockResolvedValue([conv] as never);
+
+    await useChatStore.getState().createConversationFromThread('acc-2', 'thread-b');
+
+    const s = useChatStore.getState();
+    expect(s.currentAccountId).toBe('acc-2');
+    expect(s.activeConversationId).toBe('conv-b');
+    expect(s.messages).toEqual([sysMsg]);
+    expect(s.lastConversationByAccount['acc-1']).toBe('conv-old');
+    expect(s.lastConversationByAccount['acc-2']).toBe('conv-b');
+  });
+});
+
 describe('a send that resolves after the conversation changed', () => {
   it('releases the sending lock', async () => {
     vi.clearAllMocks();

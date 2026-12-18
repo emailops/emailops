@@ -1567,6 +1567,11 @@ function AppInner() {
       try {
         addLog('info', 'ai', `Preparing chat for thread "${email.subject || '(no subject)'}"`);
         await useChatStore.getState().createConversationFromThread(email.accountId, email.threadId);
+        // Scope the chat view to the email's own account (essential in "All
+        // accounts" mode where chatAccountOverride may point at a different
+        // account, which would trigger ChatView's selectAccount and replace
+        // the freshly seeded thread conversation).
+        setChatAccountOverride(email.accountId);
         setViewMode('chat');
       } catch (e) {
         addLog('error', 'ai', `Failed to start thread chat: ${errorText(e)}`);

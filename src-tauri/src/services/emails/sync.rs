@@ -2395,6 +2395,21 @@ async fn sync_extra_mailboxes(
                     &format!("Failed to persist folder list: {}", e),
                 );
             }
+            // Persist the resolved RFC 6154 `\Archive` (or name-matched) folder
+            // so the unified "All accounts → Archive" view includes IMAP mail.
+            let archive_pref_key = format!("imap_archive_folder:{account_id}");
+            let archive_pref_res = match crate::sync::folder_plan::resolve_archive_folder(&entries) {
+                Some(path) => db.set_preference(&archive_pref_key, &path),
+                None => db.delete_preference(&archive_pref_key),
+            };
+            if let Err(e) = archive_pref_res {
+                emit_account_log(
+                    "warn",
+                    "sync",
+                    &account.email,
+                    &format!("Failed to persist IMAP archive folder mapping: {}", e),
+                );
+            }
             let mut folders: Vec<String> = plan.custom.into_iter().map(|f| f.raw_name).collect();
             if folders.len() > MAX_CUSTOM_FOLDERS_PER_ACCOUNT {
                 emit_account_log(

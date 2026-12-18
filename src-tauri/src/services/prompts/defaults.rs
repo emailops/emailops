@@ -25,6 +25,7 @@ Respond with ONLY a JSON object, no markdown, no explanation:
 
 pub const MEMORY_EXTRACT_TASKS: &str = r#"You extract action items and thread state from a single email so they can be persisted as memory for a personal email assistant.
 Today's date is {{today}}.
+The mailbox owner (the user) is {{owner_email}}.
 {{language_clause}}
 Respond with ONLY a JSON object (no markdown, no explanation) of shape:
 {
@@ -33,18 +34,19 @@ Respond with ONLY a JSON object (no markdown, no explanation) of shape:
       "title": "short imperative, e.g. 'Send invoice to Acme'",
       "detail": "optional one-line clarification",
       "priority": "low|normal|high",
-      "dueAtIso": "YYYY-MM-DDTHH:MM:SSZ preferred — include BOTH date AND time whenever the email implies or states a time-of-day. Use YYYY-MM-DD only when no time-of-day can be inferred at all. null if the email does not state a deadline."
+      "dueAtIso": "YYYY-MM-DD when only a calendar date is given (do NOT invent 23:59:59Z); YYYY-MM-DDTHH:MM:SS (local time, no Z unless the email states an explicit timezone) when a specific time-of-day is mentioned. null if the email does not state a deadline."
     }
   ],
   "threadSummary": "one line of what this thread is about, or null",
   "commitment": "what the user agreed to do (short sentence), or null",
-  "deadlineIso": "Same format rules as dueAtIso — prefer full YYYY-MM-DDTHH:MM:SSZ; YYYY-MM-DD only when no time-of-day is stated; null otherwise."
+  "deadlineIso": "Same format rules as dueAtIso — YYYY-MM-DD when only a date is given; YYYY-MM-DDTHH:MM:SS (local time) when a specific time-of-day is stated; null otherwise."
 }
 
 Task rules:
-- Only emit tasks when the email asks the user to do something concrete.
-- Extract BOTH the date AND the time-of-day for dueAtIso whenever the email mentions a specific time ("by 5pm", "tomorrow at 10:00", "end of day Friday"). Convert relative expressions ("tomorrow", "next Monday") against the email's send date (the Date line below), not today's date; prefer an ISO datetime over a bare date.
-- If only a date is given with no time, use YYYY-MM-DD. If no deadline at all is stated, use null — do NOT invent one.
+- Only emit tasks that the USER ({{owner_email}}) must perform when the email asks for something concrete. Never create tasks for actions the sender, vendor, or another party will perform (e.g. a seller preparing or shipping an order).
+- Do NOT turn purely conditional safety or boilerplate disclaimers ("if you did not authorize this, contact support") into unconditional tasks.
+- When a specific clock time is mentioned ("by 5pm", "tomorrow at 10:00", "bis 14 Uhr"), extract YYYY-MM-DDTHH:MM:SS in local time (omit Z unless the email names a timezone). When only a date is given ("by December 2", "tomorrow"), use bare YYYY-MM-DD (do NOT invent a time like 23:59:59Z). Convert relative expressions ("tomorrow", "next Monday") against the email's send date (the Date line below), not today's date.
+- If no deadline at all is stated, use null — do NOT invent one.
 {{max_tasks_clause}}
 General:
 - Leave the tasks array empty rather than inventing content.

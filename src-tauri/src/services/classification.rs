@@ -803,6 +803,22 @@ async fn classify_email(
             )),
             other => AppError::from(other),
         })?;
+    if run.repairs.intent == Repair::Fallback || run.repairs.topic == Repair::Fallback {
+        let mut notes = Vec::new();
+        if run.repairs.intent == Repair::Fallback {
+            notes.push(format!("intent -> '{}'", run.classified.intent));
+        }
+        if run.repairs.topic == Repair::Fallback {
+            notes.push(format!("topic -> '{}'", run.classified.topic));
+        }
+        emit_log(
+            "warn",
+            &format!(
+                "Classification fallback applied ({}): model returned a value outside the configured tag list (check your prompt vs Settings → Classification)",
+                notes.join(", ")
+            ),
+        );
+    }
     Ok(run.classified)
 }
 
@@ -1092,7 +1108,12 @@ pub async fn reclassify_all_emails(db: &Arc<Database>, account_id: &str) -> Resu
             String::new()
         };
         let sql = format!(
-            "SELECT id FROM emails WHERE account_id = ?1 AND LENGTH(snippet) > 20{cat_filter}{ts_filter} ORDER BY timestamp DESC",
+            "SELECT id FROM emails
+             WHERE account_id = ?1
+               AND is_deleted = 0
+               AND mailbox NOT IN ('spam', 'trash')
+               AND LENGTH(snippet) > 20{cat_filter}{ts_filter}
+             ORDER BY timestamp DESC",
         );
         let mut stmt = conn.prepare(&sql)?;
         let refs: Vec<&dyn ToSql> = params.iter().map(|p| p.as_ref()).collect();
@@ -1979,6 +2000,57 @@ mod tests {
         assert_eq!(classified.topic, "operations");
         assert_eq!(repairs.intent, Repair::Fallback);
         assert_eq!(repairs.topic, Repair::Fallback);
+    }
+
+    #[tokio::test]
+    async fn reclassify_all_emails_skips_spam_trash_and_deleted() {
+        let db = Arc::new(Database::new_for_testing().unwrap());
+        db.seed_test_account("acct");
+        db.set_preference("ai_enabled", "true").unwrap();
+        db.set_preference("classification_enabled", "true").unwrap();
+        // Rule matches every sender so no LLM provider is needed.
+        let rule = crate::models::ClassificationRule {
+            id: "r1".to_string(),
+            account_id: "acct".to_string(),
+            name: "All".to_string(),
+            sender_pattern: Some("*".to_string()),
+            subject_pattern: None,
+            priority: "normal".to_string(),
+            intent: "request".to_string(),
+            topic: "billing".to_string(),
+            enabled: true,
+            created_at: 0,
+            updated_at: 0,
+        };
+        db.insert_classification_rule(&rule).unwrap();
+        {
+            let conn = db.connection();
+            for (id, mailbox, is_deleted) in [
+                ("e-inbox", "inbox", 0),
+                ("e-archive", "archive", 0),
+                ("e-spam", "spam", 0),
+                ("e-trash", "trash", 0),
+                ("e-del", "inbox", 1),
+            ] {
+                conn.execute(
+                    "INSERT INTO emails
+                     (id, account_id, thread_id, subject, sender, sender_email, sender_domain,
+                      recipients_json, cc_json, snippet, timestamp, is_read, category, mailbox, is_deleted, created_at)
+                     VALUES (?1, 'acct', ?1, 'Subj', 'S', 's@example.test', 'example.test',
+                             '[]', '[]', 'A snippet well over twenty characters long.', 100, 0, 'primary', ?2, ?3, 0)",
+                    rusqlite::params![id, mailbox, is_deleted],
+                )
+                .unwrap();
+            }
+        }
+
+        let reclassified = reclassify_all_emails(&db, "acct").await.unwrap();
+        assert_eq!(reclassified, 2);
+        assert!(!db.get_email_tags("e-inbox").unwrap().is_empty());
+        assert!(!db.get_email_tags("e-archive").unwrap().is_empty());
+        assert!(db.get_email_tags("e-spam").unwrap().is_empty());
+        assert!(db.get_email_tags("e-trash").unwrap().is_empty());
+        assert!(db.get_email_tags("e-del").unwrap().is_empty());
     }
 
     /// `_` and `%` in a rule pattern are literal characters; they must match

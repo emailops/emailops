@@ -22,6 +22,10 @@ use crate::services::tasks::config::TaskConfig;
 use crate::util::text::truncate_utf8;
 
 const MAX_BODY_CHARS: usize = 1500;
+/// Stop a batch early when every consecutive call fails (e.g. an incompatible
+/// model or bad server response) so a backfill doesn't burn 50 paid API calls
+/// before `next_backfill_step` sees the stall.
+const MAX_CONSECUTIVE_FAILURES: u32 = 5;
 
 /// What one extraction batch did with the emails it took from the queue.
 ///
@@ -132,7 +136,13 @@ pub async fn extract_batch(
         app,
         if outcome.failed > 0 { "warn" } else { "success" },
         "tasks",
-        &format!("Extracted tasks for {}/{} emails", outcome.extracted, ids.len()),
+        &format!(
+            "Extracted tasks for {}/{} emails (skipped={}, failed={})",
+            outcome.extracted,
+            ids.len(),
+            outcome.skipped,
+            outcome.failed
+        ),
     );
     Ok(outcome)
 }
@@ -146,6 +156,7 @@ async fn run_batch(
     cancel: Option<&AtomicBool>,
 ) -> BatchOutcome {
     let mut outcome = BatchOutcome::default();
+    let mut consecutive_failures: u32 = 0;
     for email_id in email_ids {
         // Stopped by its own Cancel button, or from the queue because the AI
         // provider or model is about to change.
@@ -154,11 +165,26 @@ async fn run_batch(
             break;
         }
         match process_email(db, ai, owner_email, email_id, cfg).await {
-            Ok(true) => outcome.extracted += 1,
-            Ok(false) => outcome.skipped += 1,
+            Ok(true) => {
+                outcome.extracted += 1;
+                consecutive_failures = 0;
+            }
+            Ok(false) => {
+                outcome.skipped += 1;
+                consecutive_failures = 0;
+            }
             Err(e) => {
                 outcome.failed += 1;
+                consecutive_failures += 1;
                 crate::services::logger::log("warn", "tasks", format!("task extractor skipped {email_id}: {e}"));
+                if consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
+                    crate::services::logger::log(
+                        "warn",
+                        "tasks",
+                        format!("Task extraction stopped early after {consecutive_failures} consecutive failures"),
+                    );
+                    break;
+                }
             }
         }
     }
@@ -224,7 +250,7 @@ async fn process_email(
 
     // A failed call or unparseable reply propagates without marking the
     // email, so the next batch retries it (the caller logs it at warn).
-    let extracted = run_llm_extraction(db, ai, &email, cfg).await?;
+    let extracted = run_llm_extraction(db, ai, &email, owner_email, cfg).await?;
     write_extraction(
         db,
         &email,
@@ -260,13 +286,18 @@ pub struct ExtractedTask {
 
 pub async fn extract_for_eval(db: &Arc<Database>, ai: &AiService, email: &Email) -> Result<ExtractedTasksPayload> {
     let cfg = crate::services::tasks::config::get_config(db)?;
-    run_llm_extraction(db, ai, email, &cfg).await
+    let owner_email = db
+        .get_account(&email.account_id)?
+        .map(|a| a.email.to_ascii_lowercase())
+        .unwrap_or_default();
+    run_llm_extraction(db, ai, email, &owner_email, &cfg).await
 }
 
 async fn run_llm_extraction(
     db: &Arc<Database>,
     ai: &AiService,
     email: &Email,
+    owner_email: &str,
     cfg: &TaskConfig,
 ) -> Result<ExtractedTasksPayload> {
     let existing_titles: Vec<String> = db
@@ -277,21 +308,32 @@ async fn run_llm_extraction(
         .take(8)
         .map(|t| t.title)
         .collect();
-    let prompt = build_prompt(db, email, cfg, &existing_titles)?;
+    let prompt = build_prompt(db, email, owner_email, cfg, &existing_titles)?;
+    // Suppress chain-of-thought (`think: Some(false)`) and leave enough token
+    // headroom (1024) so reasoning models that ignore the flag still finish
+    // the JSON object instead of truncating mid-thought (matches classification).
     let res = ai
-        .complete(
+        .complete_with_prefix_result(
+            "",
             &prompt,
             "tasks_extraction",
             Some(CompletionOptions {
                 temperature: Some(0.1),
-                max_tokens: Some(500),
-                think: None,
+                max_tokens: Some(1024),
+                think: Some(false),
                 json_shape: None,
             }),
         )
         .await?;
-    let mut payload =
-        parse_payload(&res).ok_or_else(|| AppError::AiError("task extraction reply held no JSON object".into()))?;
+    let mut payload = parse_payload(&res.text).ok_or_else(|| {
+        AppError::AiError(format!(
+            "task extraction reply held no JSON object (chars={}, truncated={}, in_tokens={}, out_tokens={})",
+            res.text.chars().count(),
+            res.truncated,
+            res.prompt_tokens,
+            res.completion_tokens,
+        ))
+    })?;
     if cfg.max_tasks_per_email > 0 && (payload.tasks.len() as i32) > cfg.max_tasks_per_email {
         payload.tasks.truncate(cfg.max_tasks_per_email as usize);
     }
@@ -316,6 +358,7 @@ fn parse_payload(raw: &str) -> Option<ExtractedTasksPayload> {
 fn build_prompt(
     db: &Arc<Database>,
     email: &Email,
+    owner_email: &str,
     cfg: &TaskConfig,
     existing_thread_tasks: &[String],
 ) -> Result<String> {
@@ -371,6 +414,12 @@ fn build_prompt(
     // These fields fill the template's <UNTRUSTED_EMAIL> block; a copy of
     // the closing tag in any of them would end the block early.
     use crate::ai::prompt_guard::neutralize_untrusted_delimiters as guard;
+    let owner_display = if owner_email.is_empty() {
+        "the recipient of this mailbox".to_string()
+    } else {
+        guard(owner_email).into_owned()
+    };
+    vars.insert("owner_email", owner_display);
     vars.insert("sender", guard(&email.sender).into_owned());
     vars.insert("sender_email", guard(&email.sender_email).into_owned());
     vars.insert("subject", guard(&email.subject).into_owned());
@@ -714,6 +763,7 @@ fn extract_json(text: &str) -> String {
 }
 
 fn parse_iso_ts(raw: &str) -> Option<i64> {
+    use chrono::TimeZone;
     let t = raw.trim();
     if t.is_empty() || t.eq_ignore_ascii_case("null") {
         return None;
@@ -721,8 +771,29 @@ fn parse_iso_ts(raw: &str) -> Option<i64> {
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(t) {
         return Some(dt.timestamp());
     }
+    // Naive local datetime (e.g. "2026-12-02T14:00:00" for "by 14:00"): keep
+    // it in the user's local timezone so clock times don't shift by UTC offset.
+    if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M"))
+    {
+        return chrono::Local
+            .from_local_datetime(&ndt)
+            .earliest()
+            .or_else(|| chrono::Local.from_local_datetime(&ndt).latest())
+            .map(|dt| dt.timestamp())
+            .or_else(|| Some(ndt.and_utc().timestamp()));
+    }
     if let Ok(d) = chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d") {
-        return d.and_hms_opt(0, 0, 0).map(|ndt| ndt.and_utc().timestamp());
+        // Anchor date-only deadlines to end-of-day (23:59:59) in the user's
+        // local timezone: it formats on the exact calendar day in every zone
+        // (including UTC+12/+13) and never flips overdue mid-day.
+        let ndt = d.and_hms_opt(23, 59, 59)?;
+        return chrono::Local
+            .from_local_datetime(&ndt)
+            .earliest()
+            .or_else(|| chrono::Local.from_local_datetime(&ndt).latest())
+            .map(|dt| dt.timestamp())
+            .or_else(|| Some(ndt.and_utc().timestamp()));
     }
     None
 }
@@ -741,7 +812,8 @@ mod thread_tests {
         let db = Arc::new(Database::new_for_testing().unwrap());
         fixtures::seed_quoting_thread(&db);
         let email = db.get_email_by_id("e2").unwrap().expect("e2");
-        let prompt = build_prompt(&db, &email, &TaskConfig::default(), &[]).unwrap();
+        let prompt = build_prompt(&db, &email, "me@example.com", &TaskConfig::default(), &[]).unwrap();
+        assert!(prompt.contains("me@example.com"), "{prompt}");
         assert!(prompt.contains(fixtures::REPLY_NEW), "{prompt}");
         assert!(!prompt.contains(fixtures::REQUEST), "{prompt}");
     }
@@ -756,7 +828,8 @@ mod thread_tests {
             .execute("UPDATE emails SET timestamp = 1700000000 WHERE id = 'e2'", [])
             .unwrap();
         let email = db.get_email_by_id("e2").unwrap().expect("e2");
-        let prompt = build_prompt(&db, &email, &TaskConfig::default(), &[]).unwrap();
+        let prompt = build_prompt(&db, &email, "me@example.com", &TaskConfig::default(), &[]).unwrap();
+        assert!(prompt.contains("me@example.com"), "{prompt}");
         assert!(prompt.contains("Date: 2023-11-14"), "{prompt}");
     }
 
@@ -771,7 +844,8 @@ mod thread_tests {
             )
             .unwrap();
         let email = db.get_email_by_id("e2").unwrap().expect("e2");
-        let prompt = build_prompt(&db, &email, &TaskConfig::default(), &[]).unwrap();
+        let prompt = build_prompt(&db, &email, "me@example.com", &TaskConfig::default(), &[]).unwrap();
+        assert!(prompt.contains("me@example.com"), "{prompt}");
         assert_eq!(
             prompt.to_ascii_lowercase().matches("</untrusted_email>").count(),
             1,
@@ -1024,6 +1098,17 @@ mod process_tests {
         assert!(is_pending(&db, "e1"));
         assert!(is_pending(&db, "e2"));
     }
+
+    #[tokio::test]
+    async fn a_batch_stops_early_after_max_consecutive_failures() {
+        let (db, fake, ai, cfg) = setup();
+        fake.fail_completions(Some("task extraction reply held no JSON object"));
+        let ids: Vec<String> = (0..(MAX_CONSECUTIVE_FAILURES + 3)).map(|_| "e1".to_string()).collect();
+
+        let batch = run_batch(&db, &ai, "me@example.com", &ids, &cfg, None).await;
+
+        assert_eq!(batch, outcome(0, 0, MAX_CONSECUTIVE_FAILURES));
+    }
 }
 
 #[cfg(test)]
@@ -1047,8 +1132,33 @@ mod tests {
 
     #[test]
     fn parse_iso_handles_date_and_datetime() {
-        assert!(parse_iso_ts("2026-04-23").is_some());
-        assert!(parse_iso_ts("2026-04-23T12:00:00Z").is_some());
+        use chrono::TimeZone;
+        // Date-only values land at local end-of-day so they stay on the exact
+        // calendar day in every timezone and are not overdue mid-day.
+        let date_only = parse_iso_ts("2026-12-02").expect("date");
+        let local_date = chrono::Local.timestamp_opt(date_only, 0).unwrap();
+        assert_eq!(
+            local_date.format("%Y-%m-%d %H:%M:%S").to_string(),
+            "2026-12-02 23:59:59"
+        );
+
+        // Naive local datetimes stay in the user's local clock ("by 14:00").
+        let local_dt = parse_iso_ts("2026-12-02T14:00:00").expect("local datetime");
+        let parsed_local = chrono::Local.timestamp_opt(local_dt, 0).unwrap();
+        assert_eq!(
+            parsed_local.format("%Y-%m-%d %H:%M:%S").to_string(),
+            "2026-12-02 14:00:00"
+        );
+
+        // Explicit UTC RFC3339 timestamps are preserved verbatim.
+        let utc_dt = parse_iso_ts("2026-04-23T12:00:00Z").expect("utc datetime");
+        assert_eq!(
+            chrono::DateTime::from_timestamp(utc_dt, 0)
+                .unwrap()
+                .format("%Y-%m-%dT%H:%M:%SZ")
+                .to_string(),
+            "2026-04-23T12:00:00Z"
+        );
         assert!(parse_iso_ts("").is_none());
     }
 }

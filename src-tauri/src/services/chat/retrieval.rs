@@ -295,8 +295,9 @@ pub async fn retrieve_context_full(
     // Ollama models): those setups consistently hit QUERY_REWRITE_TIMEOUT and
     // fall back to the raw query anyway, so we'd pay several seconds of
     // every-turn latency on M1-class hardware for zero retrieval benefit.
+    let rewrite_attempted = aux_plan.rewrite && query.chars().count() >= QUERY_REWRITE_MIN_CHARS;
     let t_qr = std::time::Instant::now();
-    let expanded = if !aux_plan.rewrite {
+    let expanded = if !rewrite_attempted {
         None
     } else {
         // Fetch the user-editable rewrite template once per turn; falls back
@@ -304,7 +305,9 @@ pub async fn retrieve_context_full(
         let tpl = crate::services::prompts::get_template(db, "chat.query_rewrite")?;
         rewrite_query_hyde(db, provider, query, &tpl).await
     };
-    let query_rewrite_ms: Option<i64> = expanded.as_ref().map(|_| t_qr.elapsed().as_millis() as i64);
+    // Record elapsed time whenever the rewrite ran (including timeouts), so the
+    // UI breakdown accounts for every millisecond of `elapsed_ms`.
+    let query_rewrite_ms: Option<i64> = rewrite_attempted.then(|| t_qr.elapsed().as_millis() as i64);
     let effective_query: &str = expanded.as_deref().unwrap_or(query);
     let expanded_query_for_trace: String = if expanded.is_some() {
         effective_query.to_string()
@@ -781,7 +784,13 @@ async fn rewrite_query_hyde(
     vars.insert("user_question", user_question.to_string());
     let prompt = crate::services::prompts::render(template, &vars);
 
-    let fut = AiService::complete_metered(db, provider, &prompt, Default::default(), "chat_query_rewrite");
+    let opts = crate::ai::provider::CompletionOptions {
+        temperature: Some(0.0),
+        max_tokens: Some(256),
+        think: Some(false),
+        json_shape: None,
+    };
+    let fut = AiService::complete_metered(db, provider, &prompt, opts, "chat_query_rewrite");
     let raw = match timeout(QUERY_REWRITE_TIMEOUT, fut).await {
         Ok(Ok(result)) => result.text,
         Ok(Err(e)) => {
@@ -849,7 +858,13 @@ async fn rerank_candidates(
         crate::services::prompts::render(template, &vars)
     );
 
-    let fut = AiService::complete_metered(db, provider, &prompt, Default::default(), "chat_rerank");
+    let opts = crate::ai::provider::CompletionOptions {
+        temperature: Some(0.0),
+        max_tokens: Some(512),
+        think: Some(false),
+        json_shape: None,
+    };
+    let fut = AiService::complete_metered(db, provider, &prompt, opts, "chat_rerank");
     let raw = match timeout(RERANK_TIMEOUT, fut).await {
         Ok(Ok(result)) => result.text,
         Ok(Err(e)) => {

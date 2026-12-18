@@ -169,10 +169,12 @@
         "llmCall": "Llamada al LLM"
       },
       "step": {
+        "queryRewrite": "Reescritura de consulta",
         "embedding": "Embedding",
         "vectorSearch": "Búsqueda vectorial",
         "ftsSearch": "Búsqueda FTS",
         "fetchMetadata": "Obtener metadatos",
+        "rerank": "Reordenación",
         "threadExpansion": "Expansión del hilo",
         "helpDocs": "Ayuda de EmailOps",
         "rag": "Recuperación RAG",
@@ -180,6 +182,7 @@
       },
       "noCalls": "sin llamadas",
       "fallbackSkipped": "reserva (omitida)",
+      "rerankTimedOut": "tiempo agotado (orden base)",
       "categories": "categorías",
       "hits": "{{n}} resultados",
       "fused": "{{n}} fusionados",
