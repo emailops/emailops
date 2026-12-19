@@ -821,6 +821,11 @@ checks = [
   { tests = ['db::emails::list::tests::a_quoted_phrase_matches_its_words_in_order', 'db::emails::list::tests::words_joined_by_or_list_mail_with_either', 'db::emails::list::tests::a_minus_word_takes_mail_away', 'db::emails::list::tests::brackets_group_before_and', 'db::emails::text_query::tests::only_uppercase_operators_are_operators'] },
 ]
 
+[feat-search-4]
+checks = [
+  { tests = ['db::emails::list::tests::multi_word_search_ranks_whole_phrase_above_scattered_newer_matches', 'db::emails::list::tests::quoted_phrase_ranks_subject_matches_ahead_of_body_matches', 'db::emails::list::tests::ranked_cursor_walks_every_tier_without_skips_or_duplicates', 'db::emails::text_query::tests::single_word_and_boolean_or_stay_unranked'] },
+]
+
 [feat-junk-bulk-1]
 checks = [
   { app = true },

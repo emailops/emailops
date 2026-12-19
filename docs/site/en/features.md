@@ -413,6 +413,13 @@ either, a `-` (or `NOT`) before a word leaves out the mail that has it, and brac
 `invoice OR receipt march` means invoice, or receipt and march. Operators are written in
 capitals; a lowercase "or" is an ordinary word.
 
+<!-- claim:feat-search-4 -->
+When you search with more than one word or a quoted phrase, results rank by match quality
+first — exact phrase in subject or sender, then exact phrase in the body, then all words in
+subject or sender, then words close together, then scattered matches — with newest
+conversations first inside each tier. Filters, single-word searches and `OR` queries stay in
+date order.
+
 ## Junk and bulk mail {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->

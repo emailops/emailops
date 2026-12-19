@@ -5564,3 +5564,34 @@ whole defect classes.
 **Rejected:** Adding prose checklists to `CLAUDE.md` alone without automated enforcement (decays over
 long sessions and cannot catch sibling-path omissions); relying solely on front-loaded plan-time
 review (misses implementation-level bugs in callers, concurrency, and provider quirks).
+
+## 2026-12-18 — Multi-word and phrase list searches rank by match quality, then conversation date
+
+**Decision:** Regular search (`list_threads`) ranks multi-word conjunctions and quoted phrases by
+match-quality tiers before conversation date (`rank DESC, thread_ts DESC, timestamp DESC, id DESC`):
+(4) exact phrase in subject/sender, (3) exact phrase in body, (2) all multi-character words in
+subject/sender, (1) all multi-character words within an FTS5 `NEAR` window, and (0) scattered
+matches. Which emails match is unchanged — every word side by side stays required as a prefix
+wildcard, preserving live typing and boolean-query parity across all languages. Within each tier,
+conversations stay ordered by latest activity, and each thread picks its highest-ranking matching
+message as its row. `ThreadCursor` and `ThreadPage` carry the tier so infinite scroll and
+background refresh merges stay total. Pure filters, single-word queries, and explicit boolean `OR`
+/ standalone `NOT` queries remain strictly chronological. This partially supersedes the "Relevance
+ordering" rejection in the 2026-11-10 "Search text is a boolean query with uppercase operators"
+entry.
+**Context:** Searching a multi-word phrase sorted strictly by date surfaced recent emails whose
+words were scattered across unrelated parts of a long body ahead of older emails matching the exact
+phrase in the subject or body.
+**Rejected:**
+- *Dropping connector/stopword terms from the base `AND` filter*: silently changes which emails
+  match (`vitamina a` returning all vitamins, `on call` returning all `call`), breaks the
+  documented "words side by side must all match" contract, and creates cross-language collisions.
+- *Dropping prefix wildcards on single-character words*: breaks live search while typing the first
+  letter of a trailing word (`viaje a t`, `factura 2`) and single-character CJK prefixes.
+- *Pure BM25 ordering*: buries recent invoices behind old dense emails and makes cursor pagination
+  fragile under floating-point scores.
+- *Ranking single-word queries by subject/exactness*: buries today's body match behind years of old
+  subject matches, and penalises Spanish plurals where the English `porter` stemmer does not fold
+  singular/plural.
+- *Falling back to single-word `OR` matches*: floods multi-word searches with unrelated one-word
+  hits and breaks implicit-`AND` semantics.

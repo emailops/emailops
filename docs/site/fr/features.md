@@ -454,6 +454,14 @@ côte à côte doivent tous être présents et se regroupent avant `OR` : `factu
 veut dire facture, ou reçu et mars. Les opérateurs s'écrivent en majuscules ; un « or » en
 minuscules est un mot ordinaire.
 
+<!-- claim:feat-search-4 -->
+Lorsque vous recherchez plusieurs mots ou une expression entre guillemets, les résultats sont
+classés d'abord par qualité de correspondance — expression exacte dans l'objet ou
+l'expéditeur, expression exacte dans le corps, tous les mots dans l'objet ou l'expéditeur,
+mots proches les uns des autres, puis correspondances dispersées — avec les conversations les
+plus récentes en premier dans chaque niveau. Les filtres, les recherches d'un seul mot et les
+requêtes avec `OR` restent classés par date.
+
 ## Indésirables et courrier de masse {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->

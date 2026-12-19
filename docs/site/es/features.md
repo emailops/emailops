@@ -435,6 +435,14 @@ seguidas tienen que estar todas y se agrupan antes que `OR`: `factura OR recibo 
 factura, o recibo y marzo. Los operadores van en mayúsculas; un «or» en minúsculas es una
 palabra más.
 
+<!-- claim:feat-search-4 -->
+Cuando buscas con más de una palabra o una frase entre comillas, los resultados se ordenan
+primero por calidad de coincidencia — frase exacta en el asunto o remitente, frase exacta en
+el cuerpo, todas las palabras en el asunto o remitente, palabras cercanas entre sí y, por
+último, palabras dispersas — mostrando primero las conversaciones más recientes dentro de
+cada nivel. Los filtros, las búsquedas de una sola palabra y las consultas con `OR` mantienen
+el orden por fecha.
+
 ## Correo basura y masivo {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
