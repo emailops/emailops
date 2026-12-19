@@ -190,4 +190,48 @@ describe('planEmailScheme', () => {
       '</body>';
     expect(planEmailScheme(darkBodyLightCards, 'dark')).toEqual({ canvas: 'dark', invert: false, darkRules: 'drop' });
   });
+
+  it('ignores @media (prefers-color-scheme: dark) text inside body copy, code blocks, or HTML comments', () => {
+    const codeSnippet =
+      '<p style="color:#222">Tip: add <code>@media (prefers-color-scheme: dark) { body { color: #fff; } }</code></p>';
+    expect(hasDarkSchemeRules(codeSnippet)).toBe(false);
+    expect(planEmailScheme(codeSnippet, 'dark')).toEqual({ canvas: 'dark', invert: true, darkRules: 'drop' });
+
+    const commented =
+      '<!-- <style>@media (prefers-color-scheme: dark) { body { background: #000; color: #fff; } }</style> -->' +
+      '<p style="color:#222">Hello</p>';
+    expect(hasDarkSchemeRules(commented)).toBe(false);
+    expect(planEmailScheme(commented, 'dark')).toEqual({ canvas: 'dark', invert: true, darkRules: 'drop' });
+  });
+
+  it('does not read colour names out of url(...) paths and reads colours after quoted url(...)', () => {
+    const pixelWithColorNameInUrl =
+      '<style>@media (prefers-color-scheme: dark) { #t { background: url(https://example.com/black-friday/px.gif); } }</style>' +
+      '<p style="color:#222">Newsletter</p>';
+    expect(hasDarkSchemeRules(pixelWithColorNameInUrl)).toBe(false);
+    expect(planEmailScheme(pixelWithColorNameInUrl, 'dark')).toEqual({
+      canvas: 'dark',
+      invert: true,
+      darkRules: 'drop',
+    });
+
+    const quotedUrlWithDarkBg =
+      '<style>@media (prefers-color-scheme: dark) { body { background: url("bg.png") #111111; } }</style>' +
+      '<p>Dark-aware</p>';
+    expect(hasDarkSchemeRules(quotedUrlWithDarkBg)).toBe(true);
+    expect(planEmailScheme(quotedUrlWithDarkBg, 'dark')).toEqual({
+      canvas: 'dark',
+      invert: false,
+      darkRules: 'force',
+    });
+  });
+
+  it('reads body background from <style> blocks and ignores dark text inside light accent cards on a dark body', () => {
+    const cssDarkBody =
+      '<style>body { background: #0c0c0c; color: #eeeeee; }</style>' +
+      '<div style="background: #1c1c1c; color: #f0f0f0">Dark content</div>' +
+      '<div style="background: #ffffff; color: #111111">Promo card</div>' +
+      '<div style="background: #f9fafb; color: #111111">Promo card 2</div>';
+    expect(planEmailScheme(cssDarkBody, 'dark')).toEqual({ canvas: 'dark', invert: false, darkRules: 'drop' });
+  });
 });

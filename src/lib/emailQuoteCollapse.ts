@@ -96,10 +96,12 @@ export function collapseQuotedThreadHtml(sanitizedHtml: string, options: Collaps
     return { html: sanitizedHtml, hasCollapsedQuotes: true };
   }
 
-  // Strategy 1: Explicit mail-client quote containers.
-  const explicitMatch = findExplicitQuoteNodes(root, options.inThread);
-  if (explicitMatch && tryWrapRange(root, explicitMatch, options)) {
-    return { html: tpl.innerHTML, hasCollapsedQuotes: true };
+  // Strategy 1: Explicit mail-client quote containers (try each candidate in
+  // document order so an unwrappable leading element does not block a later one).
+  for (const nodes of findExplicitQuoteCandidates(root, options.inThread)) {
+    if (tryWrapRange(root, nodes, options)) {
+      return { html: tpl.innerHTML, hasCollapsedQuotes: true };
+    }
   }
 
   // Strategy 2: Outlook border-top divider + header block (and all following siblings).
@@ -265,11 +267,18 @@ function siblingSpan(start: Node, end: Node | null): Node[] {
   return nodes;
 }
 
+// HTML5 forbids `<details>` as a direct child of table or list containers;
+// inserting one there triggers foster-parenting when the iframe parses srcDoc.
+const DISALLOWED_DETAILS_PARENTS = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'COLGROUP', 'UL', 'OL', 'DL']);
+
 function tryWrapRange(root: DocumentFragment, nodes: Node[], options: CollapseQuotesOptions): boolean {
   if (nodes.length === 0) return false;
   const first = nodes[0];
   const parent = first.parentNode;
   if (!parent) return false;
+  if (parent.nodeType === Node.ELEMENT_NODE && DISALLOWED_DETAILS_PARENTS.has((parent as Element).tagName)) {
+    return false;
+  }
 
   if (!hasSubstantiveContentBefore(root, first)) return false;
 
@@ -315,6 +324,9 @@ function isOriginalMessageMarker(line: string): boolean {
 function isReplyAttribution(raw: string): boolean {
   const collapsed = raw.replace(/\s+/g, ' ').trim();
   if (collapsed.length < 8 || collapsed.length > 300) return false;
+  // Real mail-client attribution lines carry a date/time (digit) or an email
+  // address — prose like "El cliente nos escribió:" or "On Slack Sarah wrote:" does not.
+  if (!/\d|@/.test(collapsed)) return false;
   const lower = collapsed.toLowerCase();
   const normalized = lower.endsWith(':') ? `${lower.slice(0, -1).trimEnd()}:` : lower;
   const startsWithAttr =
@@ -364,11 +376,14 @@ function elementLines(el: Element): string[] {
 
 function isOutlookHeaderBlock(el: Element): boolean {
   const lines = elementLines(el);
-  for (let i = 0; i < lines.length; i++) {
-    if (isOutlookHeaderLines(lines, i)) return true;
-  }
-  return false;
+  const firstNonEmpty = lines.findIndex((l) => l.trim().length > 0);
+  if (firstNonEmpty === -1) return false;
+  // The element itself must START with the Outlook From:/De:/Von: header —
+  // never match an outer container whose own reply text precedes a nested divider.
+  return isOutlookHeaderLines(lines, firstNonEmpty);
 }
+
+const VISIBLE_BORDER_TOP = /border-top\s*:\s*(?!none\b|0(?:px|pt|em|rem|%)?(?:\s|;|$))[^;]+/i;
 
 function includePrecedingAttribution(target: Element): Node[] {
   const prev = prevNonEmptySibling(target);
@@ -378,37 +393,47 @@ function includePrecedingAttribution(target: Element): Node[] {
   return [target];
 }
 
-function findExplicitQuoteNodes(root: DocumentFragment, inThread: boolean): Node[] | null {
-  const match = root.querySelector(EXPLICIT_QUOTE_SELECTOR);
-  if (!match) return null;
-
-  const id = match.id;
-  if (id === 'appendonsend' || id === 'divRplyFwdMsg') {
-    // Outlook uses #appendonsend / #divRplyFwdMsg for both replies and forwards.
-    if (!inThread) return null;
-    return siblingSpan(match, null);
-  }
-
-  if (match.classList.contains('moz-cite-prefix')) {
-    const next = nextNonEmptySibling(match);
-    if (next && next.tagName === 'BLOCKQUOTE') {
-      return siblingSpan(match, next);
+function findExplicitQuoteCandidates(root: DocumentFragment, inThread: boolean): Node[][] {
+  const results: Node[][] = [];
+  const matches = Array.from(root.querySelectorAll(EXPLICIT_QUOTE_SELECTOR));
+  // Only consider outermost explicit quote containers: if an outer
+  // `.gmail_quote` cannot be collapsed (e.g. quote-only message with no own
+  // reply before it), we must not fall into its inner `<blockquote class="gmail_quote">`.
+  const outermost = matches.filter((m) => !matches.some((other) => other !== m && other.contains(m)));
+  for (const match of outermost) {
+    const id = match.id;
+    if (id === 'appendonsend' || id === 'divRplyFwdMsg') {
+      // Outlook uses #appendonsend / #divRplyFwdMsg for both replies and forwards.
+      if (!inThread) continue;
+      results.push(siblingSpan(match, null));
+      continue;
     }
-    return siblingSpan(match, null);
-  }
 
-  if (match.tagName === 'BLOCKQUOTE') {
-    return includePrecedingAttribution(match);
-  }
+    if (match.classList.contains('moz-cite-prefix')) {
+      const next = nextNonEmptySibling(match);
+      if (next && next.tagName === 'BLOCKQUOTE') {
+        results.push(siblingSpan(match, next));
+      } else {
+        results.push(siblingSpan(match, null));
+      }
+      continue;
+    }
 
-  return [match];
+    if (match.tagName === 'BLOCKQUOTE') {
+      results.push(includePrecedingAttribution(match));
+      continue;
+    }
+
+    results.push([match]);
+  }
+  return results;
 }
 
 function findOutlookDividerNodes(root: DocumentFragment): Node[] | null {
   const candidates = root.querySelectorAll('div, p, table');
   for (const el of candidates) {
     const style = el.getAttribute('style') ?? '';
-    const hasBorderTop = /border-top\s*:/i.test(style);
+    const hasBorderTop = VISIBLE_BORDER_TOP.test(style);
     const prevEl = prevNonEmptySibling(el);
     const afterHr = prevEl?.tagName === 'HR';
     if (!hasBorderTop && !afterHr) continue;
@@ -416,9 +441,10 @@ function findOutlookDividerNodes(root: DocumentFragment): Node[] | null {
 
     // Outlook often wraps its border-top header div inside a single-child
     // `<div>` inside `.WordSection1`, with the quoted body as following
-    // siblings of that outer `<div>`. Walk up through single-child wrappers.
+    // siblings of that outer `<div>`. Only walk up through generic `DIV`
+    // wrappers so we never promote into a `TD`/`TR`/`TBODY` table cell/row.
     let anchor: Element = el;
-    while (anchor.parentElement) {
+    while (anchor.parentElement && anchor.parentElement.tagName === 'DIV') {
       const parent = anchor.parentElement;
       const nonEmptyChildren = Array.from(parent.childNodes).filter((n) => !isEmptyOrBreak(n));
       if (nonEmptyChildren.length === 1 && nonEmptyChildren[0] === anchor) {
@@ -437,6 +463,7 @@ function findOutlookDividerNodes(root: DocumentFragment): Node[] | null {
 function findAttributionBlockNodes(root: DocumentFragment): Node[] | null {
   const candidates = root.querySelectorAll('div, p');
   for (const el of candidates) {
+    if (el.closest(EXPLICIT_QUOTE_SELECTOR)) continue;
     // Skip container divs that wrap the entire email.
     if (el.querySelector('blockquote, table')) continue;
     const text = (el.textContent ?? '').trim();
@@ -457,6 +484,7 @@ function findAttributionBlockNodes(root: DocumentFragment): Node[] | null {
 function findTrailingBlockquoteNodes(root: DocumentFragment): Node[] | null {
   const quotes = root.querySelectorAll('blockquote');
   for (const bq of quotes) {
+    if (bq.closest(EXPLICIT_QUOTE_SELECTOR)) continue;
     if (!hasSubstantiveContentBefore(root, bq)) continue;
     if (hasSubstantiveContentAfter(root, bq)) continue;
     return includePrecedingAttribution(bq);
@@ -519,6 +547,24 @@ function isTrailingChevronQuote(lines: string[], start: number): boolean {
   return true;
 }
 
+/**
+ * True when the lines following a plain-text attribution look like a trailing
+ * quoted message rather than an inline reply (where the sender intersperses
+ * non-`>` answers between `>` quoted lines).
+ */
+function hasTrailingQuotedBodyAfter(lines: string[], afterIndex: number, inThread: boolean): boolean {
+  const remaining = lines
+    .slice(afterIndex)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (remaining.length === 0) return false;
+  const anyChevron = remaining.some((l) => l.startsWith('>'));
+  if (anyChevron) {
+    return remaining.every((l) => l.startsWith('>'));
+  }
+  return inThread;
+}
+
 function findPlainQuoteStart(lineTexts: string[], inThread: boolean): number | null {
   let sawOwn = false;
   for (let i = 0; i < lineTexts.length; i++) {
@@ -526,10 +572,11 @@ function findPlainQuoteStart(lineTexts: string[], inThread: boolean): number | n
     if (!trimmed) continue;
 
     if (sawOwn) {
-      if (attributionLineSpan(lineTexts, i) !== null) return i;
+      const attrSpan = attributionLineSpan(lineTexts, i);
+      if (attrSpan !== null && hasTrailingQuotedBodyAfter(lineTexts, i + attrSpan, inThread)) return i;
       if (isOriginalMessageMarker(trimmed)) return i;
       if (inThread && isOutlookHeaderLines(lineTexts, i)) return i;
-      if (isTrailingChevronQuote(lineTexts, i)) return i;
+      if (inThread && isTrailingChevronQuote(lineTexts, i)) return i;
     }
     sawOwn = true;
   }

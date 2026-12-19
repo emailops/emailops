@@ -219,7 +219,7 @@ describe('collapseQuotedThreadHtml', () => {
 
     const threadReply =
       '<div>Thanks for forwarding!</div>' +
-      '<div class="gmail_quote"><div class="gmail_attr">On Tue, Bob wrote:</div>' +
+      '<div class="gmail_quote"><div class="gmail_attr">On Tue, Jan 6, 2026, Bob wrote:</div>' +
       '<blockquote class="gmail_quote">FYI<br>---------- Forwarded message ---------<br>Invoice attached.</blockquote></div>';
     expect(collapseQuotedThreadHtml(threadReply, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(true);
   });
@@ -266,6 +266,61 @@ describe('collapseQuotedThreadHtml', () => {
       false,
     );
     expect(collapseQuotedThreadHtml(outlookFwd, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(true);
+  });
+
+  it('never inserts <details> directly inside table/tbody/tr/list containers (avoids HTML5 foster-parenting)', () => {
+    const tableOutlook =
+      '<table><tbody>' +
+      '<tr><td><p>My reply inside a table cell.</p></td></tr>' +
+      '<tr><td><div style="border-top:solid #E1E1E1 1.0pt"><p><b>From:</b> Ana<br><b>Sent:</b> Mon<br><b>To:</b> Bob</p></div></td></tr>' +
+      '<tr><td><p>Previous row text.</p></td></tr>' +
+      '</tbody></table>';
+    const res = collapseQuotedThreadHtml(tableOutlook, { inThread: true, toggleLabel: LABEL });
+    // Even if wrapped or left unwrapped, round-tripping through a real HTML parser
+    // must NEVER foster-parent <details> above the table or break table structure.
+    const doc = parse(res.html);
+    expect(doc.querySelector('tbody > details, table > details, tr > details')).toBeNull();
+    // Own reply must remain outside any <details>.
+    const own = doc.body.cloneNode(true) as HTMLElement;
+    for (const d of own.querySelectorAll('details.eo-quoted-thread')) d.remove();
+    expect(own.textContent).toContain('My reply inside a table cell.');
+  });
+
+  it('never collapses the sender reply when an outer wrapper has border-top:none above an Outlook divider', () => {
+    const wrapped =
+      '<div style="border-top: none">' +
+      '<p>My actual reply that must stay visible.</p>' +
+      '<div style="border-top: solid #E1E1E1 1.0pt"><p><b>From:</b> Ana<br><b>Sent:</b> Monday<br><b>To:</b> Bob</p></div>' +
+      '<p>Quoted previous message.</p>' +
+      '</div>';
+    const res = collapseQuotedThreadHtml(wrapped, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const own = doc.body.cloneNode(true) as HTMLElement;
+    own.querySelector('details.eo-quoted-thread')?.remove();
+    expect(own.textContent?.trim()).toBe('My actual reply that must stay visible.');
+    expect(doc.querySelector('details.eo-quoted-thread')?.textContent).toContain('Quoted previous message.');
+  });
+
+  it('does not collapse plain-text prose, inline replies, or single-message trailing chevrons', () => {
+    const proseEs =
+      '<div style="white-space:pre-wrap;">Hola,\n\nEl cliente nos escribió:\nNecesitamos el presupuesto antes del viernes.</div>';
+    expect(collapseQuotedThreadHtml(proseEs, { inThread: false, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(false);
+    expect(collapseQuotedThreadHtml(proseEs, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(false);
+
+    const proseEn = '<div style="white-space:pre-wrap;">Hi,\n\nOn Slack Sarah wrote:\nWe should launch Monday.</div>';
+    expect(collapseQuotedThreadHtml(proseEn, { inThread: false, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(false);
+
+    const inlineReply =
+      '<div style="white-space:pre-wrap;">Answers inline:\n\nOn Mon, 5 Jan 2026, Ana wrote:\n&gt; Question 1?\n\nMy answer 1.\n\n&gt; Question 2?\n\nMy answer 2.</div>';
+    expect(collapseQuotedThreadHtml(inlineReply, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+
+    const singleChevron = '<div style="white-space:pre-wrap;">Build output:\n\n&gt; Ready in 200ms</div>';
+    expect(collapseQuotedThreadHtml(singleChevron, { inThread: false, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
   });
 
   it('is idempotent when called on HTML that already has a collapsed quote', () => {

@@ -222,7 +222,8 @@ export const BRIDGE_SCRIPT = String.raw`
           active.style.backgroundColor = '#f59e0b';
           activeTop = active.getBoundingClientRect().top;
         }
-        send({ type: 'matches', count: marks.length, activeTop: activeTop });
+        var h = document.body ? document.body.scrollHeight : document.documentElement.scrollHeight;
+        send({ type: 'matches', count: marks.length, activeTop: activeTop, height: Math.round(h * zoomLevel) });
         postHeight();
       }
     });
@@ -473,6 +474,14 @@ export function EmailHtmlFrame({
         findScrollParent(frameRef.current)?.scrollBy({ top: data.deltaY });
       } else if (data.type === 'matches') {
         if (typeof data.count === 'number') onMatchesReported?.(data.count);
+        // When opening a collapsed quoted thread expanded the frame, apply the
+        // new iframe height synchronously on the DOM before scrolling so the
+        // container does not clamp scrollTop to the old collapsed height.
+        if (typeof data.height === 'number' && frameRef.current) {
+          const clamped = Math.min(Math.max(data.height, 40), 50000);
+          frameRef.current.style.height = `${clamped}px`;
+          setHeight((prev) => (Math.abs(prev - clamped) > 1 ? clamped : prev));
+        }
         // The bridge only reports a position when this body holds the active
         // occurrence; scroll the surrounding container to it — the sandboxed
         // iframe can't scroll the parent itself.

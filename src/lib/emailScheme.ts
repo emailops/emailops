@@ -48,9 +48,9 @@ export function planEmailScheme(html: string, appScheme: Scheme): EmailSchemePla
   const bodyBg = bodyBackgroundLuminance(html);
   // On a light or transparent canvas, white text inside a dark cell
   // (`<td style="background:#1e3a8a;color:#fff">`) is a self-contained CTA
-  // button or badge, not body copy. On a dark `<body>`, cells carrying a dark
-  // surface and light text ARE the email's body copy.
-  const textLums = declaredTextColors(html, bodyBg === null || bodyBg >= 0.5)
+  // button or badge, not body copy. Symmetrically, on a dark `<body>`, dark
+  // text inside a white promo card is self-contained on that card.
+  const textLums = declaredTextColors(html, bodyBg)
     .map(relativeLuminance)
     .filter((l): l is number => l !== null)
     .sort((a, b) => a - b);
@@ -66,7 +66,7 @@ export function planEmailScheme(html: string, appScheme: Scheme): EmailSchemePla
   // An explicit <body> background breaks ties (and overrides dark buttons or
   // light accent cards) when the body text agrees with it.
   if (bodyBg !== null) {
-    if (bodyBg >= 0.5 && (textLums.length === 0 || median(textLums) < 0.25)) {
+    if (bodyBg >= 0.5 && (textLums.length === 0 || median(textLums) < 0.5)) {
       return { canvas: 'dark', invert: true, darkRules: 'drop' };
     }
     if (bodyBg < 0.5 && textLums.length > 0 && median(textLums) >= 0.25) {
@@ -78,44 +78,65 @@ export function planEmailScheme(html: string, appScheme: Scheme): EmailSchemePla
 }
 
 const DARK_MEDIA_START = /@media[^{]*prefers-color-scheme\s*:\s*dark[^{]*\{/gi;
-const DARK_THEME_COLOR_DECL = /(?:^|[;\s{])(?:background(?:-color)?|color)\s*:\s*([^;}"']+)/gi;
+const DARK_THEME_COLOR_DECL = /(?:^|[;\s{])(?:background(?:-color)?|color)\s*:\s*([^;}]+)/gi;
 
-/** Extract brace-balanced bodies of every `@media (...prefers-color-scheme: dark...) { ... }` block. */
-function extractDarkMediaBlocks(css: string): string[] {
-  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const blocks: string[] = [];
+interface DarkMediaBlock {
+  start: number;
+  end: number;
+  body: string;
+}
+
+/** Extract brace-balanced spans of every `@media (...prefers-color-scheme: dark...) { ... }` block. */
+function extractDarkMediaBlocks(css: string): DarkMediaBlock[] {
+  const blocks: DarkMediaBlock[] = [];
   DARK_MEDIA_START.lastIndex = 0;
-  let match = DARK_MEDIA_START.exec(clean);
+  let match = DARK_MEDIA_START.exec(css);
   while (match !== null) {
-    const start = match.index + match[0].length;
+    const bodyStart = match.index + match[0].length;
     let depth = 1;
-    let i = start;
-    while (i < clean.length && depth > 0) {
-      const ch = clean[i];
+    let i = bodyStart;
+    while (i < css.length && depth > 0) {
+      const ch = css[i];
       if (ch === '{') depth++;
       else if (ch === '}') depth--;
       i++;
     }
-    blocks.push(clean.slice(start, depth === 0 ? i - 1 : i));
+    blocks.push({
+      start: match.index,
+      end: i,
+      body: css.slice(bodyStart, depth === 0 ? i - 1 : i),
+    });
     DARK_MEDIA_START.lastIndex = i;
-    match = DARK_MEDIA_START.exec(clean);
+    match = DARK_MEDIA_START.exec(css);
   }
   return blocks;
 }
 
+function rawStyleBlocks(html: string): string[] {
+  const withoutComments = html.replace(HTML_COMMENT_RE, '');
+  const out: string[] = [];
+  for (const m of withoutComments.matchAll(STYLE_BLOCK_RE)) {
+    out.push(m[1].replace(/\/\*[\s\S]*?\*\//g, ''));
+  }
+  return out;
+}
+
 /**
  * Whether the message ships genuine dark-mode colour/background styles under
- * `@media (prefers-color-scheme: dark)`. Tracking pixels (`content: url(...)`)
- * and logo swaps (`display: none/inline`) do not style the email for dark mode.
+ * `@media (prefers-color-scheme: dark)` inside `<style>` blocks (outside HTML
+ * comments). Tracking pixels (`content: url(...)`), `url(...)`-only rules and
+ * logo swaps (`display: none/inline`) do not style the email for dark mode.
  */
 export function hasDarkSchemeRules(html: string): boolean {
-  for (const block of extractDarkMediaBlocks(html)) {
-    DARK_THEME_COLOR_DECL.lastIndex = 0;
-    let decl = DARK_THEME_COLOR_DECL.exec(block);
-    while (decl !== null) {
-      const val = decl[1];
-      if (firstColorToken(val) !== null || /\bvar\(/i.test(val)) return true;
-      decl = DARK_THEME_COLOR_DECL.exec(block);
+  for (const css of rawStyleBlocks(html)) {
+    for (const block of extractDarkMediaBlocks(css)) {
+      DARK_THEME_COLOR_DECL.lastIndex = 0;
+      let decl = DARK_THEME_COLOR_DECL.exec(block.body);
+      while (decl !== null) {
+        const val = decl[1];
+        if (firstColorToken(val) !== null || /\bvar\(/i.test(val)) return true;
+        decl = DARK_THEME_COLOR_DECL.exec(block.body);
+      }
     }
   }
   return false;
@@ -123,7 +144,9 @@ export function hasDarkSchemeRules(html: string): boolean {
 
 const BGCOLOR_ATTR = /\bbgcolor\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 const BACKGROUND_DECL = /(?:^|[;\s{"'])background(?:-color)?\s*:\s*([^;}"']+)/gi;
-const TEXT_COLOR_DECL = /(?:^|[;\s{"'])color\s*:\s*([^;}"']+)/gi;
+const CSS_BACKGROUND_DECL = /(?:^|[;\s{])background(?:-color)?\s*:\s*([^;}]+)/gi;
+const CSS_TEXT_COLOR_DECL = /(?:^|[;\s{])color\s*:\s*([^;}]+)/gi;
+const CSS_BODY_RULE = /(?:^|[}\s,])(?:html|body)\s*\{([^}]*)\}/gi;
 const STYLE_ATTR = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
 const BODY_TEXT_ATTR = /\btext\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
 const FONT_COLOR_ATTR = /\bcolor\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
@@ -131,6 +154,7 @@ const HIDDEN_STYLE = /\bdisplay\s*:\s*none\b|\bopacity\s*:\s*0(?:\.0+)?(?:\s|;|$
 const STYLE_BLOCK_RE = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
 const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const START_TAG_RE = /<([a-z][a-z0-9-]*)\b([^>]*)>/gi;
+const CSS_URL_RE = /url\([^)]*\)/gi;
 const COLOR_TOKEN = /#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)|\b[a-z]+\b/gi;
 
 // Inline/interactive elements whose background is a button, badge or highlight
@@ -146,14 +170,20 @@ function stripStyleAndComments(html: string): string {
 
 function styleBlocksWithoutDarkMedia(html: string): string {
   const parts: string[] = [];
-  for (const m of html.matchAll(STYLE_BLOCK_RE)) {
-    let css = m[1].replace(/\/\*[\s\S]*?\*\//g, '');
-    // Strip `@media (...prefers-color-scheme: dark...) { ... }` blocks so a
-    // non-colour dark media block never affects light-mode surface inspection.
-    for (const block of extractDarkMediaBlocks(css)) {
-      css = css.replace(block, '');
+  for (const css of rawStyleBlocks(html)) {
+    const blocks = extractDarkMediaBlocks(css);
+    if (blocks.length === 0) {
+      parts.push(css);
+      continue;
     }
-    parts.push(css);
+    let out = '';
+    let cursor = 0;
+    for (const block of blocks) {
+      out += css.slice(cursor, block.start);
+      cursor = block.end;
+    }
+    out += css.slice(cursor);
+    parts.push(out);
   }
   return parts.join('\n');
 }
@@ -165,7 +195,7 @@ function extractInlineStyle(attrs: string): string {
 
 function backgroundColorsFromCss(css: string): string[] {
   const out: string[] = [];
-  for (const m of css.matchAll(BACKGROUND_DECL)) {
+  for (const m of css.matchAll(CSS_BACKGROUND_DECL)) {
     const token = firstColorToken(m[1]);
     if (token) out.push(token);
   }
@@ -174,7 +204,7 @@ function backgroundColorsFromCss(css: string): string[] {
 
 function textColorsFromCss(css: string): string[] {
   const out: string[] = [];
-  for (const m of css.matchAll(TEXT_COLOR_DECL)) {
+  for (const m of css.matchAll(CSS_TEXT_COLOR_DECL)) {
     const token = firstColorToken(m[1]);
     if (token) out.push(token);
   }
@@ -225,21 +255,34 @@ function tagOwnBackgroundLuminance(attrs: string, style: string): number | null 
   return null;
 }
 
-/** Luminance of the `<body>` tag's own declared background, or null when absent/transparent. */
+/** Luminance of the `<body>` (or CSS `body`/`html` rule) declared background, or null when absent/transparent. */
 function bodyBackgroundLuminance(html: string): number | null {
   const markup = stripStyleAndComments(html);
   const m = markup.match(/<body\b([^>]*)>/i);
-  if (!m) return null;
-  const attrs = m[1];
-  return tagOwnBackgroundLuminance(attrs, extractInlineStyle(attrs));
+  if (m) {
+    const attrs = m[1];
+    const inlineLum = tagOwnBackgroundLuminance(attrs, extractInlineStyle(attrs));
+    if (inlineLum !== null) return inlineLum;
+  }
+  const styles = styleBlocksWithoutDarkMedia(html);
+  if (styles) {
+    for (const rule of styles.matchAll(CSS_BODY_RULE)) {
+      for (const color of backgroundColorsFromCss(rule[1])) {
+        const lum = relativeLuminance(color);
+        if (lum !== null) return lum;
+      }
+    }
+  }
+  return null;
 }
 
 /**
  * Foreground body-text colours that sit on the page canvas (ignoring links,
- * buttons, hidden preheaders, and white text painted inside an element that
- * carries its own dark badge/button background).
+ * buttons, hidden preheaders, and self-contained contrasting accent cells).
  */
-function declaredTextColors(html: string, skipDarkOwnedCells: boolean): string[] {
+function declaredTextColors(html: string, bodyBg: number | null): string[] {
+  const skipDarkOwned = bodyBg === null || bodyBg >= 0.5;
+  const skipLightOwned = bodyBg !== null && bodyBg < 0.5;
   const inline: string[] = [];
   const markup = stripStyleAndComments(html);
   for (const m of markup.matchAll(START_TAG_RE)) {
@@ -248,9 +291,12 @@ function declaredTextColors(html: string, skipDarkOwnedCells: boolean): string[]
     const attrs = m[2];
     const style = extractInlineStyle(attrs);
     if (style && HIDDEN_STYLE.test(style)) continue;
-    if (skipDarkOwnedCells && tag !== 'body') {
+    if (tag !== 'body') {
       const ownBg = tagOwnBackgroundLuminance(attrs, style);
-      if (ownBg !== null && ownBg < 0.5) continue;
+      if (ownBg !== null) {
+        if (skipDarkOwned && ownBg < 0.5) continue;
+        if (skipLightOwned && ownBg >= 0.5) continue;
+      }
     }
     if (style) inline.push(...textColorsFromCss(style));
     if (tag === 'body') {
@@ -267,7 +313,10 @@ function declaredTextColors(html: string, skipDarkOwnedCells: boolean): string[]
 }
 
 function firstColorToken(value: string): string | null {
-  for (const m of value.matchAll(COLOR_TOKEN)) {
+  // Strip `url(...)` before scanning so path segments like `/black-friday/` or
+  // `/white-logo.png` never match named colours.
+  const withoutUrls = value.replace(CSS_URL_RE, ' ');
+  for (const m of withoutUrls.matchAll(COLOR_TOKEN)) {
     const token = m[0];
     if (token.startsWith('#') || /^(rgb|hsl)a?\(/i.test(token)) return token;
     if (NAMED_COLORS[token.toLowerCase()] !== undefined) return token;

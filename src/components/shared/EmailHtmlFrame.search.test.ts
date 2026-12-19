@@ -97,7 +97,7 @@ describe('EmailHtmlFrame bridge occurrence reporting', () => {
     expect(msg?.activeTop).toBeNull();
   });
 
-  it('opens a collapsed quoted thread when the active search match sits inside it', () => {
+  it('opens a collapsed quoted thread and includes the expanded height in the matches message', () => {
     document.body.innerHTML =
       '<p>Reply body</p>' +
       '<details class="eo-quoted-thread"><summary class="eo-quoted-toggle">···</summary>' +
@@ -105,9 +105,12 @@ describe('EmailHtmlFrame bridge occurrence reporting', () => {
     const details = document.querySelector('details.eo-quoted-thread') as HTMLDetailsElement;
     expect(details.open).toBe(false);
 
+    const spy = vi.spyOn(window, 'postMessage');
     postHighlight('keyword', 0);
     expect(details.open).toBe(true);
     expect(marks()).toHaveLength(1);
+    const msg = lastMatchesMessage(spy.mock.calls) as (MatchesMessage & { height?: number }) | null;
+    expect(typeof msg?.height).toBe('number');
   });
 
   it('never wraps matches inside the quoted-thread summary toggle pill', () => {
