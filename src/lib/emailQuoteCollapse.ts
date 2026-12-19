@@ -28,11 +28,14 @@ export interface CollapseQuotesResult {
 const EXPLICIT_QUOTE_SELECTOR = [
   '.gmail_quote',
   '.gmail_quote_container',
+  '.ecxgmail_quote',
   '.protonmail_quote',
   '.yahoo_quoted',
   '#appendonsend',
   '#divRplyFwdMsg',
   '#OLK_SRC_BODY_SECTION',
+  '#stopSpelling',
+  '#htc_header',
   '.zmail_extra',
   '#isReplyContent',
   'blockquote[type="cite"]',
@@ -271,10 +274,26 @@ function siblingSpan(start: Node, end: Node | null): Node[] {
 // inserting one there triggers foster-parenting when the iframe parses srcDoc.
 const DISALLOWED_DETAILS_PARENTS = new Set(['TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'COLGROUP', 'UL', 'OL', 'DL']);
 
-function tryWrapRange(root: DocumentFragment, nodes: Node[], options: CollapseQuotesOptions): boolean {
+interface WrapCandidate {
+  nodes: Node[];
+  /** Optional explicit insertion point (`insertBefore(details, before)` inside `parent`).
+   *  Used when a header marker (`#htc_header`) sits inside an inline wrapper `<span>`
+   *  whose following siblings carry the quoted message body. */
+  insertParent?: Node;
+  insertBefore?: Node | null;
+}
+
+function tryWrapRange(
+  root: DocumentFragment,
+  candidate: Node[] | WrapCandidate,
+  options: CollapseQuotesOptions,
+): boolean {
+  const { nodes, insertParent, insertBefore } = Array.isArray(candidate)
+    ? { nodes: candidate, insertParent: undefined, insertBefore: undefined }
+    : candidate;
   if (nodes.length === 0) return false;
   const first = nodes[0];
-  const parent = first.parentNode;
+  const parent = insertParent ?? first.parentNode;
   if (!parent) return false;
   if (parent.nodeType === Node.ELEMENT_NODE && DISALLOWED_DETAILS_PARENTS.has((parent as Element).tagName)) {
     return false;
@@ -286,7 +305,7 @@ function tryWrapRange(root: DocumentFragment, nodes: Node[], options: CollapseQu
   if (!options.inThread && isForwardedHeader(combinedText)) return false;
 
   const { details, body } = buildDetails(options.toggleLabel);
-  parent.insertBefore(details, first);
+  parent.insertBefore(details, insertParent ? (insertBefore ?? null) : first);
   for (const node of nodes) {
     body.appendChild(node);
   }
@@ -393,8 +412,8 @@ function includePrecedingAttribution(target: Element): Node[] {
   return [target];
 }
 
-function findExplicitQuoteCandidates(root: DocumentFragment, inThread: boolean): Node[][] {
-  const results: Node[][] = [];
+function findExplicitQuoteCandidates(root: DocumentFragment, inThread: boolean): WrapCandidate[] {
+  const results: WrapCandidate[] = [];
   const matches = Array.from(root.querySelectorAll(EXPLICIT_QUOTE_SELECTOR));
   // Only consider outermost explicit quote containers: if an outer
   // `.gmail_quote` cannot be collapsed (e.g. quote-only message with no own
@@ -402,29 +421,62 @@ function findExplicitQuoteCandidates(root: DocumentFragment, inThread: boolean):
   const outermost = matches.filter((m) => !matches.some((other) => other !== m && other.contains(m)));
   for (const match of outermost) {
     const id = match.id;
-    if (id === 'appendonsend' || id === 'divRplyFwdMsg') {
-      // Outlook uses #appendonsend / #divRplyFwdMsg for both replies and forwards.
+    if (id === 'appendonsend' || id === 'divRplyFwdMsg' || id === 'stopSpelling') {
+      // Outlook / Hotmail use these dividers for both replies and forwards.
       if (!inThread) continue;
-      results.push(siblingSpan(match, null));
+      results.push({ nodes: siblingSpan(match, null) });
+      continue;
+    }
+
+    if (id === 'htc_header') {
+      if (!inThread) continue;
+      const inOwnParent = siblingSpan(match, null);
+      const hasBodyInOwnParent = inOwnParent.slice(1).some((n) => !isEmptyOrBreak(n));
+      const wrapper = match.parentElement;
+      if (!hasBodyInOwnParent && wrapper && wrapper.tagName === 'SPAN' && wrapper.parentNode && wrapper.nextSibling) {
+        const trailing = siblingSpan(wrapper.nextSibling, null);
+        results.push({
+          nodes: [...inOwnParent, ...trailing],
+          insertParent: wrapper.parentNode,
+          insertBefore: wrapper.nextSibling,
+        });
+      } else {
+        results.push({ nodes: inOwnParent });
+      }
       continue;
     }
 
     if (match.classList.contains('moz-cite-prefix')) {
       const next = nextNonEmptySibling(match);
       if (next && next.tagName === 'BLOCKQUOTE') {
-        results.push(siblingSpan(match, next));
+        results.push({ nodes: siblingSpan(match, next) });
       } else {
-        results.push(siblingSpan(match, null));
+        results.push({ nodes: siblingSpan(match, null) });
       }
       continue;
     }
 
     if (match.tagName === 'BLOCKQUOTE') {
-      results.push(includePrecedingAttribution(match));
+      results.push({ nodes: includePrecedingAttribution(match) });
       continue;
     }
 
-    results.push([match]);
+    // Gmail wraps `.gmail_quote` inside `<div class="gmail_extra"><br><br>...</div>`;
+    // when `.gmail_extra` holds nothing else, collapse the wrapper itself so the
+    // blank `<br><br>` padding does not float above the `···` pill.
+    const extraParent = match.parentElement;
+    if (
+      extraParent &&
+      (extraParent.classList.contains('gmail_extra') || extraParent.classList.contains('ecxgmail_extra'))
+    ) {
+      const nonEmptySiblings = Array.from(extraParent.childNodes).filter((n) => !isEmptyOrBreak(n));
+      if (nonEmptySiblings.length === 1 && nonEmptySiblings[0] === match) {
+        results.push({ nodes: [extraParent] });
+        continue;
+      }
+    }
+
+    results.push({ nodes: [match] });
   }
   return results;
 }

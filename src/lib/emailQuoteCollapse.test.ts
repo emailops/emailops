@@ -323,6 +323,60 @@ describe('collapseQuotedThreadHtml', () => {
     );
   });
 
+  it('absorbs empty leading <br> padding inside .gmail_extra so the toggle pill sits tight under the reply', () => {
+    const gmailExtra =
+      '<div dir="ltr">Sounds good!<br></div>' +
+      '<div class="gmail_extra"><br><br>' +
+      '<div class="gmail_quote">On Mon, Jan 5, 2026, Ana wrote:<blockquote class="gmail_quote">Earlier</blockquote></div>' +
+      '<br></div>';
+
+    const res = collapseQuotedThreadHtml(gmailExtra, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details).not.toBeNull();
+    // No stray empty .gmail_extra wrapper with <br><br> left outside <details>.
+    expect(doc.querySelector('.gmail_extra')?.closest('details.eo-quoted-thread')).toBe(details);
+  });
+
+  it('collapses Hotmail/Outlook.com #stopSpelling and .ecxgmail_quote replies in a thread', () => {
+    const hotmail =
+      '<div dir="ltr"><div>Thanks for the update!</div><br>' +
+      '<div><div id="SkyDrivePlaceholder"></div><hr id="stopSpelling">' +
+      'Date: Mon, 5 Jan 2026<br>Subject: Re: Plan<br>From: ana@example.com<br>To: bob@example.com<br><br>' +
+      '<div dir="ltr">Previous Hotmail message.</div>' +
+      '<div class="ecxgmail_extra"><div class="ecxgmail_quote">Older Gmail quote</div></div>' +
+      '</div></div>';
+
+    const res = collapseQuotedThreadHtml(hotmail, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details?.textContent).toContain('Previous Hotmail message.');
+    expect(details?.textContent).toContain('Older Gmail quote');
+    const own = doc.body.cloneNode(true) as HTMLElement;
+    own.querySelector('details.eo-quoted-thread')?.remove();
+    expect(own.textContent?.trim()).toBe('Thanks for the update!');
+  });
+
+  it('collapses HTC Mail #htc_header together with quoted siblings following its wrapper span', () => {
+    const htc =
+      '<span style="font-family: Arial">Looks good to me.<br><br>' +
+      '<div id="htc_header">----- Original Message -----<br>De: Ana<br>Para: Bob<br>Asunto: Plan<br>Fecha: 5 Jan 2026</div>' +
+      '</span><br>' +
+      '<div dir="ltr">Previous message body.</div>';
+
+    const res = collapseQuotedThreadHtml(htc, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details?.textContent).toContain('De: Ana');
+    expect(details?.textContent).toContain('Previous message body.');
+    const own = doc.body.cloneNode(true) as HTMLElement;
+    own.querySelector('details.eo-quoted-thread')?.remove();
+    expect(own.textContent?.trim()).toBe('Looks good to me.');
+  });
+
   it('is idempotent when called on HTML that already has a collapsed quote', () => {
     const html = '<p>Reply</p><div class="gmail_quote"><blockquote>Old</blockquote></div>';
     const first = collapseQuotedThreadHtml(html, { inThread: true, toggleLabel: LABEL });
