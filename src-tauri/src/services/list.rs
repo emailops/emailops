@@ -603,7 +603,7 @@ mod tests {
         };
 
         seed("exact_subj", "t1", "Viaje a Toledo", "Vuelos confirmados", 100);
-        seed("exact_body", "t2", "Vacaciones", "Orgatoledondo el viaje a Toledo", 200);
+        seed("exact_body", "t2", "Vacaciones", "Organizando el viaje a Toledo", 200);
         seed(
             "scattered",
             "t3",

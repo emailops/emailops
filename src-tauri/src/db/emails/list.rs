@@ -1158,7 +1158,8 @@ mod tests {
                 },
             ),
             ("common word", words("informe")),
-            ("multi-word ranked", words("word7 a informe")),
+            ("common phrase ranked", words("word1 informe")),
+            ("common near ranked", words("informe word1")),
             (
                 "sender name",
                 ListPlan {
@@ -1287,11 +1288,10 @@ mod tests {
             "Ada",
             "ada@empresa.example",
             "Vacaciones julio",
-            "Estamos orgatoledondo el viaje a Toledo para este verano",
+            "Estamos organizando el viaje a Toledo para este verano",
             300,
         );
-        // All substantive words in subject, different order, without connector "a" (Tier 2).
-        // Sender is "Luis" (no `a*` token anywhere in the row) to prove connector relaxation.
+        // All multi-char words in subject, different order (Tier 2)
         insert_search_email(
             &db,
             "subj_all_words",
@@ -1300,10 +1300,10 @@ mod tests {
             "Luis",
             "luis@empresa.example",
             "Toledo - plan de viaje",
-            "Horarios del hotel",
+            "Llegamos a las 10 al hotel",
             400,
         );
-        // Substantive words near each other in body, without connector "a" (Tier 1).
+        // Multi-char words near each other in body (Tier 1)
         insert_search_email(
             &db,
             "body_near",
@@ -1312,7 +1312,7 @@ mod tests {
             "Luis",
             "luis@empresa.example",
             "Escapada",
-            "Nuestro viaje en tren directo con destino Toledo fue genial",
+            "Nuestro viaje en tren directo a Toledo fue genial",
             500,
         );
         // Newest: scattered words far apart in a long body (Tier 0)
@@ -1397,7 +1397,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_word_search_with_negation_and_operator_still_ranks() {
+    fn multi_word_search_with_negation_and_from_filter_still_ranks() {
         let db = Database::new_for_testing().unwrap();
         insert_search_email(
             &db,
@@ -1443,32 +1443,57 @@ mod tests {
     }
 
     #[test]
-    fn single_char_non_connector_matches_exact_token_not_prefix() {
+    fn live_typing_partial_last_word_keeps_matching_and_ranking_exact_phrase_first() {
         let db = Database::new_for_testing().unwrap();
         insert_search_email(
             &db,
-            "exact_b",
+            "exact_prefix",
             "acc",
             "t1",
-            "Ada",
-            "ada@empresa.example",
-            "Plan B",
-            "Fallback strategy",
+            "Luis",
+            "l@e.example",
+            "Viaje a Toledo",
+            "Vuelos confirmados",
             100,
         );
         insert_search_email(
             &db,
-            "budget",
+            "scattered_prefix",
             "acc",
             "t2",
-            "Ada",
-            "ada@empresa.example",
-            "Plan budget",
-            "Q4 numbers",
+            "Luis",
+            "l@e.example",
+            "Oferta de viaje",
+            "Reserva ahora tu viaje con descuento especial en hoteles seleccionados de toda Europa",
+            500,
+        );
+        insert_search_email(
+            &db,
+            "year_match",
+            "acc",
+            "t3",
+            "Luis",
+            "l@e.example",
+            "Factura 2026",
+            "Resumen mensual",
             200,
         );
+        insert_search_email(
+            &db,
+            "vit_c_only",
+            "acc",
+            "t4",
+            "Luis",
+            "l@e.example",
+            "Vitamina C",
+            "Suplemento diario",
+            300,
+        );
 
-        assert_eq!(page(&db, &words("plan b")), ["exact_b"]);
+        assert_eq!(page(&db, &words("viaje a t")), ["exact_prefix", "scattered_prefix"]);
+        assert_eq!(page(&db, &words("factura 2")), ["year_match"]);
+        // Every typed word stays required: "vitamina a" must not match a row with no `a*` token.
+        assert!(page(&db, &words("vitamina a")).is_empty());
     }
 
     #[test]
@@ -1602,7 +1627,7 @@ mod tests {
             "Luis",
             "l@e.example",
             "Toledo plan viaje",
-            "Notas",
+            "Salimos a las 9",
             400,
         );
         insert_search_email(
@@ -1613,7 +1638,7 @@ mod tests {
             "Luis",
             "l@e.example",
             "Planes",
-            "Nuestro viaje en tren rumbo Toledo",
+            "Nuestro viaje en tren rumbo a Toledo",
             500,
         );
         insert_search_email(

@@ -479,9 +479,11 @@ pub struct SmartFilterSuggestion {
 pub struct FilteredEmailsResult {
     pub emails: Vec<Email>,
     pub total_count: i32,
-    /// Email id → timestamp of the newest email in its thread. A row is the
-    /// thread's newest MATCHING email, but the list sorts and dates threads by
-    /// their latest activity, matching or not.
+    /// Email id → timestamp of the newest email in its thread. On chronological
+    /// lists the row is the thread's newest matching email; on ranked text
+    /// searches it is the thread's highest-ranking matching email (ties broken
+    /// newest first), while dates and within-tier ordering still follow the
+    /// thread's latest activity.
     #[serde(default)]
     pub thread_latest_at: std::collections::HashMap<String, i64>,
     /// Email id → match-quality tier for ranked text searches. Empty for

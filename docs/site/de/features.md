@@ -449,6 +449,13 @@ Nebeneinanderstehende Wörter müssen alle vorkommen und werden vor `OR` gruppie
 quittung märz` heißt Rechnung, oder Quittung und März. Operatoren werden großgeschrieben; ein
 kleingeschriebenes „or“ ist ein normales Wort.
 
+<!-- claim:feat-search-4 -->
+Bei Suchen mit mehreren Wörtern oder einer Wortfolge in Anführungszeichen werden Ergebnisse
+zuerst nach Trefferqualität sortiert — genaue Wortfolge in Betreff oder Absender, genaue
+Wortfolge im Text, alle Wörter in Betreff oder Absender, eng beieinanderstehende Wörter und
+schließlich verstreute Treffer — innerhalb jeder Stufe mit den neuesten Unterhaltungen zuerst.
+Filter, Einzelwortsuchen und `OR`-Abfragen bleiben nach Datum sortiert.
+
 ## Junk und Massen-E-Mails {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
