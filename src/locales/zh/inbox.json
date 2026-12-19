@@ -168,7 +168,8 @@
     "messageCount_other": "{{count}} 封",
     "messageCount_many": "{{count}} 封",
     "replyAllThreadTitle": "全部回复：对话中的所有人",
-    "forwardThreadTitle": "转发整个会话"
+    "forwardThreadTitle": "转发整个会话",
+    "toggleQuotedThread": "显示折叠的引用内容"
   },
   "compose": {
     "open": "写邮件",

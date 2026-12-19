@@ -96,4 +96,41 @@ describe('EmailHtmlFrame bridge occurrence reporting', () => {
     expect(msg?.count).toBe(3);
     expect(msg?.activeTop).toBeNull();
   });
+
+  it('opens a collapsed quoted thread when the active search match sits inside it', () => {
+    document.body.innerHTML =
+      '<p>Reply body</p>' +
+      '<details class="eo-quoted-thread"><summary class="eo-quoted-toggle">···</summary>' +
+      '<div class="eo-quoted-body"><p>secret keyword here</p></div></details>';
+    const details = document.querySelector('details.eo-quoted-thread') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+
+    postHighlight('keyword', 0);
+    expect(details.open).toBe(true);
+    expect(marks()).toHaveLength(1);
+  });
+
+  it('never wraps matches inside the quoted-thread summary toggle pill', () => {
+    document.body.innerHTML =
+      '<p>Reply···body</p>' +
+      '<details class="eo-quoted-thread"><summary class="eo-quoted-toggle">···</summary>' +
+      '<div class="eo-quoted-body"><p>Old</p></div></details>';
+    postHighlight('···', 0);
+    expect(marks()).toHaveLength(1);
+    expect(document.querySelector('summary mark')).toBeNull();
+  });
+
+  it('re-posts height when a collapsed quoted thread is toggled', () => {
+    document.body.innerHTML =
+      '<p>Reply</p>' +
+      '<details class="eo-quoted-thread"><summary class="eo-quoted-toggle">···</summary>' +
+      '<div class="eo-quoted-body"><p>Old</p></div></details>';
+    const details = document.querySelector('details.eo-quoted-thread') as HTMLDetailsElement;
+    const spy = vi.spyOn(window, 'postMessage');
+    details.dispatchEvent(new Event('toggle'));
+    const heightCalls = spy.mock.calls.filter(
+      (c) => (c[0] as { __emailFrame?: boolean; type?: string })?.type === 'height',
+    );
+    expect(heightCalls.length).toBeGreaterThan(0);
+  });
 });

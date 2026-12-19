@@ -108,4 +108,86 @@ describe('planEmailScheme', () => {
   it('treats unreadable background values as absent', () => {
     expect(planEmailScheme('<td style="background: url(a.png)">x</td>', 'dark').invert).toBe(true);
   });
+
+  it('adapts a transparent-canvas newsletter with dark text and a dark CTA button', () => {
+    // Reproduces the newsletter layout that paints no page background, styles
+    // its copy in dark grey, and has a single dark CTA button. Without
+    // checking text colour and container surfaces, the lone button tricked the
+    // planner into leaving dark grey text un-inverted over the dark canvas.
+    const newsletter =
+      '<body style="font-kerning: auto">' +
+      '<h1 style="color: rgb(54, 55, 55)">Title</h1>' +
+      '<p style="color: rgb(54, 55, 55)">First paragraph.</p>' +
+      '<p style="color: rgb(119, 119, 119)">Secondary note.</p>' +
+      '<div style="background-color: transparent">' +
+      '<a style="background-color: #2f00e4; color: #ffffff">Subscribe</a>' +
+      '</div></body>';
+    expect(planEmailScheme(newsletter, 'dark')).toEqual({ canvas: 'dark', invert: true, darkRules: 'drop' });
+  });
+
+  it('adapts a plain message whose only coloured element is a dark button', () => {
+    const plainWithButton =
+      '<p>Please confirm your email address.</p>' + '<a style="background-color: #0b57d0; color: #ffffff">Confirm</a>';
+    expect(planEmailScheme(plainWithButton, 'dark')).toEqual({ canvas: 'dark', invert: true, darkRules: 'drop' });
+  });
+
+  it('adapts a light body even when multiple dark buttons or badges outnumber it', () => {
+    const lightBodyDarkButtons =
+      '<body style="background-color: #f0f5f9">' +
+      '<p style="color: #222222">Update</p>' +
+      '<table><tr><td style="background-color: #1e3a8a; color: #fff">Action 1</td></tr>' +
+      '<tr><td style="background-color: #1e3a8a; color: #fff">Action 2</td></tr>' +
+      '<tr><td style="background-color: #111827; color: #fff">Action 3</td></tr></table></body>';
+    expect(planEmailScheme(lightBodyDarkButtons, 'dark')).toEqual({ canvas: 'dark', invert: true, darkRules: 'drop' });
+  });
+
+  it('adapts a light body with default text and multiple dark table-cell buttons', () => {
+    const lightBodyDefaultText =
+      '<body bgcolor="#ffffff">' +
+      '<p>Choose an option below.</p>' +
+      '<table><tr><td bgcolor="#0b57d0"><a style="color:#fff">Accept</a></td>' +
+      '<td bgcolor="#374151"><a style="color:#fff">Decline</a></td></tr></table></body>';
+    expect(planEmailScheme(lightBodyDefaultText, 'dark')).toEqual({ canvas: 'dark', invert: true, darkRules: 'drop' });
+  });
+
+  it('ignores a dark-scheme media rule that only loads a tracking pixel or swaps a logo', () => {
+    const pixelOnly =
+      '<style>@media (prefers-color-scheme: dark) { #t::before { content: url("https://example.com/px"); } }</style>' +
+      '<p style="color: #222222">Newsletter body</p>';
+    expect(hasDarkSchemeRules(pixelOnly)).toBe(false);
+    expect(planEmailScheme(pixelOnly, 'dark')).toEqual({ canvas: 'dark', invert: true, darkRules: 'drop' });
+
+    const logoSwapOnly =
+      '<style>@media (prefers-color-scheme: dark) { .dark-logo { display: inline !important; } .light-logo { display: none !important; } }</style>' +
+      '<p style="color: #333333">Newsletter body</p>';
+    expect(hasDarkSchemeRules(logoSwapOnly)).toBe(false);
+    expect(planEmailScheme(logoSwapOnly, 'dark')).toEqual({ canvas: 'dark', invert: true, darkRules: 'drop' });
+  });
+
+  it('keeps a genuinely dark design un-inverted even when it has a hidden dark preheader', () => {
+    const darkWithPreheader =
+      '<body style="background-color: #0c0c0c">' +
+      '<div style="display: none; color: #333333">Hidden preview</div>' +
+      '<table style="background: #141414"><tr><td style="color: #eeeeee">Hello</td></tr>' +
+      '<tr><td style="color: #d1d5db">World</td></tr></table></body>';
+    expect(planEmailScheme(darkWithPreheader, 'dark')).toEqual({ canvas: 'dark', invert: false, darkRules: 'drop' });
+  });
+
+  it('keeps a genuinely dark design un-inverted when it declares no text colour', () => {
+    const darkNoText =
+      '<body bgcolor="#0b0b0b"><table style="background: #111111"><tr><td>Hello</td></tr></table></body>';
+    expect(planEmailScheme(darkNoText, 'dark')).toEqual({ canvas: 'dark', invert: false, darkRules: 'drop' });
+  });
+
+  it('keeps a dark body with light and muted-grey copy un-inverted when light accent cards tie the background count', () => {
+    const darkBodyLightCards =
+      '<body style="background-color: #0c0c0c">' +
+      '<table style="background: #1c1c1c"><tr>' +
+      '<td style="color: #f0f0f0"><span style="color: #999999">Meta</span><span style="color: #999999">Date</span></td>' +
+      '</tr></table>' +
+      '<div style="background-color: #f9fafb; color: #111111">Card 1</div>' +
+      '<div style="background-color: #ffffff; color: #111111">Card 2</div>' +
+      '</body>';
+    expect(planEmailScheme(darkBodyLightCards, 'dark')).toEqual({ canvas: 'dark', invert: false, darkRules: 'drop' });
+  });
 });

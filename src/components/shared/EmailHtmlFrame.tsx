@@ -191,6 +191,10 @@ export const BRIDGE_SCRIPT = String.raw`
       if (!img.complete) img.addEventListener('load', postHeight);
       img.addEventListener('error', postHeight);
     });
+    document.addEventListener('toggle', function(e){
+      var t = e.target;
+      if (t && t.tagName === 'DETAILS') postHeight();
+    }, true);
     document.addEventListener('click', function(e){
       var t = e.target;
       var link = t && t.closest ? t.closest('a, area') : null;
@@ -212,6 +216,8 @@ export const BRIDGE_SCRIPT = String.raw`
         var activeTop = null;
         if (activeIndex >= 0 && activeIndex < marks.length){
           var active = marks[activeIndex];
+          var quoted = active.closest ? active.closest('details.eo-quoted-thread') : null;
+          if (quoted && !quoted.open) quoted.open = true;
           active.setAttribute('data-email-search-active', '1');
           active.style.backgroundColor = '#f59e0b';
           activeTop = active.getBoundingClientRect().top;
@@ -241,7 +247,7 @@ export const BRIDGE_SCRIPT = String.raw`
         var p = n.parentElement;
         if (!p) return NodeFilter.FILTER_REJECT;
         var t = p.tagName;
-        if (t === 'SCRIPT' || t === 'STYLE' || t === 'MARK') return NodeFilter.FILTER_REJECT;
+        if (t === 'SCRIPT' || t === 'STYLE' || t === 'MARK' || t === 'SUMMARY') return NodeFilter.FILTER_REJECT;
         if (!n.nodeValue || n.nodeValue.toLowerCase().indexOf(ql) === -1) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
@@ -320,6 +326,36 @@ export const FRAME_BASE_CSS = `
     margin: 0.5rem 0;
   }
   pre { white-space: pre-wrap; word-break: break-word; }
+  details.eo-quoted-thread { margin-top: 10px; }
+  details.eo-quoted-thread > summary.eo-quoted-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    width: 28px;
+    height: 16px;
+    padding: 0;
+    border-radius: 9999px;
+    border: 1px solid #d1d5db;
+    background: #f3f4f6;
+    color: #4b5563;
+    font-size: 14px;
+    line-height: 1;
+    letter-spacing: 1px;
+    font-weight: 700;
+  }
+  details.eo-quoted-thread > summary.eo-quoted-toggle::-webkit-details-marker { display: none; }
+  details.eo-quoted-thread > summary.eo-quoted-toggle:hover {
+    background: #e5e7eb;
+    color: #1f2937;
+  }
+  details.eo-quoted-thread > summary.eo-quoted-toggle:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+  details.eo-quoted-thread[open] > summary.eo-quoted-toggle { margin-bottom: 8px; }
 `;
 
 /**
@@ -360,6 +396,15 @@ export function frameSchemeCss(plan: EmailSchemePlan): string {
   body { color: #e5e7eb; }
   a { color: #60a5fa; }
   blockquote { color: #9ca3af; border-left-color: #374151; }
+  details.eo-quoted-thread > summary.eo-quoted-toggle {
+    background: #1f2937;
+    border-color: #374151;
+    color: #9ca3af;
+  }
+  details.eo-quoted-thread > summary.eo-quoted-toggle:hover {
+    background: #374151;
+    color: #e5e7eb;
+  }
 `;
 }
 

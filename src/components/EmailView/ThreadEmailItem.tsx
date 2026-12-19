@@ -23,6 +23,8 @@ export interface ThreadEmailItemProps {
   /** Open, its header not a collapse toggle: the latest message, or every
    *  message in the own-first view. */
   pinnedOpen: boolean;
+  /** Whether the conversation has more than one message. */
+  inThread?: boolean;
   isFocused?: boolean;
   isSearchMatch?: boolean;
   highlightQuery: string | null;
@@ -41,6 +43,7 @@ export function ThreadEmailItem({
   email,
   isExpanded,
   pinnedOpen,
+  inThread = false,
   isFocused,
   isSearchMatch,
   highlightQuery,
@@ -230,6 +233,8 @@ export function ThreadEmailItem({
                 onMatchesReported={onSearchMatches ? handleMatchesReported : undefined}
                 accountId={email.accountId}
                 senderEmail={email.senderEmail}
+                collapseQuoted
+                inThread={inThread}
               />
             )}
           </>

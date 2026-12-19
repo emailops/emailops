@@ -1,0 +1,278 @@
+import { describe, expect, it } from 'vitest';
+import { collapseQuotedThreadHtml } from './emailQuoteCollapse';
+
+const LABEL = 'Show trimmed content';
+
+function parse(html: string): Document {
+  return new DOMParser().parseFromString(html, 'text/html');
+}
+
+describe('collapseQuotedThreadHtml', () => {
+  it('returns plain emails without quoted threads unchanged', () => {
+    const html = '<p>Hi team,</p><p>See you tomorrow at 10.</p>';
+    const res = collapseQuotedThreadHtml(html, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(false);
+    expect(res.html).toBe(html);
+  });
+
+  it('handles empty and whitespace-only input safely', () => {
+    for (const input of ['', '   ', '<div><br></div>']) {
+      const res = collapseQuotedThreadHtml(input, { inThread: true, toggleLabel: LABEL });
+      expect(res.hasCollapsedQuotes).toBe(false);
+      expect(res.html).toBe(input);
+    }
+  });
+
+  it('collapses Gmail .gmail_quote containers behind a single toggle pill', () => {
+    const html =
+      '<div dir="ltr">Sounds good, let us do Thursday.</div>' +
+      '<div class="gmail_quote gmail_quote_container">' +
+      '<div dir="ltr" class="gmail_attr">On Mon, Jan 5, 2026 at 9:00 AM, Ana &lt;ana@example.com&gt; wrote:<br></div>' +
+      '<blockquote class="gmail_quote">Can we move the call?' +
+      '<div class="gmail_quote"><blockquote class="gmail_quote">Earlier note.</blockquote></div>' +
+      '</blockquote></div>';
+
+    const res = collapseQuotedThreadHtml(html, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+
+    const doc = parse(res.html);
+    const details = doc.querySelectorAll('details.eo-quoted-thread');
+    expect(details).toHaveLength(1);
+    expect(details[0].hasAttribute('open')).toBe(false);
+
+    const summary = details[0].querySelector('summary.eo-quoted-toggle');
+    expect(summary?.getAttribute('aria-label')).toBe(LABEL);
+    expect(summary?.getAttribute('title')).toBe(LABEL);
+    expect(doc.body.textContent).toContain('Sounds good, let us do Thursday.');
+    expect(details[0].textContent).toContain('Can we move the call?');
+    expect(details[0].textContent).toContain('Earlier note.');
+  });
+
+  it('collapses ProtonMail and Yahoo quote containers', () => {
+    const proton =
+      '<div>Thanks!</div>' +
+      '<div class="protonmail_quote">On Tue, Jan 6, Bob wrote:<blockquote class="protonmail_quote">Original text</blockquote></div>';
+    const protonRes = collapseQuotedThreadHtml(proton, { inThread: true, toggleLabel: LABEL });
+    expect(protonRes.hasCollapsedQuotes).toBe(true);
+    const protonDoc = parse(protonRes.html);
+    expect(protonDoc.querySelectorAll('details.eo-quoted-thread')).toHaveLength(1);
+    expect(protonDoc.querySelector('details.eo-quoted-thread')?.textContent).toContain('Original text');
+
+    const yahoo = '<p>Got it.</p><div class="yahoo_quoted"><p>Previous email</p></div>';
+    const yahooRes = collapseQuotedThreadHtml(yahoo, { inThread: true, toggleLabel: LABEL });
+    expect(yahooRes.hasCollapsedQuotes).toBe(true);
+    expect(parse(yahooRes.html).querySelector('details.eo-quoted-thread')?.textContent).toContain('Previous email');
+  });
+
+  it('collapses Apple Mail and Thunderbird blockquote[type="cite"] together with its attribution line', () => {
+    const apple =
+      '<div>Looks great to me.</div>' +
+      '<div><br></div>' +
+      '<div>On 6 Jan 2026, at 14:20, Sam &lt;sam@example.com&gt; wrote:</div>' +
+      '<blockquote type="cite"><p>Please review the attached draft.</p></blockquote>';
+
+    const res = collapseQuotedThreadHtml(apple, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details).not.toBeNull();
+    expect(details?.textContent).toContain('On 6 Jan 2026');
+    expect(details?.textContent).toContain('Please review the attached draft.');
+    // Own reply remains outside <details>
+    const ownClone = doc.body.cloneNode(true) as HTMLElement;
+    ownClone.querySelector('details.eo-quoted-thread')?.remove();
+    expect(ownClone.textContent).toContain('Looks great to me.');
+    expect(ownClone.textContent).not.toContain('On 6 Jan 2026');
+  });
+
+  it('collapses Thunderbird .moz-cite-prefix and its following blockquote together', () => {
+    const tb =
+      '<p>Agreed.</p>' +
+      '<div class="moz-cite-prefix">On 2026-01-06 10:00, Pat wrote:</div>' +
+      '<blockquote type="cite"><p>Should we ship Friday?</p></blockquote>';
+    const res = collapseQuotedThreadHtml(tb, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details?.textContent).toContain('Pat wrote:');
+    expect(details?.textContent).toContain('Should we ship Friday?');
+  });
+
+  it('collapses Outlook #appendonsend and #divRplyFwdMsg together with all following sibling paragraphs', () => {
+    const outlookWeb =
+      '<div><p>I will take care of it today.</p></div>' +
+      '<div id="appendonsend"></div>' +
+      '<hr>' +
+      '<div id="divRplyFwdMsg"><p><b>From:</b> Alex<br><b>Sent:</b> Monday<br><b>To:</b> Pat<br><b>Subject:</b> Re: Plan</p></div>' +
+      '<div><p>Could you send the updated numbers?</p></div>';
+
+    const res = collapseQuotedThreadHtml(outlookWeb, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details?.textContent).toContain('From:');
+    expect(details?.textContent).toContain('Could you send the updated numbers?');
+    const own = doc.body.cloneNode(true) as HTMLElement;
+    own.querySelector('details.eo-quoted-thread')?.remove();
+    expect(own.textContent?.trim()).toBe('I will take care of it today.');
+  });
+
+  it('collapses Outlook WordSection1 border-top header divider and all following quoted siblings (EN and ES)', () => {
+    const outlookEs =
+      '<div class="WordSection1">' +
+      '<p class="MsoNormal">Perfecto, lo reviso mañana.</p>' +
+      '<div><div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0cm 0cm 0cm">' +
+      '<p class="MsoNormal"><b>De:</b> Ana<br><b>Enviado el:</b> lunes, 5 de enero de 2026 10:00<br>' +
+      '<b>Para:</b> Luis<br><b>Asunto:</b> Presupuesto</p>' +
+      '</div></div>' +
+      '<p class="MsoNormal">Hola Luis,</p>' +
+      '<p class="MsoNormal">Te paso los detalles del proyecto.</p>' +
+      '</div>';
+
+    const res = collapseQuotedThreadHtml(outlookEs, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details?.textContent).toContain('Enviado el:');
+    expect(details?.textContent).toContain('Te paso los detalles del proyecto.');
+
+    const own = doc.body.cloneNode(true) as HTMLElement;
+    own.querySelector('details.eo-quoted-thread')?.remove();
+    expect(own.textContent?.trim()).toBe('Perfecto, lo reviso mañana.');
+  });
+
+  it('collapses quoted replies inside white-space:pre-wrap plain-text bodies while preserving links', () => {
+    const plain =
+      '<div style="white-space:pre-wrap;">See the doc at <a href="https://example.com/new">https://example.com/new</a>.\n\n' +
+      'On Mon, 5 Jan 2026 at 10:00, Ana &lt;ana@example.com&gt;\nwrote:\n\n' +
+      '&gt; Check <a href="https://example.com/old">https://example.com/old</a>\n' +
+      '&gt; Let me know what you think.</div>';
+
+    const res = collapseQuotedThreadHtml(plain, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details).not.toBeNull();
+    expect(details?.querySelector('a')?.getAttribute('href')).toBe('https://example.com/old');
+    expect(details?.textContent).toContain('Let me know what you think.');
+
+    const own = doc.body.cloneNode(true) as HTMLElement;
+    own.querySelector('details.eo-quoted-thread')?.remove();
+    expect(own.querySelector('a')?.getAttribute('href')).toBe('https://example.com/new');
+    expect(own.textContent).not.toContain('Let me know what you think.');
+  });
+
+  it('collapses Spanish, French, German and Original Message markers in pre-wrap bodies', () => {
+    const cases = [
+      '<pre style="white-space:pre-wrap">Vale, hecho.\n\nEl lun, 5 ene 2026 a las 10:00, Ana escribió:\n&gt; ¿Puedes revisarlo?</pre>',
+      '<div style="white-space:pre-wrap;">Merci !\n\nLe lun. 5 janv. 2026 à 10:00, Claire a écrit :\n&gt; Peux-tu vérifier ?</div>',
+      '<div style="white-space:pre-wrap;">Passt.\n\nAm 05.01.2026 schrieb Max:\n&gt; Passt Donnerstag?</div>',
+      '<pre style="white-space:pre-wrap">Done.\n\n-----Original Message-----\nFrom: Ana\nSent: Monday\nOriginal text.</pre>',
+      '<pre style="white-space:pre-wrap">Sounds good.\n\nFrom: Ana &lt;ana@example.com&gt;\nSent: Monday, Jan 5\nTo: Bob\nSubject: Re: Call\n\nAre you free?</pre>',
+      '<div style="white-space:pre-wrap;">Sure thing.\n\n&gt; Are you free tomorrow?\n&gt; Thanks!</div>',
+    ];
+    for (const html of cases) {
+      const res = collapseQuotedThreadHtml(html, { inThread: true, toggleLabel: LABEL });
+      expect(res.hasCollapsedQuotes, html).toBe(true);
+      expect(parse(res.html).querySelectorAll('details.eo-quoted-thread')).toHaveLength(1);
+    }
+  });
+
+  it('collapses a trailing bare blockquote inside a multi-message thread, but not in a single-message newsletter', () => {
+    const trailingQuote =
+      '<p>Agreed with your point below.</p><blockquote><p>We should postpone launch.</p></blockquote>';
+
+    const inThreadRes = collapseQuotedThreadHtml(trailingQuote, { inThread: true, toggleLabel: LABEL });
+    expect(inThreadRes.hasCollapsedQuotes).toBe(true);
+
+    const singleRes = collapseQuotedThreadHtml(trailingQuote, { inThread: false, toggleLabel: LABEL });
+    expect(singleRes.hasCollapsedQuotes).toBe(false);
+    expect(singleRes.html).toBe(trailingQuote);
+  });
+
+  it('never collapses a mid-message pull quote blockquote even in a thread', () => {
+    const article =
+      '<p>Intro paragraph.</p>' +
+      '<blockquote><p>A memorable pull quote from the article.</p></blockquote>' +
+      '<p>Concluding paragraph with more commentary.</p>';
+
+    const res = collapseQuotedThreadHtml(article, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(false);
+    expect(res.html).toBe(article);
+  });
+
+  it('does not collapse a standalone forwarded message when not in a thread, but collapses quoted replies in a thread', () => {
+    const standaloneForward =
+      '<div>FYI, see below.</div>' +
+      '<div class="gmail_quote">' +
+      '<div class="gmail_attr">---------- Forwarded message ---------<br>From: Ana<br>Subject: Invoice</div>' +
+      '<div>Invoice attached.</div></div>';
+
+    const singleRes = collapseQuotedThreadHtml(standaloneForward, { inThread: false, toggleLabel: LABEL });
+    expect(singleRes.hasCollapsedQuotes).toBe(false);
+
+    const plainForward =
+      '<div style="white-space:pre-wrap;">FYI\n\n---------- Forwarded message ---------\nFrom: Ana\nBody text.</div>';
+    expect(collapseQuotedThreadHtml(plainForward, { inThread: false, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+
+    const threadReply =
+      '<div>Thanks for forwarding!</div>' +
+      '<div class="gmail_quote"><div class="gmail_attr">On Tue, Bob wrote:</div>' +
+      '<blockquote class="gmail_quote">FYI<br>---------- Forwarded message ---------<br>Invoice attached.</blockquote></div>';
+    expect(collapseQuotedThreadHtml(threadReply, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(true);
+  });
+
+  it('never collapses the entire message when there is no own content before the quote', () => {
+    const quoteOnly =
+      '<div class="gmail_quote"><div class="gmail_attr">On Mon, Ana wrote:</div>' +
+      '<blockquote class="gmail_quote">Hello</blockquote></div>';
+    const res = collapseQuotedThreadHtml(quoteOnly, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(false);
+    expect(res.html).toBe(quoteOnly);
+  });
+
+  it('keeps <style> blocks intact outside the collapsed details element', () => {
+    const html =
+      '<style>.body { font-size: 15px; }</style>' +
+      '<p class="body">Thanks!</p>' +
+      '<div class="gmail_quote"><blockquote class="gmail_quote">Earlier</blockquote></div>';
+    const res = collapseQuotedThreadHtml(html, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    expect(doc.querySelector('style')?.textContent).toContain('.body');
+    expect(doc.querySelector('details.eo-quoted-thread style')).toBeNull();
+  });
+
+  it('never collapses a <pre> code snippet in an HTML email', () => {
+    const codeEmail =
+      '<p>Here is the CLI output:</p>' + '<pre><code>$ tool check\n&gt; step 1 ok\n&gt; step 2 ok</code></pre>';
+    const res = collapseQuotedThreadHtml(codeEmail, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(false);
+    expect(res.html).toBe(codeEmail);
+  });
+
+  it('keeps a standalone Outlook From/Sent forward visible when not in a thread, and collapses it in a thread', () => {
+    const outlookFwd =
+      '<div class="WordSection1">' +
+      '<p class="MsoNormal">FYI see below.</p>' +
+      '<div><div style="border:none;border-top:solid #E1E1E1 1.0pt">' +
+      '<p class="MsoNormal"><b>From:</b> Ana<br><b>Sent:</b> Monday<br><b>To:</b> Bob<br><b>Subject:</b> Invoice</p>' +
+      '</div></div>' +
+      '<p class="MsoNormal">Please process this invoice.</p>' +
+      '</div>';
+    expect(collapseQuotedThreadHtml(outlookFwd, { inThread: false, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+    expect(collapseQuotedThreadHtml(outlookFwd, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(true);
+  });
+
+  it('is idempotent when called on HTML that already has a collapsed quote', () => {
+    const html = '<p>Reply</p><div class="gmail_quote"><blockquote>Old</blockquote></div>';
+    const first = collapseQuotedThreadHtml(html, { inThread: true, toggleLabel: LABEL });
+    const second = collapseQuotedThreadHtml(first.html, { inThread: true, toggleLabel: LABEL });
+    expect(second.hasCollapsedQuotes).toBe(true);
+    expect(parse(second.html).querySelectorAll('details.eo-quoted-thread')).toHaveLength(1);
+  });
+});

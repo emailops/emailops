@@ -1,0 +1,592 @@
+// Collapse quoted thread history included inside an email body, Gmail-style.
+//
+// Operates on already-DOMPurify-sanitized HTML via an inert `<template>` DOM
+// fragment (no regex HTML rewriting, no remote fetches) and wraps the outermost
+// quoted reply block in a closed `<details class="eo-quoted-thread">` with a
+// compact `···` `<summary class="eo-quoted-toggle">`.
+//
+// Invariants:
+//   - Never collapses the entire message when there is no own content before
+//     the quote.
+//   - Never collapses standalone forwarded messages (when `!inThread`).
+//   - Never collapses mid-message pull-quote `<blockquote>` elements, nor
+//     bare `<blockquote>` elements outside a multi-message thread.
+//   - Always wraps only the outermost quoted block (one `···` per message).
+
+export interface CollapseQuotesOptions {
+  /** Whether the email belongs to a multi-message thread (`threadEmails.length > 1`). */
+  inThread: boolean;
+  /** Tooltip and accessible label for the collapsed toggle pill. */
+  toggleLabel: string;
+}
+
+export interface CollapseQuotesResult {
+  html: string;
+  hasCollapsedQuotes: boolean;
+}
+
+const EXPLICIT_QUOTE_SELECTOR = [
+  '.gmail_quote',
+  '.gmail_quote_container',
+  '.protonmail_quote',
+  '.yahoo_quoted',
+  '#appendonsend',
+  '#divRplyFwdMsg',
+  '#OLK_SRC_BODY_SECTION',
+  '.zmail_extra',
+  '#isReplyContent',
+  'blockquote[type="cite"]',
+  '.moz-cite-prefix',
+].join(', ');
+
+const ORIGINAL_MARKERS = [
+  'original message',
+  'mensaje original',
+  "message d'origine",
+  'ursprüngliche nachricht',
+  'ursprungliche nachricht',
+];
+
+const FORWARDED_MARKERS = [
+  'forwarded message',
+  'mensaje reenviado',
+  'message transféré',
+  'message transfere',
+  'weitergeleitete nachricht',
+  'begin forwarded message',
+  'inicio del mensaje reenviado',
+  'début du message réexpédié',
+  'anfang der weitergeleiteten nachricht',
+];
+
+const OUTLOOK_FROM_PREFIXES = ['from:', 'de:', 'de :', 'von:'];
+const OUTLOOK_FOLLOWUP_PREFIXES = [
+  'sent:',
+  'enviado:',
+  'enviado el:',
+  'gesendet:',
+  'envoyé:',
+  'envoyé :',
+  'envoye:',
+  'date:',
+  'fecha:',
+  'datum:',
+  'to:',
+  'para:',
+  'an:',
+  'à:',
+  'à :',
+  'subject:',
+  'asunto:',
+  'betreff:',
+  'objet:',
+  'objet :',
+];
+
+export function collapseQuotedThreadHtml(sanitizedHtml: string, options: CollapseQuotesOptions): CollapseQuotesResult {
+  if (!sanitizedHtml.trim()) {
+    return { html: sanitizedHtml, hasCollapsedQuotes: false };
+  }
+
+  const tpl = document.createElement('template');
+  tpl.innerHTML = sanitizedHtml;
+  const root = tpl.content;
+
+  if (root.querySelector('details.eo-quoted-thread')) {
+    return { html: sanitizedHtml, hasCollapsedQuotes: true };
+  }
+
+  // Strategy 1: Explicit mail-client quote containers.
+  const explicitMatch = findExplicitQuoteNodes(root, options.inThread);
+  if (explicitMatch && tryWrapRange(root, explicitMatch, options)) {
+    return { html: tpl.innerHTML, hasCollapsedQuotes: true };
+  }
+
+  // Strategy 2: Outlook border-top divider + header block (and all following siblings).
+  // Outlook uses the exact same From/Sent header block for replies and forwards,
+  // so only collapse it inside a multi-message thread to avoid hiding standalone forwards.
+  if (options.inThread) {
+    const outlookMatch = findOutlookDividerNodes(root);
+    if (outlookMatch && tryWrapRange(root, outlookMatch, options)) {
+      return { html: tpl.innerHTML, hasCollapsedQuotes: true };
+    }
+  }
+
+  // Strategy 3: Reply attribution or Original Message element + following blockquote/siblings.
+  const attrMatch = findAttributionBlockNodes(root);
+  if (attrMatch && tryWrapRange(root, attrMatch, options)) {
+    return { html: tpl.innerHTML, hasCollapsedQuotes: true };
+  }
+
+  // Strategy 4: Plain-text pre-wrap bodies (Gmail/Outlook/IMAP plain-text replies).
+  if (tryCollapsePreWrap(root, options)) {
+    return { html: tpl.innerHTML, hasCollapsedQuotes: true };
+  }
+
+  // Strategy 5: Inside a multi-message thread, collapse a trailing bare blockquote.
+  if (options.inThread) {
+    const trailingBq = findTrailingBlockquoteNodes(root);
+    if (trailingBq && tryWrapRange(root, trailingBq, options)) {
+      return { html: tpl.innerHTML, hasCollapsedQuotes: true };
+    }
+  }
+
+  return { html: sanitizedHtml, hasCollapsedQuotes: false };
+}
+
+function buildDetails(toggleLabel: string): { details: HTMLDetailsElement; body: HTMLDivElement } {
+  const details = document.createElement('details');
+  details.className = 'eo-quoted-thread';
+
+  const summary = document.createElement('summary');
+  summary.className = 'eo-quoted-toggle';
+  summary.setAttribute('aria-label', toggleLabel);
+  summary.setAttribute('title', toggleLabel);
+  summary.textContent = '···';
+
+  const body = document.createElement('div');
+  body.className = 'eo-quoted-body';
+
+  details.appendChild(summary);
+  details.appendChild(body);
+  return { details, body };
+}
+
+function isEmptyOrBreak(node: Node): boolean {
+  if (node.nodeType === Node.TEXT_NODE) return !(node.textContent ?? '').trim();
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const el = node as Element;
+    if (el.tagName === 'BR') return true;
+    if (el.tagName === 'STYLE') return false;
+    return !el.querySelector('img') && !(el.textContent ?? '').trim();
+  }
+  return true;
+}
+
+/** True when any visible text or `<img>` (outside `<style>`) appears before `stopNode`. */
+function hasSubstantiveContentBefore(root: Node, stopNode: Node): boolean {
+  let found = false;
+  let stopped = false;
+
+  function walk(node: Node): void {
+    if (found || stopped) return;
+    if (node === stopNode) {
+      stopped = true;
+      return;
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      if ((node.textContent ?? '').trim().length > 0) found = true;
+      return;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      if (el.tagName === 'STYLE') return;
+      if (el.tagName === 'IMG') {
+        found = true;
+        return;
+      }
+    }
+    for (let child = node.firstChild; child && !found && !stopped; child = child.nextSibling) {
+      walk(child);
+    }
+  }
+
+  walk(root);
+  return found;
+}
+
+/** True when any visible text or `<img>` (outside `<style>`) appears after `afterNode`. */
+function hasSubstantiveContentAfter(root: Node, afterNode: Node): boolean {
+  let past = false;
+  let found = false;
+
+  function walk(node: Node): void {
+    if (found) return;
+    if (node === afterNode) {
+      past = true;
+      return;
+    }
+    if (past) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if ((node.textContent ?? '').trim().length > 0) found = true;
+        return;
+      }
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as Element;
+        if (el.tagName === 'STYLE') return;
+        if (el.tagName === 'IMG') {
+          found = true;
+          return;
+        }
+      }
+    }
+    for (let child = node.firstChild; child && !found; child = child.nextSibling) {
+      walk(child);
+    }
+  }
+
+  walk(root);
+  return found;
+}
+
+/** Previous non-empty sibling element, skipping whitespace text nodes and empty `<br>`/wrapper divs. */
+function prevNonEmptySibling(node: Node): Element | null {
+  let cur = node.previousSibling;
+  while (cur) {
+    if (!isEmptyOrBreak(cur)) {
+      return cur.nodeType === Node.ELEMENT_NODE ? (cur as Element) : null;
+    }
+    cur = cur.previousSibling;
+  }
+  return null;
+}
+
+/** Next non-empty sibling element, skipping whitespace text nodes and empty `<br>`/wrapper divs. */
+function nextNonEmptySibling(node: Node): Element | null {
+  let cur = node.nextSibling;
+  while (cur) {
+    if (!isEmptyOrBreak(cur)) {
+      return cur.nodeType === Node.ELEMENT_NODE ? (cur as Element) : null;
+    }
+    cur = cur.nextSibling;
+  }
+  return null;
+}
+
+/** Collect all sibling nodes from `start` through `end` (inclusive; or to end of parent if `end` is null). */
+function siblingSpan(start: Node, end: Node | null): Node[] {
+  const nodes: Node[] = [];
+  let cur: Node | null = start;
+  while (cur) {
+    nodes.push(cur);
+    if (cur === end) break;
+    cur = cur.nextSibling;
+  }
+  return nodes;
+}
+
+function tryWrapRange(root: DocumentFragment, nodes: Node[], options: CollapseQuotesOptions): boolean {
+  if (nodes.length === 0) return false;
+  const first = nodes[0];
+  const parent = first.parentNode;
+  if (!parent) return false;
+
+  if (!hasSubstantiveContentBefore(root, first)) return false;
+
+  const combinedText = nodes.map((n) => n.textContent ?? '').join('\n');
+  if (!options.inThread && isForwardedHeader(combinedText)) return false;
+
+  const { details, body } = buildDetails(options.toggleLabel);
+  parent.insertBefore(details, first);
+  for (const node of nodes) {
+    body.appendChild(node);
+  }
+  return true;
+}
+
+function isForwardedHeader(text: string): boolean {
+  const head = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 6)
+    .join('\n')
+    .toLowerCase();
+  if (!head) return false;
+  // If an explicit reply attribution comes first, this is a reply that happens
+  // to quote an earlier forward — not a standalone forward.
+  const firstLine = head.split('\n')[0] ?? '';
+  if (isReplyAttribution(firstLine)) return false;
+  return FORWARDED_MARKERS.some((m) => head.includes(m));
+}
+
+function normalizeMarker(line: string): string {
+  return line
+    .trim()
+    .toLowerCase()
+    .replace(/^[-–—_\s]+|[-–—_\s]+$/g, '');
+}
+
+function isOriginalMessageMarker(line: string): boolean {
+  const norm = normalizeMarker(line);
+  return ORIGINAL_MARKERS.includes(norm);
+}
+
+function isReplyAttribution(raw: string): boolean {
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (collapsed.length < 8 || collapsed.length > 300) return false;
+  const lower = collapsed.toLowerCase();
+  const normalized = lower.endsWith(':') ? `${lower.slice(0, -1).trimEnd()}:` : lower;
+  const startsWithAttr =
+    normalized.startsWith('on ') ||
+    normalized.startsWith('el ') ||
+    normalized.startsWith('le ') ||
+    normalized.startsWith('am ');
+  if (!startsWithAttr) return false;
+  if (normalized.startsWith('am ') && normalized.includes(' schrieb ') && normalized.endsWith(':')) {
+    return true;
+  }
+  return (
+    normalized.endsWith('wrote:') ||
+    normalized.endsWith('escribió:') ||
+    normalized.endsWith('escribio:') ||
+    normalized.endsWith('a écrit:') ||
+    normalized.endsWith('a ecrit:') ||
+    normalized.endsWith('schrieb:')
+  );
+}
+
+function isOutlookHeaderLines(lines: string[], startIndex: number): boolean {
+  const first = (lines[startIndex] ?? '').trim().toLowerCase();
+  if (!OUTLOOK_FROM_PREFIXES.some((p) => first.startsWith(p))) return false;
+  let seen = 0;
+  for (let i = startIndex + 1; i < lines.length && seen < 5; i++) {
+    const t = lines[i].trim().toLowerCase();
+    if (!t) continue;
+    seen++;
+    if (OUTLOOK_FOLLOWUP_PREFIXES.some((p) => t.startsWith(p))) return true;
+  }
+  return false;
+}
+
+function elementLines(el: Element): string[] {
+  // Insert synthetic newlines for <br> and block elements so Outlook headers
+  // inside a single `<p><b>De:</b>...<br><b>Para:</b>...</p>` split cleanly.
+  const clone = el.cloneNode(true) as Element;
+  for (const br of clone.querySelectorAll('br')) {
+    br.replaceWith('\n');
+  }
+  for (const block of clone.querySelectorAll('p, div, tr, li')) {
+    block.append('\n');
+  }
+  return (clone.textContent ?? '').split(/\r?\n/);
+}
+
+function isOutlookHeaderBlock(el: Element): boolean {
+  const lines = elementLines(el);
+  for (let i = 0; i < lines.length; i++) {
+    if (isOutlookHeaderLines(lines, i)) return true;
+  }
+  return false;
+}
+
+function includePrecedingAttribution(target: Element): Node[] {
+  const prev = prevNonEmptySibling(target);
+  if (prev && (prev.classList.contains('moz-cite-prefix') || isReplyAttribution(prev.textContent ?? ''))) {
+    return siblingSpan(prev, target);
+  }
+  return [target];
+}
+
+function findExplicitQuoteNodes(root: DocumentFragment, inThread: boolean): Node[] | null {
+  const match = root.querySelector(EXPLICIT_QUOTE_SELECTOR);
+  if (!match) return null;
+
+  const id = match.id;
+  if (id === 'appendonsend' || id === 'divRplyFwdMsg') {
+    // Outlook uses #appendonsend / #divRplyFwdMsg for both replies and forwards.
+    if (!inThread) return null;
+    return siblingSpan(match, null);
+  }
+
+  if (match.classList.contains('moz-cite-prefix')) {
+    const next = nextNonEmptySibling(match);
+    if (next && next.tagName === 'BLOCKQUOTE') {
+      return siblingSpan(match, next);
+    }
+    return siblingSpan(match, null);
+  }
+
+  if (match.tagName === 'BLOCKQUOTE') {
+    return includePrecedingAttribution(match);
+  }
+
+  return [match];
+}
+
+function findOutlookDividerNodes(root: DocumentFragment): Node[] | null {
+  const candidates = root.querySelectorAll('div, p, table');
+  for (const el of candidates) {
+    const style = el.getAttribute('style') ?? '';
+    const hasBorderTop = /border-top\s*:/i.test(style);
+    const prevEl = prevNonEmptySibling(el);
+    const afterHr = prevEl?.tagName === 'HR';
+    if (!hasBorderTop && !afterHr) continue;
+    if (!isOutlookHeaderBlock(el)) continue;
+
+    // Outlook often wraps its border-top header div inside a single-child
+    // `<div>` inside `.WordSection1`, with the quoted body as following
+    // siblings of that outer `<div>`. Walk up through single-child wrappers.
+    let anchor: Element = el;
+    while (anchor.parentElement) {
+      const parent = anchor.parentElement;
+      const nonEmptyChildren = Array.from(parent.childNodes).filter((n) => !isEmptyOrBreak(n));
+      if (nonEmptyChildren.length === 1 && nonEmptyChildren[0] === anchor) {
+        anchor = parent;
+      } else {
+        break;
+      }
+    }
+
+    const startNode: Node = afterHr && prevEl && prevEl.parentNode === anchor.parentNode ? prevEl : anchor;
+    return siblingSpan(startNode, null);
+  }
+  return null;
+}
+
+function findAttributionBlockNodes(root: DocumentFragment): Node[] | null {
+  const candidates = root.querySelectorAll('div, p');
+  for (const el of candidates) {
+    // Skip container divs that wrap the entire email.
+    if (el.querySelector('blockquote, table')) continue;
+    const text = (el.textContent ?? '').trim();
+    if (!text || text.length > 300) continue;
+
+    if (isReplyAttribution(text)) {
+      const next = nextNonEmptySibling(el);
+      if (next && next.tagName === 'BLOCKQUOTE') {
+        return siblingSpan(el, next);
+      }
+    } else if (isOriginalMessageMarker(text)) {
+      return siblingSpan(el, null);
+    }
+  }
+  return null;
+}
+
+function findTrailingBlockquoteNodes(root: DocumentFragment): Node[] | null {
+  const quotes = root.querySelectorAll('blockquote');
+  for (const bq of quotes) {
+    if (!hasSubstantiveContentBefore(root, bq)) continue;
+    if (hasSubstantiveContentAfter(root, bq)) continue;
+    return includePrecedingAttribution(bq);
+  }
+  return null;
+}
+
+interface PreLine {
+  text: string;
+  nodes: Node[];
+}
+
+function splitIntoLines(container: Element): PreLine[] {
+  const lines: PreLine[] = [{ text: '', nodes: [] }];
+  const pushNode = (node: Node) => {
+    const current = lines[lines.length - 1];
+    current.nodes.push(node);
+    current.text += node.textContent ?? '';
+  };
+
+  for (const child of Array.from(container.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const raw = child.textContent ?? '';
+      const parts = raw.split('\n');
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0) lines.push({ text: '', nodes: [] });
+        if (parts[i].length > 0) {
+          pushNode(document.createTextNode(parts[i]));
+        }
+      }
+    } else if (child.nodeType === Node.ELEMENT_NODE && (child as Element).tagName === 'BR') {
+      lines.push({ text: '', nodes: [] });
+    } else {
+      pushNode(child);
+    }
+  }
+  return lines;
+}
+
+function attributionLineSpan(lines: string[], start: number): number | null {
+  let joined = lines[start].trim();
+  if (!joined) return null;
+  if (isReplyAttribution(joined)) return 1;
+  for (let offset = 1; offset <= 2 && start + offset < lines.length; offset++) {
+    const next = lines[start + offset].trim();
+    if (!next) return null;
+    joined = `${joined} ${next}`;
+    if (isReplyAttribution(joined)) return offset + 1;
+  }
+  return null;
+}
+
+function isTrailingChevronQuote(lines: string[], start: number): boolean {
+  const first = lines[start].trim();
+  if (!first.startsWith('>')) return false;
+  for (let i = start; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t && !t.startsWith('>')) return false;
+  }
+  return true;
+}
+
+function findPlainQuoteStart(lineTexts: string[], inThread: boolean): number | null {
+  let sawOwn = false;
+  for (let i = 0; i < lineTexts.length; i++) {
+    const trimmed = lineTexts[i].trim();
+    if (!trimmed) continue;
+
+    if (sawOwn) {
+      if (attributionLineSpan(lineTexts, i) !== null) return i;
+      if (isOriginalMessageMarker(trimmed)) return i;
+      if (inThread && isOutlookHeaderLines(lineTexts, i)) return i;
+      if (isTrailingChevronQuote(lineTexts, i)) return i;
+    }
+    sawOwn = true;
+  }
+  return null;
+}
+
+function appendLinesToElement(el: Element, lines: PreLine[]): void {
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0) el.appendChild(document.createTextNode('\n'));
+    for (const node of lines[i].nodes) {
+      el.appendChild(node);
+    }
+  }
+}
+
+function tryCollapsePreWrap(root: DocumentFragment, options: CollapseQuotesOptions): boolean {
+  const candidates = Array.from(root.querySelectorAll('pre, div')).filter((el) => {
+    if (el.querySelector('code')) return false;
+    return /white-space\s*:\s*pre-wrap/i.test(el.getAttribute('style') ?? '');
+  });
+
+  for (const container of candidates) {
+    const lines = splitIntoLines(container);
+    const lineTexts = lines.map((l) => l.text);
+    const splitAt = findPlainQuoteStart(lineTexts, options.inThread);
+    if (splitAt === null) continue;
+
+    const quotedLines = lines.slice(splitAt);
+    const quotedText = quotedLines.map((l) => l.text).join('\n');
+    if (!options.inThread && isForwardedHeader(quotedText)) continue;
+
+    let ownEnd = splitAt;
+    while (ownEnd > 0 && !lines[ownEnd - 1].text.trim()) ownEnd--;
+    const ownLines = lines.slice(0, ownEnd);
+    const hasOwn =
+      ownLines.some((l) => l.text.trim().length > 0 || l.nodes.some((n) => n.nodeType === Node.ELEMENT_NODE)) ||
+      hasSubstantiveContentBefore(root, container);
+    if (!hasOwn) continue;
+
+    const parent = container.parentNode;
+    if (!parent) continue;
+
+    // Rebuild the own-reply portion in place and move the quoted lines into a
+    // sibling `<details class="eo-quoted-thread">` with matching pre-wrap styling.
+    container.textContent = '';
+    appendLinesToElement(container, ownLines);
+
+    const quotedWrapper = document.createElement(container.tagName.toLowerCase());
+    const style = container.getAttribute('style');
+    if (style) quotedWrapper.setAttribute('style', style);
+    appendLinesToElement(quotedWrapper, quotedLines);
+
+    const { details, body } = buildDetails(options.toggleLabel);
+    body.appendChild(quotedWrapper);
+    parent.insertBefore(details, container.nextSibling);
+    return true;
+  }
+
+  return false;
+}
