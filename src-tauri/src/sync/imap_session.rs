@@ -285,4 +285,32 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn hostile_workmail_unavailable_login_throttle_from_fixture() {
+        #[derive(serde::Deserialize)]
+        struct WireErrors {
+            workmail_unavailable_login_error: String,
+            bad_credentials_login_error: String,
+        }
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/hostile_corpus/imap/hostile_wire_cases.json");
+        let raw = std::fs::read_to_string(&path).expect("read hostile imap fixture");
+        let cases: WireErrors = serde_json::from_str(&raw).expect("parse imap fixture");
+
+        assert!(
+            is_transient_connect_failure(
+                &ConnectStage::Login,
+                &imap::Error::No(cases.workmail_unavailable_login_error),
+            ),
+            "WorkMail NO [UNAVAILABLE] login throttle must be classified as transient, not bad credentials"
+        );
+        assert!(
+            !is_transient_connect_failure(
+                &ConnectStage::Login,
+                &imap::Error::No(cases.bad_credentials_login_error),
+            ),
+            "AUTHENTICATIONFAILED must remain non-transient so we never trigger an account lockout"
+        );
+    }
 }

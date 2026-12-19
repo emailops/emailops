@@ -4,7 +4,7 @@
 # tear down exactly what this script started. Evidence goes to
 # src-tauri/reports/verify/<run>/ (gitignored) and survives cleanup.
 #
-#   verify.sh launch            start the app (demo DB, port $VERIFY_PORT) and wait for its window
+#   verify.sh launch [--fresh]  start the app (demo DB, or wiped empty DB with --fresh) and wait for its window
 #   verify.sh doctor            is the instance this run started worth driving?
 #   verify.sh snap <name>       AX tree + screenshot -> <run>/<name>.json/.png/.tree.txt
 #   verify.sh find <name> <re>  element_index of elements whose role/label/value match <re>
@@ -72,10 +72,31 @@ descendants() { # all descendant pids of $1, depth-first
 }
 
 cmd_launch() {
+  local fresh=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --fresh) fresh=1; shift ;;
+      *) die "unknown launch option: $1 (supported: --fresh)" ;;
+    esac
+  done
+  if [ "$fresh" = 1 ]; then
+    DATA_DIR="${VERIFY_FRESH_DATA_DIR:-$REPO/.emailops-verify-fresh}"
+    # Safety guard: --fresh wipes DATA_DIR, so ONLY allow a path directly under $REPO
+    # whose basename begins with `.emailops-verify-fresh`. Reject external dirs,
+    # moved user data locations, `.emailops-data*`, `.emailops-demo-data*`, and prod.
+    local parent_real base_name repo_real
+    repo_real="$(cd "$REPO" && pwd -P)"
+    parent_real="$(cd "$(dirname "$DATA_DIR")" 2>/dev/null && pwd -P || true)"
+    base_name="$(basename "$DATA_DIR")"
+    case "$DATA_DIR" in *"Application Support/com.emailops.app"*) die "refusing to drive the production data dir";; esac
+    if [ "$parent_real" != "$repo_real" ] || [[ "$base_name" != .emailops-verify-fresh* ]]; then
+      die "refusing --fresh outside $repo_real/.emailops-verify-fresh* (got $DATA_DIR)"
+    fi
+  fi
   case "$DATA_DIR" in *"Application Support/com.emailops.app"*) die "refusing to drive the production data dir";; esac
-  # Reuse a healthy instance from a previous launch: relaunching relinks the app
-  # crate (minutes) whenever HEAD or the feature set changed since the last build.
-  if RUN_DIR="$(readlink "$CURRENT" 2>/dev/null)" && [ -n "$RUN_DIR" ] && [ -f "$RUN_DIR/app.pid" ] \
+  # Reuse a healthy instance from a previous launch (skipped on --fresh, which always
+  # starts from a wiped empty data dir so onboarding/first-run flows can be exercised).
+  if [ "$fresh" = 0 ] && RUN_DIR="$(readlink "$CURRENT" 2>/dev/null)" && [ -n "$RUN_DIR" ] && [ -f "$RUN_DIR/app.pid" ] \
      && kill -0 "$(cat "$RUN_DIR/app.pid")" 2>/dev/null && [ "$(cat "$RUN_DIR/data_dir" 2>/dev/null)" = "$DATA_DIR" ] \
      && app_has_file "$(cat "$RUN_DIR/app.pid")" "$DATA_DIR/emailops.db" \
      && TAURI_WEBDRIVER_PORT="$(cat "$RUN_DIR/wd_port" 2>/dev/null || echo "$WD_PORT")" node "$WD" status >/dev/null 2>&1; then
@@ -84,17 +105,30 @@ cmd_launch() {
   fi
   if [ -n "$(port_listener)" ]; then die "port $PORT is already in use by pid $(port_listener); not started by this run — pick another VERIFY_PORT"; fi
   if find_app_pid >/dev/null; then die "an emailops process already has $DATA_DIR/emailops.db open (pid $(find_app_pid)); refusing to double-drive"; fi
-  if [ "$DATA_DIR" = "$REPO/.emailops-demo-data" ]; then
+  if [ "${VERIFY_LAUNCH_DRY_RUN:-}" = "1" ]; then
+    RUN_DIR="${VERIFY_RUN_DIR:-$RUNS_ROOT/$(date +%Y%m%d-%H%M%S)}"
+    echo "dry-run: fresh=$fresh port=$PORT webdriver=$WD_PORT data_dir=$DATA_DIR run_dir=$RUN_DIR"
+    return 0
+  fi
+  if [ "$fresh" = 1 ]; then
+    rm -rf "$DATA_DIR"
+    mkdir -p "$DATA_DIR"
+  elif [ "$DATA_DIR" = "$REPO/.emailops-demo-data" ]; then
     (cd "$REPO" && bash scripts/ensure_demo_db.sh "$DATA_DIR" demo-db demo-embed)
   fi
-  # Mark this build's release notes as seen: otherwise the "What's new" modal opens on
-  # top of every view and no step can click past it (ReleaseNotesDialog.test.tsx covers it).
-  if [ -f "$DATA_DIR/emailops.db" ]; then
+  if [ "${VERIFY_LAUNCH_STOP_AFTER_PREP:-}" = "1" ]; then
+    echo "prep-complete: fresh=$fresh data_dir=$DATA_DIR"
+    return 0
+  fi
+  # Mark this build's release notes as seen on non-fresh runs: otherwise the "What's new"
+  # modal opens on top of every view and no step can click past it (ReleaseNotesDialog.test.tsx covers it).
+  if [ "$fresh" = 0 ] && [ -f "$DATA_DIR/emailops.db" ]; then
     local version; version="$(node -p "require('$REPO/package.json').version")"
     sqlite3 "$DATA_DIR/emailops.db" "INSERT INTO user_preferences (key, value) VALUES ('release_notes_seen_version', '$version') ON CONFLICT(key) DO UPDATE SET value = excluded.value"
   fi
   RUN_DIR="${VERIFY_RUN_DIR:-$RUNS_ROOT/$(date +%Y%m%d-%H%M%S)}"
-  mkdir -p "$RUN_DIR"; ln -sfn "$RUN_DIR" "$CURRENT"
+  mkdir -p "$RUN_DIR"
+  ln -sfn "$RUN_DIR" "$CURRENT"
   echo "$DATA_DIR" > "$RUN_DIR/data_dir"; echo "$PORT" > "$RUN_DIR/port"
   local cfg="{\"build\":{\"devUrl\":\"http://localhost:$PORT\",\"beforeDevCommand\":\"npm run dev -- --port $PORT --strictPort\"}}"
   if lsof -nP -iTCP:"$WD_PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then die "WebDriver port $WD_PORT is already in use; set TAURI_WEBDRIVER_PORT to a free port"; fi
