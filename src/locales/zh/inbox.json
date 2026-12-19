@@ -435,5 +435,57 @@
     "replyAria": "回复 {{sender}}，{{date}}",
     "moreAria": "{{sender}} 这封邮件的更多操作，{{date}}",
     "delete": "删除"
+  },
+  "tagFilterBar": {
+    "toggleAria": "按标签筛选",
+    "toggleTitle": "按标签筛选当前标签页",
+    "groupAria": "标签筛选分组",
+    "allTypes": "全部",
+    "types": {
+      "priority": "优先级",
+      "intent": "意图",
+      "topic": "主题",
+      "company": "公司"
+    },
+    "saveAsTab": "保存为标签页",
+    "clearFilters": "清除标签筛选",
+    "more": "+{{count}} 更多",
+    "less": "收起",
+    "empty": "暂无可用标签 — 对邮件分类后即可按标签筛选"
+  },
+  "virtualCategories": {
+    "manage": "管理虚拟分类",
+    "title": "虚拟分类",
+    "subtitle": "从标签组合（OR）创建自定义收件箱标签页，并可选择将其从“主要”中隐藏。",
+    "createTitle": "新建虚拟分类",
+    "editTitle": "编辑虚拟分类",
+    "add": "新建虚拟分类",
+    "empty": "尚未配置任何虚拟分类。",
+    "nameLabel": "标签页名称",
+    "namePlaceholder": "例如：产品反馈",
+    "colorLabel": "标签页颜色",
+    "hideFromPrimaryLabel": "在“主要”中隐藏匹配的会话",
+    "hideFromPrimaryHint": "匹配的会话将从“主要”移至此标签页，“全部”仍会显示所有邮件。",
+    "hiddenFromPrimaryBadge": "已从主要隐藏",
+    "tagsLabel": "匹配标签",
+    "tagsHint": "只要会话中任意邮件带有以下任一标签（OR），就会显示在此标签页中。",
+    "tagTypeAria": "标签类型",
+    "tagValuePlaceholder": "标签值（例如 newsletter、bug、feedback）",
+    "templatesTitle": "快捷模板",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "on": "开启",
+    "off": "关闭",
+    "presets": {
+      "newsletters": "订阅通讯",
+      "feedbackQuestions": "反馈与问题",
+      "actionNeeded": "需要处理",
+      "billingFinance": "账单与财务",
+      "notifications": "通知"
+    },
+    "errors": {
+      "nameRequired": "请输入虚拟分类名称。",
+      "tagsRequired": "请至少添加一个匹配标签。"
+    }
   }
 }

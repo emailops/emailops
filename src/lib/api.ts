@@ -56,6 +56,7 @@ import type {
   FilterSuggestion,
   IcsImportPreview,
   IcsImportSummary,
+  InboxTagFilter,
   InviteResponseOutcome,
   JunkConfig,
   JunkStats,
@@ -106,6 +107,7 @@ import type {
   ThreadState,
   UnsubscribeKind,
   UpdateLensInput,
+  VirtualCategory,
 } from '@/types';
 
 // Window management
@@ -332,16 +334,30 @@ export async function getEmails(
   mailbox?: MailboxView,
   unreadOnly?: boolean,
   sort?: ListSort,
+  category?: EmailCategory | null,
+  tagFilter?: InboxTagFilter | null,
 ): Promise<Email[]> {
   return invoke('get_emails', {
     accountId,
     limit,
     offset,
     mailbox,
+    category: category ?? undefined,
+    tagFilter: tagFilter ?? undefined,
     unreadOnly,
     sortBy: sort?.key,
     sortDir: sort?.dir,
   });
+}
+
+/** Load user-configured virtual inbox categories (returns built-in defaults when not yet saved). */
+export async function getVirtualCategories(): Promise<VirtualCategory[]> {
+  return invoke('get_virtual_categories');
+}
+
+/** Validate and persist the list of virtual inbox categories. */
+export async function saveVirtualCategories(categories: VirtualCategory[]): Promise<VirtualCategory[]> {
+  return invoke('save_virtual_categories', { categories });
 }
 
 /** Custom folders of one account, sorted by display name. Empty for

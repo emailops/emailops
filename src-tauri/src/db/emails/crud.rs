@@ -529,6 +529,7 @@ impl Database {
                         cursor,
                         Some(&targets[0].1),
                         category,
+                        None,
                         unread_only,
                         ListSort::default(),
                     )
@@ -553,6 +554,7 @@ impl Database {
             cursor,
             mailbox,
             category,
+            None,
             unread_only,
             ListSort::default(),
         );
@@ -573,7 +575,26 @@ impl Database {
         unread_only: bool,
         sort: ListSort,
     ) -> Result<Vec<Email>> {
-        if mailbox == Some("archive") {
+        self.get_emails_filtered(scope, limit, offset, mailbox, category, None, unread_only, sort)
+    }
+
+    /// [`Database::get_emails_sorted`] with an optional thread-level
+    /// [`crate::models::InboxTagFilter`] for virtual categories and secondary
+    /// inbox tag chips.
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_emails_filtered(
+        &self,
+        scope: crate::db::AccountScope<'_>,
+        limit: i32,
+        offset: i32,
+        mailbox: Option<&str>,
+        category: Option<&str>,
+        tag_filter: Option<&crate::models::InboxTagFilter>,
+        unread_only: bool,
+        sort: ListSort,
+    ) -> Result<Vec<Email>> {
+        let active_tag_filter = tag_filter.filter(|f| !f.is_empty());
+        if mailbox == Some("archive") && active_tag_filter.is_none() {
             if let Some(targets) = self.resolve_archive_targets(scope)? {
                 let (sql, params_vec) = if targets.len() == 1 {
                     Self::email_list_query(
@@ -583,6 +604,7 @@ impl Database {
                         None,
                         Some(&targets[0].1),
                         category,
+                        None,
                         unread_only,
                         sort,
                     )
@@ -592,8 +614,17 @@ impl Database {
                 return self.read_email_list(&sql, params_vec);
             }
         }
-        let (sql, params_vec) =
-            Self::email_list_query(scope, limit, offset, None, mailbox, category, unread_only, sort);
+        let (sql, params_vec) = Self::email_list_query(
+            scope,
+            limit,
+            offset,
+            None,
+            mailbox,
+            category,
+            active_tag_filter,
+            unread_only,
+            sort,
+        );
         self.read_email_list(&sql, params_vec)
     }
 
@@ -620,7 +651,23 @@ impl Database {
         mailbox: Option<&str>,
         unread_only: bool,
     ) -> Vec<String> {
-        let (sql, binds) = if mailbox == Some("archive") {
+        self.explain_get_emails_filtered(scope, limit, offset, mailbox, None, None, unread_only)
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn explain_get_emails_filtered(
+        &self,
+        scope: crate::db::AccountScope<'_>,
+        limit: i32,
+        offset: i32,
+        mailbox: Option<&str>,
+        category: Option<&str>,
+        tag_filter: Option<&crate::models::InboxTagFilter>,
+        unread_only: bool,
+    ) -> Vec<String> {
+        let active_tag_filter = tag_filter.filter(|f| !f.is_empty());
+        let (sql, binds) = if mailbox == Some("archive") && active_tag_filter.is_none() {
             match self.resolve_archive_targets(scope).unwrap() {
                 Some(targets) if targets.len() == 1 => Self::email_list_query(
                     crate::db::AccountScope::Account(&targets[0].0),
@@ -628,19 +675,27 @@ impl Database {
                     offset,
                     None,
                     Some(&targets[0].1),
+                    category,
                     None,
                     unread_only,
                     ListSort::default(),
                 ),
-                Some(targets) => {
-                    Self::archive_union_query(&targets, limit, offset, None, None, unread_only, ListSort::default())
-                }
+                Some(targets) => Self::archive_union_query(
+                    &targets,
+                    limit,
+                    offset,
+                    None,
+                    category,
+                    unread_only,
+                    ListSort::default(),
+                ),
                 None => Self::email_list_query(
                     scope,
                     limit,
                     offset,
                     None,
                     mailbox,
+                    category,
                     None,
                     unread_only,
                     ListSort::default(),
@@ -653,7 +708,8 @@ impl Database {
                 offset,
                 None,
                 mailbox,
-                None,
+                category,
+                active_tag_filter,
                 unread_only,
                 ListSort::default(),
             )
@@ -669,6 +725,36 @@ impl Database {
         plan
     }
 
+    /// Thread-scoped subquery matching when ANY live non-spam/trash message in
+    /// `(e.account_id, e.thread_id)` carries at least one tag in `tags`.
+    fn thread_tags_match_sql(
+        tags: &[crate::models::TagCriterion],
+        params_vec: &mut Vec<Box<dyn rusqlite::ToSql>>,
+        param_idx: &mut usize,
+    ) -> String {
+        let mut clauses = Vec::with_capacity(tags.len());
+        for tag in tags {
+            let p_type = *param_idx;
+            let p_val = *param_idx + 1;
+            params_vec.push(Box::new(tag.tag_type.clone()));
+            params_vec.push(Box::new(tag.tag_value.clone()));
+            *param_idx += 2;
+            clauses.push(format!(
+                "(et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE)"
+            ));
+        }
+        format!(
+            "SELECT 1 FROM emails te INDEXED BY idx_emails_thread_latest \
+             JOIN email_tags et ON et.email_id = te.id \
+             WHERE te.account_id = e.account_id \
+               AND te.thread_id = e.thread_id \
+               AND te.is_deleted = 0 \
+               AND te.mailbox NOT IN ('spam', 'trash') \
+               AND ({})",
+            clauses.join(" OR ")
+        )
+    }
+
     /// SQL + binds behind [`Database::get_emails`], shared with the plan test.
     /// The `cursor` pages the default order only; sorted lists page by OFFSET.
     #[allow(clippy::too_many_arguments)]
@@ -679,22 +765,25 @@ impl Database {
         cursor: Option<(i64, &str)>,
         mailbox: Option<&str>,
         category: Option<&str>,
+        tag_filter: Option<&crate::models::InboxTagFilter>,
         unread_only: bool,
         sort: ListSort,
     ) -> (String, Vec<Box<dyn rusqlite::ToSql>>) {
         let mut conditions: Vec<String> = Vec::new();
         let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         let mut param_idx = 1;
-        match scope {
+        let e_tag_account_cond = match scope {
             crate::db::AccountScope::Account(account_id) => {
                 conditions.push(format!("e.account_id = ?{param_idx}"));
                 params_vec.push(Box::new(account_id.to_string()));
                 param_idx += 1;
+                "e_tag.account_id = ?1"
             }
             crate::db::AccountScope::AllEnabled => {
                 conditions.push("e.account_id IN (SELECT id FROM accounts WHERE enabled = 1)".to_string());
+                "e_tag.account_id IN (SELECT id FROM accounts WHERE enabled = 1)"
             }
-        }
+        };
 
         // Mailbox scope, shared with `count_emails` so the list and the count
         // always describe the same set.
@@ -715,11 +804,50 @@ impl Database {
             ListShape::Flat => {}
         }
 
-        // Optional Gmail-category filter, applied on top of the mailbox scope.
+        // Optional Gmail/Outlook category filter, applied on top of the mailbox scope.
         if let Some(cat) = category {
             conditions.push(format!("e.category = ?{}", param_idx));
             params_vec.push(Box::new(cat.to_string()));
             param_idx += 1;
+        }
+
+        // Optional thread-level tag filter (virtual categories + secondary tag chips).
+        // When `include_groups` has at least one non-empty group, the first group
+        // drives from `email_tags` via a `UNION` CTE so every OR branch uses
+        // `idx_email_tags_type_value` instead of scanning the full inbox.
+        let mut cte_prefix = String::new();
+        let mut has_driver_cte = false;
+        if let Some(tf) = tag_filter {
+            let mut non_empty_groups = tf.include_groups.iter().filter(|g| !g.is_empty());
+            if let Some(driver_group) = non_empty_groups.next() {
+                let mut branches = Vec::with_capacity(driver_group.len());
+                for tag in driver_group {
+                    let p_type = param_idx;
+                    let p_val = param_idx + 1;
+                    params_vec.push(Box::new(tag.tag_type.clone()));
+                    params_vec.push(Box::new(tag.tag_value.clone()));
+                    param_idx += 2;
+                    branches.push(format!(
+                        "SELECT e_tag.account_id, e_tag.thread_id \
+                         FROM email_tags et INDEXED BY idx_email_tags_type_value \
+                         CROSS JOIN emails e_tag ON e_tag.id = et.email_id \
+                         WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE \
+                           AND e_tag.is_deleted = 0 \
+                           AND e_tag.mailbox NOT IN ('spam', 'trash') \
+                           AND {e_tag_account_cond}"
+                    ));
+                }
+                cte_prefix = format!("WITH tag_matched_threads AS ({}) ", branches.join(" UNION "));
+                has_driver_cte = true;
+            }
+            for extra_group in non_empty_groups {
+                let sub = Self::thread_tags_match_sql(extra_group, &mut params_vec, &mut param_idx);
+                conditions.push(format!("EXISTS ({sub})"));
+            }
+            if !tf.exclude_tags.is_empty() {
+                let sub = Self::thread_tags_match_sql(&tf.exclude_tags, &mut params_vec, &mut param_idx);
+                conditions.push(format!("NOT EXISTS ({sub})"));
+            }
         }
 
         // The Snoozed view is not date-ordered: a date cursor does not apply.
@@ -757,10 +885,20 @@ impl Database {
         }
 
         let where_clause = conditions.join(" AND ");
+        let driver_source = if has_driver_cte {
+            "tag_matched_threads tmt CROSS JOIN emails e ON e.account_id = tmt.account_id AND e.thread_id = tmt.thread_id"
+        } else {
+            "emails e"
+        };
+        let driver_exists = if has_driver_cte {
+            " AND EXISTS (SELECT 1 FROM tag_matched_threads tmt WHERE tmt.account_id = e.account_id AND tmt.thread_id = e.thread_id)"
+        } else {
+            ""
+        };
+        let cols = qualified_email_columns("e");
         let sql = match scope_sql.shape {
             ListShape::Flat => format!(
-                "SELECT {} FROM emails e WHERE {where_clause}{cursor_on_date} ORDER BY {} {paging}",
-                EMAIL_COLUMNS,
+                "{cte_prefix}SELECT {cols} FROM {driver_source} WHERE {where_clause}{cursor_on_date} ORDER BY {} {paging}",
                 sort.order_by("e.", "e.timestamp"),
             ),
             // Two arms merged on a sort key: the woken conversations (a
@@ -772,18 +910,17 @@ impl Database {
             ListShape::InboxThreads => {
                 let window_idx = if use_offset { limit_idx + 2 } else { limit_idx + 1 };
                 params_vec.push(Box::new(if use_offset { limit + offset } else { limit }));
-                let cols = qualified_email_columns("e");
                 format!(
-                    "SELECT {EMAIL_COLUMNS} FROM (
+                    "{cte_prefix}SELECT {EMAIL_COLUMNS} FROM (
                        SELECT {cols}, snz.woke_at AS sort_ts
                        FROM thread_snoozes snz CROSS JOIN emails e
                        WHERE snz.woke_at IS NOT NULL
                          AND e.account_id = snz.account_id AND e.thread_id = snz.thread_id
-                         AND {where_clause}{cursor_on_wake}
+                         AND {where_clause}{driver_exists}{cursor_on_wake}
                        UNION ALL
                        SELECT * FROM (
                          SELECT {cols}, e.timestamp AS sort_ts
-                         FROM emails e
+                         FROM {driver_source}
                          WHERE {where_clause} AND {no_record}{cursor_on_date}
                          ORDER BY {order} LIMIT ?{window_idx}
                        )
@@ -796,13 +933,12 @@ impl Database {
             // Drives from the snooze table; pages by offset only (it is not
             // date-ordered, so a date cursor does not apply).
             ListShape::SnoozedThreads => format!(
-                "SELECT {cols}
+                "{cte_prefix}SELECT {cols}
                  FROM thread_snoozes snz CROSS JOIN emails e
                  WHERE snz.woke_at IS NULL
                    AND e.account_id = snz.account_id AND e.thread_id = snz.thread_id
-                   AND {where_clause}
+                   AND {where_clause}{driver_exists}
                  ORDER BY snz.snoozed_until ASC, e.id ASC {paging}",
-                cols = qualified_email_columns("e"),
             ),
         };
         (sql, params_vec)
@@ -2678,6 +2814,222 @@ mod tests {
                     .iter()
                     .all(|step| step.contains("idx_emails_thread_latest (account_id=? AND thread_id=?)")),
                 "{plan:?}"
+            );
+        }
+    }
+
+    fn tag_crit(tag_type: &str, tag_value: &str) -> crate::models::TagCriterion {
+        crate::models::TagCriterion {
+            tag_type: tag_type.to_string(),
+            tag_value: tag_value.to_string(),
+        }
+    }
+
+    #[test]
+    fn inbox_tag_filter_supports_virtual_category_or_and_thread_level_matching() {
+        let db = Database::new_for_testing().unwrap();
+        insert_account(&db, "acc1", "a1@example.com");
+
+        // Thread 1: older message tagged `feedback`, latest message untagged (different category too).
+        insert_email_with_category(&db, "t1-old", "acc1", "t1", 100, "primary");
+        insert_email_with_category(&db, "t1-new", "acc1", "t1", 200, "updates");
+        db.upsert_email_tag("t1-old", "intent", "feedback", None).unwrap();
+
+        // Thread 2: tagged `bug` (case-insensitive check via `BUG`).
+        insert_email_with_category(&db, "t2-1", "acc1", "t2", 300, "primary");
+        db.upsert_email_tag("t2-1", "intent", "BUG", None).unwrap();
+
+        // Thread 3: tagged `newsletter` (should not match Product virtual category).
+        insert_email_with_category(&db, "t3-1", "acc1", "t3", 400, "primary");
+        db.upsert_email_tag("t3-1", "intent", "newsletter", None).unwrap();
+
+        let filter = crate::models::InboxTagFilter {
+            include_groups: vec![vec![
+                tag_crit("intent", "feedback"),
+                tag_crit("intent", "bug"),
+                tag_crit("intent", "question"),
+            ]],
+            exclude_tags: vec![],
+        };
+
+        let listed = db
+            .get_emails_filtered(
+                AccountScope::Account("acc1"),
+                50,
+                0,
+                Some("inbox"),
+                None,
+                Some(&filter),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+
+        // Newest representative of matching threads: t2-1 (300), then t1-new (200).
+        assert_eq!(ids_of(listed), vec!["t2-1", "t1-new"]);
+    }
+
+    #[test]
+    fn inbox_tag_filter_excludes_hide_from_primary_tags_and_combines_secondary_chips() {
+        let db = Database::new_for_testing().unwrap();
+        insert_account(&db, "acc1", "a1@example.com");
+
+        insert_email_with_category(&db, "p-regular", "acc1", "t1", 100, "primary");
+        db.upsert_email_tag("p-regular", "topic", "billing", None).unwrap();
+
+        insert_email_with_category(&db, "p-news", "acc1", "t2", 200, "primary");
+        db.upsert_email_tag("p-news", "intent", "newsletter", None).unwrap();
+        db.upsert_email_tag("p-news", "topic", "billing", None).unwrap();
+
+        insert_email_with_category(&db, "u-billing", "acc1", "t3", 300, "updates");
+        db.upsert_email_tag("u-billing", "topic", "billing", None).unwrap();
+
+        // Primary with Newsletters hidden: excludes p-news and u-billing.
+        let hide_news = crate::models::InboxTagFilter {
+            include_groups: vec![],
+            exclude_tags: vec![tag_crit("intent", "newsletter")],
+        };
+        let primary_rows = db
+            .get_emails_filtered(
+                AccountScope::Account("acc1"),
+                50,
+                0,
+                Some("inbox"),
+                Some("primary"),
+                Some(&hide_news),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        assert_eq!(ids_of(primary_rows), vec!["p-regular"]);
+
+        // Virtual category Newsletters AND secondary chip topic=billing -> only p-news.
+        let combined = crate::models::InboxTagFilter {
+            include_groups: vec![
+                vec![tag_crit("intent", "newsletter")],
+                vec![tag_crit("topic", "billing")],
+            ],
+            exclude_tags: vec![],
+        };
+        let combined_rows = db
+            .get_emails_filtered(
+                AccountScope::Account("acc1"),
+                50,
+                0,
+                Some("inbox"),
+                None,
+                Some(&combined),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        assert_eq!(ids_of(combined_rows), vec!["p-news"]);
+
+        // Updates category + secondary chip topic=billing -> only u-billing.
+        let updates_billing = crate::models::InboxTagFilter {
+            include_groups: vec![vec![tag_crit("topic", "billing")]],
+            exclude_tags: vec![],
+        };
+        let updates_rows = db
+            .get_emails_filtered(
+                AccountScope::Account("acc1"),
+                50,
+                0,
+                Some("inbox"),
+                Some("updates"),
+                Some(&updates_billing),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        assert_eq!(ids_of(updates_rows), vec!["u-billing"]);
+    }
+
+    #[test]
+    fn inbox_tag_filter_all_enabled_isolates_colliding_thread_ids_and_respects_woken_snoozes() {
+        let db = Database::new_for_testing().unwrap();
+        insert_account(&db, "acc1", "a1@example.com");
+        insert_account(&db, "acc2", "a2@example.com");
+
+        // Same thread_id "shared" in both accounts; only acc1 carries `intent=newsletter`.
+        insert_email_with_category(&db, "a1-msg", "acc1", "shared", 100, "primary");
+        db.upsert_email_tag("a1-msg", "intent", "newsletter", None).unwrap();
+
+        insert_email_with_category(&db, "a2-msg", "acc2", "shared", 200, "primary");
+
+        // A woken snooze in acc1 carrying `intent=newsletter` should appear at its wake time.
+        insert_email_with_category(&db, "a1-woken", "acc1", "t-woken", 50, "primary");
+        db.upsert_email_tag("a1-woken", "intent", "newsletter", None).unwrap();
+        db.connection()
+            .execute(
+                "INSERT INTO thread_snoozes (account_id, thread_id, snoozed_until, created_at, woke_at) \
+                 VALUES ('acc1', 't-woken', 500, 0, 500)",
+                [],
+            )
+            .unwrap();
+
+        // A still-snoozed thread in acc1 carrying `intent=newsletter` must stay hidden from Inbox.
+        insert_email_with_category(&db, "a1-snoozed", "acc1", "t-snoozed", 600, "primary");
+        db.upsert_email_tag("a1-snoozed", "intent", "newsletter", None).unwrap();
+        db.connection()
+            .execute(
+                "INSERT INTO thread_snoozes (account_id, thread_id, snoozed_until, created_at, woke_at) \
+                 VALUES ('acc1', 't-snoozed', 9999999999, 0, NULL)",
+                [],
+            )
+            .unwrap();
+
+        let news_filter = crate::models::InboxTagFilter {
+            include_groups: vec![vec![tag_crit("intent", "newsletter")]],
+            exclude_tags: vec![],
+        };
+        let rows = db
+            .get_emails_filtered(
+                AccountScope::AllEnabled,
+                50,
+                0,
+                Some("inbox"),
+                None,
+                Some(&news_filter),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        // a1-woken (sort_ts=500) first, then a1-msg (sort_ts=100); a2-msg and a1-snoozed excluded.
+        assert_eq!(ids_of(rows), vec!["a1-woken", "a1-msg"]);
+
+        // Primary with exclude newsletter across AllEnabled: keeps a2-msg, excludes a1-msg and a1-woken.
+        let hide_news = crate::models::InboxTagFilter {
+            include_groups: vec![],
+            exclude_tags: vec![tag_crit("intent", "newsletter")],
+        };
+        let primary_rows = db
+            .get_emails_filtered(
+                AccountScope::AllEnabled,
+                50,
+                0,
+                Some("inbox"),
+                Some("primary"),
+                Some(&hide_news),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        assert_eq!(ids_of(primary_rows), vec!["a2-msg"]);
+    }
+
+    #[test]
+    fn inbox_tag_filter_drives_from_email_tags_index() {
+        let db = Database::new_for_testing().unwrap();
+        let filter = crate::models::InboxTagFilter {
+            include_groups: vec![vec![tag_crit("intent", "feedback"), tag_crit("intent", "bug")]],
+            exclude_tags: vec![],
+        };
+        for scope in [AccountScope::Account("acc1"), AccountScope::AllEnabled] {
+            let plan = db.explain_get_emails_filtered(scope, 50, 0, Some("inbox"), None, Some(&filter), false);
+            assert!(
+                plan.iter().any(|step| step.contains("idx_email_tags_type_value")),
+                "expected idx_email_tags_type_value in plan: {plan:?}"
             );
         }
     }

@@ -26,6 +26,7 @@ import { ReadingPane } from '@/components/EmailView/ReadingPane';
 import { ErrorBanner } from '@/components/ErrorBanner/ErrorBanner';
 import type { RulePrefill } from '@/components/Inbox/EmailRow';
 import { Inbox } from '@/components/Inbox/Inbox';
+import { VirtualCategoriesModal } from '@/components/Inbox/VirtualCategoriesModal';
 import { LensesView } from '@/components/Lenses/LensesView';
 import { LockGate } from '@/components/LockGate';
 import { LogPanel } from '@/components/LogPanel/LogPanel';
@@ -72,6 +73,13 @@ import { errorText } from '@/lib/errors';
 import { buildFeedbackEmail, type FeedbackType } from '@/lib/feedback';
 import { appendFilterToken, filterToken } from '@/lib/filterQuery';
 import { showGpuRuntimeNotice } from '@/lib/gpuRuntimeNotice';
+import {
+  buildInboxQueryFilter,
+  parseInboxTabKey,
+  resolveActiveInboxTab,
+  resolveVisibleProviderCategories,
+  serializeInboxTabKey,
+} from '@/lib/inboxCategories';
 import { mailboxTitle } from '@/lib/mailboxTitle';
 import { decideOnboarding, firstStep, type WizardStep, writeUndecided } from '@/lib/onboarding';
 import { restoredBodyHtml } from '@/lib/outbox';
@@ -132,6 +140,7 @@ import { initTranslationListeners } from '@/stores/translationStore';
 import { useUndoWindowStore } from '@/stores/undoWindowStore';
 import { type UpdateToastHost, useUpdateStore } from '@/stores/updateStore';
 import { useViewContextStore } from '@/stores/viewContextStore';
+import { useVirtualCategoryStore } from '@/stores/virtualCategoryStore';
 import type {
   ActiveFilter,
   Attachment,
@@ -145,7 +154,9 @@ import type {
   Email,
   EmailCategory,
   InboxLayout,
+  InboxTabKey,
   LensRow,
+  TagCriterion,
 } from '@/types';
 
 /** At most one list refetch per window while sync batches stream in; the
@@ -379,6 +390,27 @@ function AppInner() {
     },
   );
   const selectedCategoriesList = useMemo(() => Array.from(selectedCategories), [selectedCategories]);
+  const [inboxActiveTab, setInboxActiveTab] = usePersistedPref<InboxTabKey>(
+    'inbox_active_tab',
+    { kind: 'category', category: 'primary' },
+    {
+      parse: parseInboxTabKey,
+      serialize: serializeInboxTabKey,
+    },
+  );
+  const virtualCategories = useVirtualCategoryStore((s) => s.categories);
+  const selectedTagChips = useVirtualCategoryStore((s) => s.selectedTagChips);
+  const tagBarOpen = useVirtualCategoryStore((s) => s.tagBarOpen);
+  const loadVirtualCategories = useVirtualCategoryStore((s) => s.load);
+  const toggleTagChip = useVirtualCategoryStore((s) => s.toggleTagChip);
+  const clearTagChips = useVirtualCategoryStore((s) => s.clearTagChips);
+  const toggleTagBar = useVirtualCategoryStore((s) => s.toggleTagBar);
+  const [virtualCategoriesModalOpen, setVirtualCategoriesModalOpen] = useState(false);
+  const [virtualCategoryPrefillTags, setVirtualCategoryPrefillTags] = useState<TagCriterion[] | undefined>(undefined);
+
+  useEffect(() => {
+    void loadVirtualCategories();
+  }, [loadVirtualCategories]);
 
   // If a user disables an experimental feature (or the master AI switch) while
   // currently viewing it, redirect to inbox. Chat / memory / tasks all require AI.
@@ -546,6 +578,32 @@ function AppInner() {
       cancelled = true;
     };
   }, [activeAccountId, accountSettingsVersion, isUnified, enabledCategoryAccountsKey]);
+  const showInboxCategoryFilter =
+    (isUnified ? accounts.some((a) => a.enabled && a.provider !== 'imap') : activeAccount?.provider !== 'imap') &&
+    viewMode === 'inbox';
+  const visibleInboxProviderKeys = useMemo(
+    () =>
+      resolveVisibleProviderCategories(
+        showInboxCategoryFilter ? (availableCategories ?? undefined) : undefined,
+        viewMode === 'inbox' ? virtualCategories : [],
+      ),
+    [showInboxCategoryFilter, availableCategories, viewMode, virtualCategories],
+  );
+  const resolvedInboxTab = useMemo(
+    () => resolveActiveInboxTab(inboxActiveTab, visibleInboxProviderKeys, virtualCategories, null),
+    [inboxActiveTab, visibleInboxProviderKeys, virtualCategories],
+  );
+  const inboxQueryFilter = useMemo(
+    () => (viewMode === 'inbox' ? buildInboxQueryFilter(resolvedInboxTab, virtualCategories, selectedTagChips) : null),
+    [viewMode, resolvedInboxTab, virtualCategories, selectedTagChips],
+  );
+
+  // Secondary tag chips belong to the account being viewed; clear on account switch.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: activeAccountId is the reset trigger
+  useEffect(() => {
+    clearTagChips();
+  }, [activeAccountId, clearTagChips]);
+
   const {
     emails,
     isLoading: emailsLoading,
@@ -561,7 +619,7 @@ function AppInner() {
     silentRefetch: silentRefetchEmails,
     error: emailError,
     clearError: clearEmailError,
-  } = useEmails(selectedCategoriesList, viewModeToMailbox(viewMode));
+  } = useEmails(selectedCategoriesList, viewModeToMailbox(viewMode), inboxQueryFilter);
 
   // Keep stable refs so the sync effects always call the latest version.
   const refetchEmailsRef = useRef(refetchEmails);
@@ -1583,9 +1641,32 @@ function AppInner() {
   const handleSelectCategories = useCallback(
     (categories: Set<EmailCategory>) => {
       setSelectedCategories(new Set(categories));
+      if (categories.size === 1) {
+        const only = Array.from(categories)[0];
+        setInboxActiveTab({ kind: 'category', category: only });
+      } else {
+        setInboxActiveTab({ kind: 'all' });
+      }
     },
-    [setSelectedCategories],
+    [setSelectedCategories, setInboxActiveTab],
   );
+
+  const handleSelectInboxTab = useCallback(
+    (tab: InboxTabKey) => {
+      setInboxActiveTab(tab);
+      if (tab.kind === 'category') {
+        setSelectedCategories(new Set([tab.category]));
+      } else {
+        setSelectedCategories(new Set(VALID_CATEGORIES));
+      }
+    },
+    [setInboxActiveTab, setSelectedCategories],
+  );
+
+  const handleOpenVirtualCategoriesModal = useCallback((prefillTags?: TagCriterion[]) => {
+    setVirtualCategoryPrefillTags(prefillTags && prefillTags.length > 0 ? prefillTags : undefined);
+    setVirtualCategoriesModalOpen(true);
+  }, []);
 
   // What the right-hand chat panel offers as ambient context: the thread or
   // PDF the main view is currently showing, or null everywhere else. Pure derivation —
@@ -2029,12 +2110,19 @@ function AppInner() {
                     }}
                     selectedCategories={selectedCategories}
                     onSelectCategories={handleSelectCategories}
-                    showCategoryFilter={
-                      (isUnified
-                        ? accounts.some((a) => a.enabled && a.provider !== 'imap')
-                        : activeAccount?.provider !== 'imap') && viewMode === 'inbox'
-                    }
+                    showCategoryFilter={showInboxCategoryFilter}
                     availableCategories={availableCategories ?? undefined}
+                    activeTab={resolvedInboxTab}
+                    onSelectTab={handleSelectInboxTab}
+                    virtualCategories={virtualCategories}
+                    onManageVirtualCategories={handleOpenVirtualCategoriesModal}
+                    tagSuggestions={smartFilters}
+                    selectedTagChips={selectedTagChips}
+                    onToggleTagChip={toggleTagChip}
+                    onClearTagChips={clearTagChips}
+                    tagBarOpen={tagBarOpen}
+                    onToggleTagBar={toggleTagBar}
+                    showTagFilterControls={viewMode === 'inbox'}
                     onCollapse={inboxLayout === 'split' ? () => setIsInboxCollapsed(true) : undefined}
                     // One header button: re-dock the closed panel (keeping its
                     // conversation), or start a fresh chat while it is open.
@@ -2353,6 +2441,25 @@ function AppInner() {
               })),
               fileAttachments: state.attachments,
             });
+          }}
+        />
+      )}
+
+      {virtualCategoriesModalOpen && (
+        <VirtualCategoriesModal
+          open={virtualCategoriesModalOpen}
+          onClose={() => {
+            setVirtualCategoriesModalOpen(false);
+            setVirtualCategoryPrefillTags(undefined);
+          }}
+          initialTags={virtualCategoryPrefillTags}
+          tagSuggestions={smartFilters}
+          onCreated={(created) => {
+            // When promoting checked tag chips into a permanent tab, switch straight to it.
+            if (virtualCategoryPrefillTags && virtualCategoryPrefillTags.length > 0) {
+              clearTagChips();
+              handleSelectInboxTab({ kind: 'virtual', id: created.id });
+            }
           }}
         />
       )}

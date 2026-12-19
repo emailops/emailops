@@ -1,0 +1,272 @@
+import type {
+  EmailCategory,
+  InboxTabKey,
+  InboxTagFilter,
+  TagCriterion,
+  TagFilterType,
+  VirtualCategory,
+  VirtualCategoryColor,
+} from '@/types';
+
+export const BUILTIN_NEWSLETTERS_ID = 'builtin-newsletters';
+
+export const CANONICAL_PROVIDER_CATEGORIES: readonly EmailCategory[] = [
+  'primary',
+  'social',
+  'updates',
+  'forums',
+  'promotions',
+];
+
+export const TAG_FILTER_TYPE_ORDER: readonly TagFilterType[] = ['priority', 'intent', 'topic', 'company'];
+
+export const VIRTUAL_CATEGORY_COLORS: readonly VirtualCategoryColor[] = [
+  'cyan',
+  'purple',
+  'emerald',
+  'amber',
+  'rose',
+  'blue',
+  'indigo',
+  'orange',
+];
+
+export interface VirtualCategoryPreset {
+  key: 'newsletters' | 'feedbackQuestions' | 'actionNeeded' | 'billingFinance' | 'notifications';
+  color: VirtualCategoryColor;
+  hideFromPrimary: boolean;
+  tags: TagCriterion[];
+}
+
+export const VIRTUAL_CATEGORY_PRESETS: readonly VirtualCategoryPreset[] = [
+  {
+    key: 'newsletters',
+    color: 'cyan',
+    hideFromPrimary: true,
+    tags: [{ tagType: 'intent', tagValue: 'newsletter' }],
+  },
+  {
+    key: 'feedbackQuestions',
+    color: 'purple',
+    hideFromPrimary: false,
+    tags: [
+      { tagType: 'intent', tagValue: 'feedback' },
+      { tagType: 'intent', tagValue: 'question' },
+      { tagType: 'intent', tagValue: 'complaint' },
+    ],
+  },
+  {
+    key: 'actionNeeded',
+    color: 'rose',
+    hideFromPrimary: false,
+    tags: [
+      { tagType: 'priority', tagValue: 'urgent' },
+      { tagType: 'priority', tagValue: 'high' },
+    ],
+  },
+  {
+    key: 'billingFinance',
+    color: 'emerald',
+    hideFromPrimary: false,
+    tags: [
+      { tagType: 'topic', tagValue: 'billing' },
+      { tagType: 'topic', tagValue: 'finance' },
+    ],
+  },
+  {
+    key: 'notifications',
+    color: 'amber',
+    hideFromPrimary: true,
+    tags: [{ tagType: 'intent', tagValue: 'notification' }],
+  },
+];
+
+const VALID_PROVIDER_SET = new Set<string>(CANONICAL_PROVIDER_CATEGORIES);
+
+export function tagCriterionKey(tag: TagCriterion): string {
+  return `${tag.tagType}:${tag.tagValue.trim().toLowerCase()}`;
+}
+
+export function hasTagCriterion(list: readonly TagCriterion[], target: TagCriterion): boolean {
+  const key = tagCriterionKey(target);
+  return list.some((item) => tagCriterionKey(item) === key);
+}
+
+export function toggleTagCriterion(list: readonly TagCriterion[], target: TagCriterion): TagCriterion[] {
+  const key = tagCriterionKey(target);
+  if (list.some((item) => tagCriterionKey(item) === key)) {
+    return list.filter((item) => tagCriterionKey(item) !== key);
+  }
+  return [...list, target];
+}
+
+/** Group selected secondary tag chips by `tagType` (OR within same type, AND across types). */
+export function groupTagCriteria(tags: readonly TagCriterion[]): TagCriterion[][] {
+  const buckets = new Map<TagFilterType, TagCriterion[]>();
+  const seen = new Set<string>();
+  for (const tag of tags) {
+    const cleanValue = tag.tagValue.trim();
+    if (!cleanValue) continue;
+    const key = `${tag.tagType}:${cleanValue.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const list = buckets.get(tag.tagType) ?? [];
+    list.push({ tagType: tag.tagType, tagValue: cleanValue });
+    buckets.set(tag.tagType, list);
+  }
+  const groups: TagCriterion[][] = [];
+  for (const type of TAG_FILTER_TYPE_ORDER) {
+    const list = buckets.get(type);
+    if (list && list.length > 0) groups.push(list);
+  }
+  return groups;
+}
+
+export function serializeInboxTabKey(tab: InboxTabKey): string {
+  switch (tab.kind) {
+    case 'all':
+      return 'all';
+    case 'category':
+      return `category:${tab.category}`;
+    case 'virtual':
+      return `virtual:${tab.id}`;
+  }
+}
+
+export function parseInboxTabKey(raw: string): InboxTabKey | null {
+  const trimmed = raw.trim();
+  if (trimmed === 'all') return { kind: 'all' };
+  if (trimmed.startsWith('category:')) {
+    const cat = trimmed.slice('category:'.length);
+    return VALID_PROVIDER_SET.has(cat) ? { kind: 'category', category: cat as EmailCategory } : null;
+  }
+  if (trimmed.startsWith('virtual:')) {
+    const id = trimmed.slice('virtual:'.length).trim();
+    return id ? { kind: 'virtual', id } : null;
+  }
+  return null;
+}
+
+/**
+ * Provider category tabs visible in the Inbox.
+ *
+ * Gmail/Outlook accounts expose their synced provider categories. IMAP accounts
+ * have no provider categories, so when at least one virtual category is enabled
+ * we synthesize `['primary']` so IMAP users get `All | Primary | <virtuals>`
+ * with real split-inbox noise reduction.
+ */
+export function resolveVisibleProviderCategories(
+  availableCategories: readonly EmailCategory[] | undefined,
+  virtualCategories: readonly VirtualCategory[],
+): EmailCategory[] {
+  if (availableCategories && availableCategories.length > 0) {
+    const allowed = new Set(availableCategories);
+    return CANONICAL_PROVIDER_CATEGORIES.filter((c) => allowed.has(c));
+  }
+  if (virtualCategories.some((vc) => vc.enabled)) {
+    return ['primary'];
+  }
+  return [];
+}
+
+/** Resolve the effective active tab, falling back to All during search or if a tab vanished. */
+export function resolveActiveInboxTab(
+  requested: InboxTabKey,
+  visibleProviderCategories: readonly EmailCategory[],
+  virtualCategories: readonly VirtualCategory[],
+  searchQuery: string | null,
+): InboxTabKey {
+  if (searchQuery) return { kind: 'all' };
+  if (requested.kind === 'all') return requested;
+  if (requested.kind === 'category') {
+    return visibleProviderCategories.includes(requested.category) ? requested : { kind: 'all' };
+  }
+  const found = virtualCategories.some((vc) => vc.enabled && vc.id === requested.id);
+  return found ? requested : { kind: 'all' };
+}
+
+export interface InboxQueryFilter {
+  category: EmailCategory | null;
+  tagFilter: InboxTagFilter | null;
+}
+
+/**
+ * Pure planner translating the active Inbox tab, enabled virtual categories,
+ * and checked secondary tag chips into the backend `get_emails` filter arguments.
+ */
+export function buildInboxQueryFilter(
+  activeTab: InboxTabKey,
+  virtualCategories: readonly VirtualCategory[],
+  selectedTagChips: readonly TagCriterion[],
+): InboxQueryFilter {
+  const chipGroups = groupTagCriteria(selectedTagChips);
+
+  if (activeTab.kind === 'all') {
+    return {
+      category: null,
+      tagFilter: chipGroups.length > 0 ? { includeGroups: chipGroups, excludeTags: [] } : null,
+    };
+  }
+
+  if (activeTab.kind === 'category') {
+    const excludeTags: TagCriterion[] = [];
+    if (activeTab.category === 'primary') {
+      const selectedKeys = new Set(selectedTagChips.map(tagCriterionKey));
+      const seenExcluded = new Set<string>();
+      for (const vc of virtualCategories) {
+        if (!vc.enabled || !vc.hideFromPrimary) continue;
+        for (const tag of vc.tags) {
+          const key = tagCriterionKey(tag);
+          if (selectedKeys.has(key) || seenExcluded.has(key)) continue;
+          seenExcluded.add(key);
+          excludeTags.push(tag);
+        }
+      }
+    }
+    const hasTagFilter = chipGroups.length > 0 || excludeTags.length > 0;
+    return {
+      category: activeTab.category,
+      tagFilter: hasTagFilter ? { includeGroups: chipGroups, excludeTags } : null,
+    };
+  }
+
+  const activeVirtual = virtualCategories.find((vc) => vc.enabled && vc.id === activeTab.id);
+  if (!activeVirtual || activeVirtual.tags.length === 0) {
+    return {
+      category: null,
+      tagFilter: chipGroups.length > 0 ? { includeGroups: chipGroups, excludeTags: [] } : null,
+    };
+  }
+
+  return {
+    category: null,
+    tagFilter: {
+      includeGroups: [activeVirtual.tags, ...chipGroups],
+      excludeTags: [],
+    },
+  };
+}
+
+/** Dark-theme-safe active tab color classes per virtual category palette key. */
+export const VIRTUAL_CATEGORY_TAB_ACTIVE: Record<VirtualCategoryColor, string> = {
+  blue: 'text-blue-600 border-blue-600',
+  emerald: 'text-emerald-600 border-emerald-600',
+  amber: 'text-amber-600 border-amber-600',
+  purple: 'text-purple-600 border-purple-600',
+  rose: 'text-rose-600 border-rose-600',
+  cyan: 'text-cyan-600 border-cyan-600',
+  indigo: 'text-indigo-600 border-indigo-600',
+  orange: 'text-orange-600 border-orange-600',
+};
+
+/** Dark-theme-safe swatch / dot classes per virtual category palette key. */
+export const VIRTUAL_CATEGORY_DOT: Record<VirtualCategoryColor, string> = {
+  blue: 'bg-blue-500',
+  emerald: 'bg-emerald-500',
+  amber: 'bg-amber-500',
+  purple: 'bg-purple-500',
+  rose: 'bg-rose-500',
+  cyan: 'bg-cyan-500',
+  indigo: 'bg-indigo-500',
+  orange: 'bg-orange-500',
+};

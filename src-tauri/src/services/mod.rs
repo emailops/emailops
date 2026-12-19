@@ -65,3 +65,4 @@ pub mod unsubscribe;
 // Desktop-only: the release update checker. Meaningless for a served app.
 #[cfg(feature = "desktop")]
 pub mod updates;
+pub mod virtual_categories;

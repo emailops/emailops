@@ -5564,3 +5564,28 @@ whole defect classes.
 **Rejected:** Adding prose checklists to `CLAUDE.md` alone without automated enforcement (decays over
 long sessions and cannot catch sibling-path omissions); relying solely on front-loaded plan-time
 review (misses implementation-level bugs in callers, concurrency, and provider quirks).
+
+## 2026-12-19 — Inbox virtual categories (split-inbox tabs) + collapsible secondary tag-chip filter
+
+**Decision:** Enhance the Inbox category strip with two complementary mechanisms backed by SQL
+thread-level filtering (`Database::get_emails_filtered`): (1) **Virtual categories** — user-defined
+OR-groups of classified tags (`priority`, `intent`, `topic`, `company`) rendered as top-level tabs
+alongside provider categories, with a per-tab **"Hide from Primary"** option (default ON) that
+splits matching threads out of `Primary` while `All` still shows everything; ships pre-populated
+with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a `Primary` tab for
+IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; and
+(2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
+active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
+one-click "Save as tab" promotion path. Sidebar Smart Filters remain untouched as global search
+across Inbox, Archive, Sent, and folders. Virtual categories are persisted via validated backend
+commands in `user_preferences` (`virtual_categories`) without a schema migration.
+**Context:** Inbox noise (such as newsletters landing in Primary) could not be separated without
+clicking sidebar filters that hijacked the search box, disabled category tabs, pulled in Archive/Sent,
+and only supported `AND`. Pushing category and tag predicates into SQL (driving `include_groups`
+from `idx_email_tags_type_value` via a `UNION` CTE and requesting `limit + 1` to avoid a separate
+`COUNT(*)`) keeps pagination accurate and sub-millisecond on large mailboxes.
+**Rejected:** Tag-chip bar only (does not calm Primary by default without manual clicks); virtual
+categories only (lacks quick ad-hoc slicing inside a category); removing tag groups from the
+sidebar Smart Filters (sidebar filters still serve cross-mailbox search including Archive/Sent);
+client-side tag filtering over loaded pages (rare tags would appear empty until scrolling through
+hundreds of messages).

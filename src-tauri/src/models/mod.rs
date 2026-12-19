@@ -10,6 +10,12 @@ pub mod headers;
 pub mod lens;
 pub mod outbox;
 pub mod shared_docs;
+pub mod virtual_category;
+
+pub use virtual_category::{
+    InboxTagFilter, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES, ALLOWED_TAG_TYPES,
+    ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_EXCLUDE_TAGS, MAX_INCLUDE_GROUPS, MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS), ts(export, export_to = "../src/types/generated/"))]

@@ -398,6 +398,34 @@ export interface ActiveFilter {
   value: string;
 }
 
+export type TagFilterType = 'priority' | 'intent' | 'topic' | 'company';
+
+export interface TagCriterion {
+  tagType: TagFilterType;
+  tagValue: string;
+}
+
+export type VirtualCategoryColor = 'blue' | 'emerald' | 'amber' | 'purple' | 'rose' | 'cyan' | 'indigo' | 'orange';
+
+export interface VirtualCategory {
+  id: string;
+  name: string;
+  tags: TagCriterion[];
+  hideFromPrimary: boolean;
+  color: VirtualCategoryColor;
+  enabled: boolean;
+}
+
+export interface InboxTagFilter {
+  includeGroups: TagCriterion[][];
+  excludeTags: TagCriterion[];
+}
+
+export type InboxTabKey =
+  | { kind: 'all' }
+  | { kind: 'category'; category: EmailCategory }
+  | { kind: 'virtual'; id: string };
+
 /** Where a page of a list with a query continues. Opaque to the UI: it comes
  *  from one page and goes back with the next. */
 export interface ThreadCursor {

@@ -435,5 +435,57 @@
     "replyAria": "{{sender}} antworten, {{date}}",
     "moreAria": "Weitere Aktionen für die Nachricht von {{sender}}, {{date}}",
     "delete": "Löschen"
+  },
+  "tagFilterBar": {
+    "toggleAria": "Nach Tags filtern",
+    "toggleTitle": "Aktiven Tab nach Tags filtern",
+    "groupAria": "Tag-Filtergruppen",
+    "allTypes": "Alle",
+    "types": {
+      "priority": "Priorität",
+      "intent": "Absicht",
+      "topic": "Thema",
+      "company": "Unternehmen"
+    },
+    "saveAsTab": "Als Tab speichern",
+    "clearFilters": "Tag-Filter zurücksetzen",
+    "more": "+{{count}} weitere",
+    "less": "Weniger",
+    "empty": "Noch keine Tags vorhanden — klassifiziere E-Mails, um nach Tags zu filtern"
+  },
+  "virtualCategories": {
+    "manage": "Virtuelle Kategorien verwalten",
+    "title": "Virtuelle Kategorien",
+    "subtitle": "Erstelle eigene Posteingangs-Tabs aus Tag-Gruppen (ODER) und blende sie optional aus Allgemein aus.",
+    "createTitle": "Neue virtuelle Kategorie",
+    "editTitle": "Virtuelle Kategorie bearbeiten",
+    "add": "Neue virtuelle Kategorie",
+    "empty": "Noch keine virtuellen Kategorien eingerichtet.",
+    "nameLabel": "Tab-Name",
+    "namePlaceholder": "z. B. Produkt-Feedback",
+    "colorLabel": "Tab-Farbe",
+    "hideFromPrimaryLabel": "Passende Konversationen aus Allgemein ausblenden",
+    "hideFromPrimaryHint": "Passende Konversationen verlassen Allgemein und erscheinen in diesem Tab. Alle zeigt weiterhin alles.",
+    "hiddenFromPrimaryBadge": "Aus Allgemein ausgeblendet",
+    "tagsLabel": "Passende Tags",
+    "tagsHint": "Eine Konversation erscheint in diesem Tab, wenn mindestens eine Nachricht einen dieser Tags trägt (ODER).",
+    "tagTypeAria": "Tag-Typ",
+    "tagValuePlaceholder": "Tag-Wert (z. B. newsletter, bug, feedback)",
+    "templatesTitle": "Schnellvorlagen",
+    "moveUp": "Nach oben",
+    "moveDown": "Nach unten",
+    "on": "An",
+    "off": "Aus",
+    "presets": {
+      "newsletters": "Newsletter",
+      "feedbackQuestions": "Feedback & Fragen",
+      "actionNeeded": "Handlungsbedarf",
+      "billingFinance": "Rechnungen & Finanzen",
+      "notifications": "Benachrichtigungen"
+    },
+    "errors": {
+      "nameRequired": "Gib einen Namen für diese virtuelle Kategorie ein.",
+      "tagsRequired": "Füge mindestens einen Tag hinzu."
+    }
   }
 }

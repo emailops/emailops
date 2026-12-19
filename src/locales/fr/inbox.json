@@ -435,5 +435,57 @@
     "replyAria": "Répondre à {{sender}}, {{date}}",
     "moreAria": "Autres actions pour le message de {{sender}}, {{date}}",
     "delete": "Supprimer"
+  },
+  "tagFilterBar": {
+    "toggleAria": "Filtrer par étiquettes",
+    "toggleTitle": "Filtrer l’onglet actif par étiquettes",
+    "groupAria": "Groupes de filtres d’étiquettes",
+    "allTypes": "Toutes",
+    "types": {
+      "priority": "Priorité",
+      "intent": "Intention",
+      "topic": "Sujet",
+      "company": "Entreprise"
+    },
+    "saveAsTab": "Enregistrer en onglet",
+    "clearFilters": "Effacer les filtres d’étiquettes",
+    "more": "+{{count}} de plus",
+    "less": "Moins",
+    "empty": "Aucune étiquette disponible — classez des courriels pour filtrer par étiquette"
+  },
+  "virtualCategories": {
+    "manage": "Gérer les catégories virtuelles",
+    "title": "Catégories virtuelles",
+    "subtitle": "Créez des onglets personnalisés à partir d’étiquettes (OU) et masquez-les de Principal si souhaité.",
+    "createTitle": "Nouvelle catégorie virtuelle",
+    "editTitle": "Modifier la catégorie virtuelle",
+    "add": "Nouvelle catégorie virtuelle",
+    "empty": "Aucune catégorie virtuelle configurée.",
+    "nameLabel": "Nom de l’onglet",
+    "namePlaceholder": "ex. Retours produit",
+    "colorLabel": "Couleur de l’onglet",
+    "hideFromPrimaryLabel": "Masquer les fils correspondants de Principal",
+    "hideFromPrimaryHint": "Les fils correspondants quittent Principal et apparaissent dans cet onglet. Tout affiche toujours tous les messages.",
+    "hiddenFromPrimaryBadge": "Masqué de Principal",
+    "tagsLabel": "Étiquettes correspondantes",
+    "tagsHint": "Un fil apparaît dans cet onglet dès qu’un message porte au moins une de ces étiquettes (OU).",
+    "tagTypeAria": "Type d’étiquette",
+    "tagValuePlaceholder": "Valeur (ex. newsletter, bug, feedback)",
+    "templatesTitle": "Modèles rapides",
+    "moveUp": "Monter",
+    "moveDown": "Descendre",
+    "on": "Actif",
+    "off": "Inactif",
+    "presets": {
+      "newsletters": "Newsletters",
+      "feedbackQuestions": "Retours et questions",
+      "actionNeeded": "Action requise",
+      "billingFinance": "Facturation et finances",
+      "notifications": "Notifications"
+    },
+    "errors": {
+      "nameRequired": "Saisissez un nom pour cette catégorie virtuelle.",
+      "tagsRequired": "Ajoutez au moins une étiquette."
+    }
   }
 }

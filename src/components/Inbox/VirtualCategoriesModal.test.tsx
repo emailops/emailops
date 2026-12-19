@@ -1,0 +1,142 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock('@/lib/api', () => ({
+  currentPlatform: () => 'macos',
+  getClassificationConfig: vi.fn(async () => ({
+    enabled: true,
+    classifyPrevious: false,
+    intents: ['newsletter', 'feedback', 'question', 'bug'],
+    topics: ['billing', 'support'],
+    categories: ['primary'],
+  })),
+  getVirtualCategories: vi.fn(async () => []),
+  saveVirtualCategories: vi.fn(async (list) => list),
+}));
+
+import * as api from '@/lib/api';
+import { useVirtualCategoryStore } from '@/stores/virtualCategoryStore';
+import type { VirtualCategory } from '@/types';
+import { VirtualCategoriesModal } from './VirtualCategoriesModal';
+
+let container: HTMLDivElement;
+let root: Root;
+
+const newsletters: VirtualCategory = {
+  id: 'builtin-newsletters',
+  name: 'Newsletters',
+  tags: [{ tagType: 'intent', tagValue: 'newsletter' }],
+  hideFromPrimary: true,
+  color: 'cyan',
+  enabled: true,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  useVirtualCategoryStore.getState().reset();
+  useVirtualCategoryStore.setState({ categories: [newsletters], loaded: true });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+describe('VirtualCategoriesModal', () => {
+  it('creates a multi-tag OR virtual category with hideFromPrimary enabled by default', async () => {
+    const onCreated = vi.fn();
+    await act(async () => {
+      root.render(<VirtualCategoriesModal open onClose={vi.fn()} tagSuggestions={[]} onCreated={onCreated} />);
+    });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-new-btn"]')?.click();
+    });
+
+    const nameInput = container.querySelector<HTMLInputElement>('[data-testid="vc-name-input"]');
+    const tagInput = container.querySelector<HTMLInputElement>('[data-testid="vc-tag-value-input"]');
+    const addBtn = container.querySelector<HTMLButtonElement>('[data-testid="vc-add-tag-btn"]');
+    const hideBox = container.querySelector<HTMLInputElement>('[data-testid="vc-hide-from-primary-checkbox"]');
+
+    expect(hideBox?.checked).toBe(true);
+
+    await act(async () => {
+      if (nameInput) setInputValue(nameInput, 'Product');
+      if (tagInput) setInputValue(tagInput, 'feedback');
+    });
+    await act(async () => addBtn?.click());
+
+    await act(async () => {
+      if (tagInput) setInputValue(tagInput, 'bug');
+    });
+    await act(async () => addBtn?.click());
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-save-btn"]')?.click();
+    });
+
+    expect(api.saveVirtualCategories).toHaveBeenCalledTimes(1);
+    const saved = vi.mocked(api.saveVirtualCategories).mock.calls[0][0];
+    expect(saved).toHaveLength(2);
+    expect(saved[1]).toMatchObject({
+      name: 'Product',
+      hideFromPrimary: true,
+      tags: [
+        { tagType: 'intent', tagValue: 'feedback' },
+        { tagType: 'intent', tagValue: 'bug' },
+      ],
+    });
+    expect(onCreated).toHaveBeenCalledWith(saved[1]);
+  });
+
+  it('shows a validation error banner when trying to save without a name', async () => {
+    await act(async () => {
+      root.render(
+        <VirtualCategoriesModal
+          open
+          onClose={vi.fn()}
+          initialTags={[{ tagType: 'intent', tagValue: 'bug' }]}
+          tagSuggestions={[]}
+        />,
+      );
+    });
+
+    // Opened straight in editor mode with pre-filled tag chip
+    expect(container.querySelector('[data-testid="vc-selected-tags"]')?.textContent).toContain('bug');
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-save-btn"]')?.click();
+    });
+
+    expect(container.querySelector('[data-testid="vc-error-banner"]')?.textContent).toBe(
+      'inbox:virtualCategories.errors.nameRequired',
+    );
+    expect(api.saveVirtualCategories).not.toHaveBeenCalled();
+  });
+
+  it('deletes an existing virtual category', async () => {
+    await act(async () => {
+      root.render(<VirtualCategoriesModal open onClose={vi.fn()} tagSuggestions={[]} />);
+    });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-delete-builtin-newsletters"]')?.click();
+    });
+
+    expect(api.saveVirtualCategories).toHaveBeenCalledWith([]);
+  });
+});

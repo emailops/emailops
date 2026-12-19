@@ -236,6 +236,8 @@ macro_rules! app_commands {
             commands::calendar::remove_calendar_feed,
             commands::preferences::get_pref,
             commands::preferences::set_pref,
+            commands::preferences::get_virtual_categories,
+            commands::preferences::save_virtual_categories,
             commands::preferences::get_auto_n_ctx,
             commands::preferences::show_main_window,
             commands::preferences::get_system_locale,

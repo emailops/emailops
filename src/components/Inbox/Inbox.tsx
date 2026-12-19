@@ -5,6 +5,13 @@ import { useSenderNames } from '@/hooks/useSenderNames';
 import { accountColorClass } from '@/lib/colors';
 import { filterFromQuery } from '@/lib/filterQuery';
 import {
+  BUILTIN_NEWSLETTERS_ID,
+  resolveActiveInboxTab,
+  resolveVisibleProviderCategories,
+  VIRTUAL_CATEGORY_DOT,
+  VIRTUAL_CATEGORY_TAB_ACTIVE,
+} from '@/lib/inboxCategories';
+import {
   DEFAULT_LIST_COLUMNS,
   DEFAULT_LIST_SORT,
   LIST_COLUMNS_PREF,
@@ -22,12 +29,13 @@ import { isHiddenFromInbox, isFlagged as isJunkFlagged, useJunkStore } from '@/s
 import { useSelectionStore } from '@/stores/selectionStore';
 import { useShortcutStore } from '@/stores/shortcutStore';
 import { useTagStore } from '@/stores/tagStore';
-import type { Email, EmailCategory } from '@/types';
+import type { Email, EmailCategory, InboxTabKey, SmartFilter, TagCriterion, VirtualCategory } from '@/types';
 import { ActiveSearchNotice } from './ActiveSearchNotice';
 import { BulkToolbar } from './BulkToolbar';
 import type { RulePrefill } from './EmailRow';
 import { FolderCleanup } from './FolderCleanup';
 import { InboxSearchBox } from './InboxSearchBox';
+import { InboxTagFilterBar } from './InboxTagFilterBar';
 import { ListColumnHeader } from './ListColumnHeader';
 import { ReadFilterToggle } from './ReadFilterToggle';
 import { VirtualEmailList } from './VirtualEmailList';
@@ -60,6 +68,26 @@ interface InboxProps {
    *  When undefined, no tabs render (treated as "not yet known"). The parent should
    *  combine this with `showCategoryFilter` to gate visibility for non-Gmail accounts. */
   availableCategories?: EmailCategory[];
+  /** Unified active tab (All, provider category, or virtual category). When omitted,
+   *  derived from `selectedCategories` for backwards compatibility with legacy callers. */
+  activeTab?: InboxTabKey;
+  /** Called when the user selects any tab (All, provider category, or virtual category). */
+  onSelectTab?: (tab: InboxTabKey) => void;
+  /** User-configured virtual categories rendered alongside provider category tabs. */
+  virtualCategories?: VirtualCategory[];
+  /** Open the virtual categories manager modal (optionally pre-filled with tag chips). */
+  onManageVirtualCategories?: (prefillTags?: TagCriterion[]) => void;
+  /** Ranked tag suggestions powering the collapsible tag-chip filter bar. */
+  tagSuggestions?: SmartFilter[];
+  /** Currently checked secondary tag filter chips. */
+  selectedTagChips?: TagCriterion[];
+  onToggleTagChip?: (tag: TagCriterion) => void;
+  onClearTagChips?: () => void;
+  /** Whether the collapsible tag-chip bar below tabs is expanded. */
+  tagBarOpen?: boolean;
+  onToggleTagBar?: () => void;
+  /** True on the Inbox view: shows the tag-filter toggle button and virtual-category affordances. */
+  showTagFilterControls?: boolean;
   onCollapse?: () => void;
   /** Header chat button. With the panel open it starts a fresh chat; with the
    *  panel closed (`isChatPanelOpen` false) it re-docks the panel. Omitted
@@ -181,6 +209,17 @@ export function Inbox({
   onSelectCategories,
   showCategoryFilter = true,
   availableCategories,
+  activeTab: controlledActiveTab,
+  onSelectTab,
+  virtualCategories = [],
+  onManageVirtualCategories,
+  tagSuggestions = [],
+  selectedTagChips = [],
+  onToggleTagChip,
+  onClearTagChips,
+  tagBarOpen = false,
+  onToggleTagBar,
+  showTagFilterControls = false,
   onCollapse,
   onNewChat,
   onOpenInTab,
@@ -196,17 +235,20 @@ export function Inbox({
   width,
 }: InboxProps) {
   const { t } = useTranslation(['inbox', 'common', 'chat', 'sidebar']);
-  // Only render tabs for categories the active account is actually
-  // syncing. Unspecified → render no tabs. Previously this fell back to a
-  // hard-coded Primary/Social/Updates trio, which on a fresh app start
-  // briefly showed Updates/Social as filterable even when the Gmail account
-  // was configured to sync only Primary (the parent passes `undefined` until
-  // getAccountSettings resolves).
+  const enabledVirtualCategories = useMemo(() => virtualCategories.filter((vc) => vc.enabled), [virtualCategories]);
+
+  // Only render provider tabs for categories the active account is actually
+  // syncing, or synthesize `primary` on IMAP when virtual categories are active
+  // so IMAP users get `All | Primary | <virtuals>` split-inbox tabs.
+  const visibleProviderKeys = useMemo(() => {
+    const providerAllowed = showCategoryFilter ? availableCategories : undefined;
+    return resolveVisibleProviderCategories(providerAllowed, showTagFilterControls ? enabledVirtualCategories : []);
+  }, [availableCategories, showCategoryFilter, showTagFilterControls, enabledVirtualCategories]);
+
   const visibleCategories = useMemo(() => {
-    if (!availableCategories) return [];
-    const allowed = new Set(availableCategories);
+    const allowed = new Set(visibleProviderKeys);
     return CATEGORIES.filter((c) => allowed.has(c.key));
-  }, [availableCategories]);
+  }, [visibleProviderKeys]);
 
   const searchQuery = useEmailStore((s) => s.searchQuery);
   const unreadOnly = useEmailStore((s) => s.unreadOnly);
@@ -215,39 +257,42 @@ export function Inbox({
   const listError = useEmailStore((s) => s.listError);
 
   // Active tab selection model:
-  // - "all" while a search is active: search spans every category, and the
-  //   tabs are disabled until it is cleared (the user's pick is kept for then)
-  // - "all" when every visible category is selected (or none — treat as "all")
-  // - a single category key when exactly that one is selected
-  // - falls back to "all" for mixed states (which only happen via legacy persisted prefs)
-  const activeTabKey: 'all' | EmailCategory = useMemo(() => {
-    if (searchQuery || visibleCategories.length === 0) return 'all';
+  // When `activeTab` is passed by the parent, resolve it against visible provider
+  // and enabled virtual tabs (falling back to "all" during search or if a tab
+  // vanished). Otherwise derive it from legacy `selectedCategories` for tests.
+  const activeTab: InboxTabKey = useMemo(() => {
+    if (controlledActiveTab) {
+      return resolveActiveInboxTab(controlledActiveTab, visibleProviderKeys, virtualCategories, searchQuery);
+    }
+    if (searchQuery || visibleCategories.length === 0) return { kind: 'all' };
     const allSelected = visibleCategories.every((c) => selectedCategories.has(c.key));
-    if (allSelected || selectedCategories.size === 0) return 'all';
+    if (allSelected || selectedCategories.size === 0) return { kind: 'all' };
     if (selectedCategories.size === 1) {
       const only = Array.from(selectedCategories)[0];
-      if (visibleCategories.some((c) => c.key === only)) return only;
+      if (visibleCategories.some((c) => c.key === only)) return { kind: 'category', category: only };
     }
-    return 'all';
-  }, [searchQuery, visibleCategories, selectedCategories]);
+    return { kind: 'all' };
+  }, [controlledActiveTab, visibleProviderKeys, virtualCategories, searchQuery, visibleCategories, selectedCategories]);
 
   // Per-account guard: ensures the auto-expand-to-All recovery (see effect below)
   // fires at most once per account per app session, so an explicit user pick
   // isn't immediately overridden.
   const autoExpandedAccountsRef = useRef<Set<string>>(new Set());
 
-  const handleTabClick = useCallback(
-    (key: 'all' | EmailCategory) => {
-      if (key === 'all') {
+  const handleSelectTab = useCallback(
+    (tab: InboxTabKey) => {
+      if (onSelectTab) {
+        onSelectTab(tab);
+      } else if (tab.kind === 'all') {
         onSelectCategories(new Set(visibleCategories.map((c) => c.key)));
-      } else {
-        onSelectCategories(new Set([key]));
+      } else if (tab.kind === 'category') {
+        onSelectCategories(new Set([tab.category]));
       }
       // User made an explicit choice — mark this account as handled so the
       // auto-expand effect below stops nudging the selection.
       if (accountId) autoExpandedAccountsRef.current.add(accountId);
     },
-    [accountId, onSelectCategories, visibleCategories],
+    [accountId, onSelectTab, onSelectCategories, visibleCategories],
   );
   // `min-w-0` pairs with `flex-1`: without it the column keeps its
   // min-content width and overflows (clipping its own toolbar buttons) rather
@@ -314,14 +359,26 @@ export function Inbox({
     if (searchQuery || activeFilter) return emails;
     // In navigation mode (jumped to a specific email), skip category filtering
     if (navigationMode) return emails;
-    // Category filter is Gmail-specific; skip for IMAP and other non-Gmail accounts
-    if (!showCategoryFilter) return emails;
-    if (selectedCategories.size === 0) return emails;
-    // An empty category stays empty, even during a sync: the empty state says
-    // the sync is running, and other categories' mail under the highlighted tab
-    // would misreport what it holds.
+    if (controlledActiveTab) {
+      // Virtual categories and "All" span every provider category (server-filtered).
+      if (activeTab.kind !== 'category') return emails;
+      if (!showCategoryFilter && !showTagFilterControls) return emails;
+      return emails.filter((email) => email.category === activeTab.category);
+    }
+    // Legacy callers passing only `selectedCategories` (without `activeTab`).
+    if (!showCategoryFilter || selectedCategories.size === 0) return emails;
     return emails.filter((email) => selectedCategories.has(email.category));
-  }, [emails, selectedCategories, activeFilter, navigationMode, showCategoryFilter, searchQuery]);
+  }, [
+    emails,
+    controlledActiveTab,
+    activeTab,
+    selectedCategories,
+    activeFilter,
+    navigationMode,
+    showCategoryFilter,
+    showTagFilterControls,
+    searchQuery,
+  ]);
 
   // Junk removal is applied last and only when the user asked for it. It is a
   // view filter, nothing more: the message stays where the server put it and
@@ -378,35 +435,28 @@ export function Inbox({
   useEffect(() => {
     if (!accountId || !showCategoryFilter) return;
     if (isLoading || isSyncing) return;
-    // Skip while search or a smart filter is active: `emails` is server-filtered
-    // to those results and category tabs are visually bypassed (see filteredEmails
-    // above). Mutating the category selection here would silently overwrite the
-    // user's preference for when they clear the search.
-    if (searchQuery || activeFilter) return;
+    // Skip while search, a smart filter, a virtual tab, or secondary tag chips are active.
+    if (searchQuery || activeFilter || activeTab.kind !== 'category' || selectedTagChips.length > 0) return;
     if (visibleCategories.length <= 1) return;
     if (emails.length === 0) return;
     if (autoExpandedAccountsRef.current.has(accountId)) return;
-    const allSelected = visibleCategories.every((c) => selectedCategories.has(c.key));
-    if (allSelected) {
-      autoExpandedAccountsRef.current.add(accountId);
-      return;
-    }
-    const hasAnyMatch = emails.some((e) => selectedCategories.has(e.category));
+    const hasAnyMatch = emails.some((e) => e.category === activeTab.category);
     if (!hasAnyMatch) {
       autoExpandedAccountsRef.current.add(accountId);
-      onSelectCategories(new Set(visibleCategories.map((c) => c.key)));
+      handleSelectTab({ kind: 'all' });
     }
   }, [
     accountId,
     emails,
-    selectedCategories,
+    activeTab,
+    selectedTagChips.length,
     visibleCategories,
     isSyncing,
     isLoading,
     showCategoryFilter,
     searchQuery,
     activeFilter,
-    onSelectCategories,
+    handleSelectTab,
   ]);
 
   // Load tags for visible emails
@@ -476,8 +526,8 @@ export function Inbox({
   // user can edit their search or switch categories even when the current
   // query/filter yields zero results.
   const hasActiveFilter = Boolean(searchQuery) || Boolean(activeFilter);
-  const hasCategoryFilter =
-    showCategoryFilter && selectedCategories.size > 0 && selectedCategories.size < visibleCategories.length;
+  const hasTagChips = showTagFilterControls && selectedTagChips.length > 0;
+  const hasCategoryFilter = activeTab.kind !== 'all';
   // A sidebar filter travels as a one-token query; anything else is a
   // free-text search.
   const isTextSearch = Boolean(searchQuery?.trim()) && !filterFromQuery(searchQuery);
@@ -489,7 +539,7 @@ export function Inbox({
         ? t('inbox:readFilter.empty')
         : isTextSearch
           ? t('inbox:emptyState.noSearchResults')
-          : hasActiveFilter || hasCategoryFilter
+          : hasActiveFilter || hasCategoryFilter || hasTagChips
             ? t('inbox:emptyState.noFilterResults')
             : t('inbox:emptyState.noEmails');
   // A search has its own way out (ActiveSearchNotice) and a sync is filling
@@ -498,13 +548,23 @@ export function Inbox({
     if (listError) return onRetry ? { label: t('common:actions.retry'), onClick: onRetry } : undefined;
     if (isSyncing || hasActiveFilter) return undefined;
     if (unreadOnly) return { label: t('inbox:emptyState.showAll'), onClick: () => setUnreadOnly(false) };
+    if (hasTagChips && onClearTagChips) {
+      return { label: t('inbox:tagFilterBar.clearFilters'), onClick: onClearTagChips };
+    }
     if (hasCategoryFilter) {
-      return { label: t('inbox:emptyState.showAllCategories'), onClick: () => handleTabClick('all') };
+      return { label: t('inbox:emptyState.showAllCategories'), onClick: () => handleSelectTab({ kind: 'all' }) };
     }
     return onSync ? { label: t('inbox:emptyState.syncNow'), onClick: onSync } : undefined;
   })();
 
-  const showTabs = showCategoryFilter && visibleCategories.length > 0;
+  const displayedVirtualTabs = showTagFilterControls ? enabledVirtualCategories : [];
+  const totalTabCount = visibleCategories.length + displayedVirtualTabs.length;
+  const showTabs = totalTabCount > 0 || (showTagFilterControls && Boolean(onManageVirtualCategories));
+  const showTagBar = showTagFilterControls && (tagBarOpen || selectedTagChips.length > 0);
+  const virtualTabLabel = (vc: VirtualCategory) =>
+    vc.id === BUILTIN_NEWSLETTERS_ID && vc.name === 'Newsletters'
+      ? t('inbox:virtualCategories.presets.newsletters')
+      : vc.name;
   return (
     <div
       className={`${widthClass} border-r border-gray-200 bg-gradient-to-b from-white to-gray-50 flex flex-col`}
@@ -549,6 +609,32 @@ export function Inbox({
             {/* Action buttons */}
             <div className="flex items-center gap-1 flex-shrink-0">
               <ReadFilterToggle />
+              {showTagFilterControls && onToggleTagBar && (
+                <button
+                  type="button"
+                  onClick={onToggleTagBar}
+                  aria-expanded={showTagBar}
+                  aria-label={t('inbox:tagFilterBar.toggleAria')}
+                  title={t('inbox:tagFilterBar.toggleTitle')}
+                  data-testid="inbox-tag-filter-toggle"
+                  className={`relative inline-flex items-center gap-1 p-1.5 rounded transition-colors ${
+                    showTagBar || selectedTagChips.length > 0
+                      ? 'bg-primary-100 text-primary-700'
+                      : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
+                  }`}
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
+                    />
+                  </svg>
+                  {selectedTagChips.length > 0 && (
+                    <span className="text-[10px] font-semibold leading-none">{selectedTagChips.length}</span>
+                  )}
+                </button>
+              )}
               {/* Always-visible new-chat affordance. Sits in the list toolbar
                   rather than the AI FEATURES sidebar section so starting a chat
                   never depends on that section being expanded or scrolled into
@@ -585,10 +671,7 @@ export function Inbox({
           </div>
         )}
 
-        {/* Category tabs — Gmail only. Single-select (clicking a tab replaces
-            the active filter rather than toggling). When more than one category
-            is available we prepend an "All" tab so users can clear the filter
-            without clicking through every category. */}
+        {/* Category tabs — provider categories + user virtual categories at the same level. */}
         {showTabs && (
           <div
             role="tablist"
@@ -601,11 +684,11 @@ export function Inbox({
                second row only when the pane is too narrow to fit one. */
             className="mt-3 -mx-4 px-4 flex flex-wrap items-stretch gap-1 border-b border-transparent"
           >
-            {visibleCategories.length > 1 && (
+            {totalTabCount > 1 && (
               <CategoryTab
-                isActive={activeTabKey === 'all'}
+                isActive={activeTab.kind === 'all'}
                 disabled={Boolean(searchQuery)}
-                onClick={() => handleTabClick('all')}
+                onClick={() => handleSelectTab({ kind: 'all' })}
                 activeColor="text-primary-600 border-primary-600"
                 label={t('inbox:allCategories')}
                 icon={
@@ -618,17 +701,56 @@ export function Inbox({
             {visibleCategories.map(({ key, activeColor, icon }) => (
               <CategoryTab
                 key={key}
-                isActive={activeTabKey === key}
+                isActive={activeTab.kind === 'category' && activeTab.category === key}
                 disabled={Boolean(searchQuery)}
-                onClick={() => handleTabClick(key)}
+                onClick={() => handleSelectTab({ kind: 'category', category: key })}
                 activeColor={activeColor}
                 label={t(`inbox:categoryFilter.${key}` as const)}
                 icon={icon}
               />
             ))}
+            {displayedVirtualTabs.map((vc) => (
+              <CategoryTab
+                key={`virtual:${vc.id}`}
+                isActive={activeTab.kind === 'virtual' && activeTab.id === vc.id}
+                disabled={Boolean(searchQuery)}
+                onClick={() => handleSelectTab({ kind: 'virtual', id: vc.id })}
+                activeColor={VIRTUAL_CATEGORY_TAB_ACTIVE[vc.color] ?? VIRTUAL_CATEGORY_TAB_ACTIVE.cyan}
+                label={virtualTabLabel(vc)}
+                icon={
+                  <span
+                    className={`w-2 h-2 rounded-full ${VIRTUAL_CATEGORY_DOT[vc.color] ?? VIRTUAL_CATEGORY_DOT.cyan}`}
+                  />
+                }
+              />
+            ))}
+            {showTagFilterControls && onManageVirtualCategories && (
+              <button
+                type="button"
+                onClick={() => onManageVirtualCategories()}
+                title={t('inbox:virtualCategories.manage')}
+                aria-label={t('inbox:virtualCategories.manage')}
+                data-testid="manage-virtual-categories-btn"
+                className="flex items-center px-2 py-2 text-xs text-gray-400 hover:text-gray-700 hover:bg-gray-50 border-b-2 border-transparent -mb-px transition-colors"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+              </button>
+            )}
           </div>
         )}
       </div>
+      {showTagBar && onToggleTagChip && onClearTagChips && (
+        <InboxTagFilterBar
+          suggestions={tagSuggestions}
+          selectedChips={selectedTagChips}
+          disabled={Boolean(searchQuery)}
+          onToggleChip={onToggleTagChip}
+          onClearChips={onClearTagChips}
+          onSaveAsVirtualCategory={onManageVirtualCategories}
+        />
+      )}
       {flaggedCount > 0 && !searchQuery && !activeFilter && (
         <label className="flex items-center gap-2 px-4 py-1.5 text-xs text-gray-500 border-b border-gray-100 cursor-pointer select-none">
           <input

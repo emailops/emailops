@@ -54,21 +54,30 @@ pub async fn get_emails(
     limit: Option<i32>,
     offset: Option<i32>,
     mailbox: Option<String>,
+    category: Option<String>,
+    tag_filter: Option<crate::models::InboxTagFilter>,
     unread_only: Option<bool>,
     sort_by: Option<String>,
     sort_dir: Option<String>,
 ) -> Result<Vec<Email>, AppError> {
     let sort = crate::db::emails::list_sort::ListSort::parse(sort_by.as_deref(), sort_dir.as_deref())?;
-    services::emails::get_emails(
-        &state.db,
-        account_id.as_deref(),
-        limit.unwrap_or(50),
-        offset.unwrap_or(0),
-        mailbox.as_deref(),
-        None,
-        unread_only.unwrap_or(false),
-        sort,
-    )
+    let clean_category = services::virtual_categories::validate_inbox_category(category.as_deref())?;
+    let clean_tag_filter = services::virtual_categories::validate_inbox_tag_filter(tag_filter.as_ref())?;
+    let db = state.db.clone();
+    super::run_blocking(move || {
+        services::emails::get_emails_filtered(
+            &db,
+            account_id.as_deref(),
+            limit.unwrap_or(50),
+            offset.unwrap_or(0),
+            mailbox.as_deref(),
+            clean_category.as_deref(),
+            clean_tag_filter.as_ref(),
+            unread_only.unwrap_or(false),
+            sort,
+        )
+    })
+    .await
 }
 
 /// List the custom folders of one account for the sidebar "Folders" section.

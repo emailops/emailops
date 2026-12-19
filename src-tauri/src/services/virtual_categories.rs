@@ -1,0 +1,352 @@
+use std::collections::HashSet;
+
+use crate::db::Database;
+use crate::models::error::{AppError, Result};
+use crate::models::{
+    InboxTagFilter, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES, ALLOWED_TAG_TYPES,
+    ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_EXCLUDE_TAGS, MAX_INCLUDE_GROUPS, MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES,
+};
+
+pub const VIRTUAL_CATEGORIES_PREF_KEY: &str = "virtual_categories";
+pub const BUILTIN_NEWSLETTERS_ID: &str = "builtin-newsletters";
+
+/// Pre-populated virtual categories returned when the user has not yet customized them.
+pub fn default_virtual_categories() -> Vec<VirtualCategory> {
+    vec![VirtualCategory {
+        id: BUILTIN_NEWSLETTERS_ID.to_string(),
+        name: "Newsletters".to_string(),
+        tags: vec![TagCriterion {
+            tag_type: "intent".to_string(),
+            tag_value: "newsletter".to_string(),
+        }],
+        hide_from_primary: true,
+        color: "cyan".to_string(),
+        enabled: true,
+    }]
+}
+
+/// Validate and normalize a single `TagCriterion`.
+pub fn normalize_tag_criterion(raw: &TagCriterion) -> Result<TagCriterion> {
+    let tag_type = raw.tag_type.trim().to_ascii_lowercase();
+    if !ALLOWED_TAG_TYPES.contains(&tag_type.as_str()) {
+        return Err(AppError::InvalidInput(format!(
+            "Unsupported tag type '{}'",
+            raw.tag_type
+        )));
+    }
+    let tag_value = raw.tag_value.trim().to_string();
+    if tag_value.is_empty() {
+        return Err(AppError::InvalidInput("Tag value cannot be empty".to_string()));
+    }
+    if tag_value.chars().count() > 100 {
+        return Err(AppError::InvalidInput("Tag value is too long".to_string()));
+    }
+    Ok(TagCriterion { tag_type, tag_value })
+}
+
+/// Validate an optional inbox category key passed to `get_emails`.
+pub fn validate_inbox_category(category: Option<&str>) -> Result<Option<String>> {
+    match category {
+        None => Ok(None),
+        Some(raw) => {
+            let trimmed = raw.trim().to_ascii_lowercase();
+            if ALLOWED_INBOX_CATEGORIES.contains(&trimmed.as_str()) {
+                Ok(Some(trimmed))
+            } else {
+                Err(AppError::InvalidInput(format!("Unsupported inbox category '{raw}'")))
+            }
+        }
+    }
+}
+
+/// Validate and normalize an `InboxTagFilter` at the command/service boundary.
+pub fn validate_inbox_tag_filter(filter: Option<&InboxTagFilter>) -> Result<Option<InboxTagFilter>> {
+    let Some(filter) = filter else {
+        return Ok(None);
+    };
+    if filter.include_groups.len() > MAX_INCLUDE_GROUPS {
+        return Err(AppError::InvalidInput(format!(
+            "At most {MAX_INCLUDE_GROUPS} tag filter groups are allowed"
+        )));
+    }
+    if filter.exclude_tags.len() > MAX_EXCLUDE_TAGS {
+        return Err(AppError::InvalidInput(format!(
+            "At most {MAX_EXCLUDE_TAGS} excluded tags are allowed"
+        )));
+    }
+
+    let mut include_groups = Vec::new();
+    for group in &filter.include_groups {
+        if group.is_empty() {
+            continue;
+        }
+        if group.len() > MAX_TAGS_PER_GROUP {
+            return Err(AppError::InvalidInput(format!(
+                "At most {MAX_TAGS_PER_GROUP} tags per filter group are allowed"
+            )));
+        }
+        let mut seen = HashSet::new();
+        let mut normalized = Vec::with_capacity(group.len());
+        for tag in group {
+            let clean = normalize_tag_criterion(tag)?;
+            let key = (clean.tag_type.clone(), clean.tag_value.to_lowercase());
+            if seen.insert(key) {
+                normalized.push(clean);
+            }
+        }
+        if !normalized.is_empty() {
+            include_groups.push(normalized);
+        }
+    }
+
+    let mut seen_excluded = HashSet::new();
+    let mut exclude_tags = Vec::new();
+    for tag in &filter.exclude_tags {
+        let clean = normalize_tag_criterion(tag)?;
+        let key = (clean.tag_type.clone(), clean.tag_value.to_lowercase());
+        if seen_excluded.insert(key) {
+            exclude_tags.push(clean);
+        }
+    }
+
+    let out = InboxTagFilter {
+        include_groups,
+        exclude_tags,
+    };
+    if out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(out))
+    }
+}
+
+/// Pure planner: validate and normalize a list of virtual categories before persistence.
+pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<VirtualCategory>> {
+    if raw.len() > MAX_VIRTUAL_CATEGORIES {
+        return Err(AppError::InvalidInput(format!(
+            "At most {MAX_VIRTUAL_CATEGORIES} virtual categories are allowed"
+        )));
+    }
+
+    let mut seen_ids = HashSet::new();
+    let mut normalized = Vec::with_capacity(raw.len());
+
+    for item in raw {
+        let id = item.id.trim().to_string();
+        if id.is_empty() || id.chars().count() > 64 {
+            return Err(AppError::InvalidInput(
+                "Virtual category id must be between 1 and 64 characters".to_string(),
+            ));
+        }
+        if !seen_ids.insert(id.clone()) {
+            return Err(AppError::InvalidInput(format!("Duplicate virtual category id '{id}'")));
+        }
+
+        let name = item.name.trim().to_string();
+        if name.is_empty() || name.chars().count() > 40 {
+            return Err(AppError::InvalidInput(
+                "Virtual category name must be between 1 and 40 characters".to_string(),
+            ));
+        }
+
+        if item.tags.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "Virtual category '{name}' must include at least one tag"
+            )));
+        }
+        if item.tags.len() > MAX_TAGS_PER_GROUP {
+            return Err(AppError::InvalidInput(format!(
+                "Virtual category '{name}' can have at most {MAX_TAGS_PER_GROUP} tags"
+            )));
+        }
+
+        let mut seen_tags = HashSet::new();
+        let mut tags = Vec::with_capacity(item.tags.len());
+        for tag in &item.tags {
+            let clean = normalize_tag_criterion(tag)?;
+            let key = (clean.tag_type.clone(), clean.tag_value.to_lowercase());
+            if seen_tags.insert(key) {
+                tags.push(clean);
+            }
+        }
+
+        let color_lower = item.color.trim().to_ascii_lowercase();
+        let color = if ALLOWED_VIRTUAL_CATEGORY_COLORS.contains(&color_lower.as_str()) {
+            color_lower
+        } else {
+            "cyan".to_string()
+        };
+
+        normalized.push(VirtualCategory {
+            id,
+            name,
+            tags,
+            hide_from_primary: item.hide_from_primary,
+            color,
+            enabled: item.enabled,
+        });
+    }
+
+    Ok(normalized)
+}
+
+/// Load the user's virtual categories, returning the built-in defaults when none have been saved yet.
+/// An explicitly saved empty list (`"[]"`) stays empty so deleting every virtual category persists.
+pub fn get_virtual_categories(db: &Database) -> Result<Vec<VirtualCategory>> {
+    let Some(raw) = db.get_preference(VIRTUAL_CATEGORIES_PREF_KEY)? else {
+        return Ok(default_virtual_categories());
+    };
+    let parsed: Vec<VirtualCategory> = serde_json::from_str(&raw)
+        .map_err(|e| AppError::InvalidInput(format!("Stored virtual categories are corrupt: {e}")))?;
+    Ok(parsed)
+}
+
+/// Validate and persist the user's virtual categories.
+pub fn save_virtual_categories(db: &Database, categories: &[VirtualCategory]) -> Result<Vec<VirtualCategory>> {
+    let normalized = validate_virtual_categories(categories)?;
+    let json = serde_json::to_string(&normalized)?;
+    db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, &json)?;
+    Ok(normalized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tag(tag_type: &str, tag_value: &str) -> TagCriterion {
+        TagCriterion {
+            tag_type: tag_type.to_string(),
+            tag_value: tag_value.to_string(),
+        }
+    }
+
+    fn vc(id: &str, name: &str, tags: Vec<TagCriterion>) -> VirtualCategory {
+        VirtualCategory {
+            id: id.to_string(),
+            name: name.to_string(),
+            tags,
+            hide_from_primary: true,
+            color: "purple".to_string(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn fresh_database_returns_default_newsletters_virtual_category() {
+        let db = Database::new_for_testing().unwrap();
+        let list = get_virtual_categories(&db).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, BUILTIN_NEWSLETTERS_ID);
+        assert_eq!(list[0].tags, vec![tag("intent", "newsletter")]);
+        assert!(list[0].hide_from_primary);
+        assert!(list[0].enabled);
+    }
+
+    #[test]
+    fn saving_empty_list_persists_empty_instead_of_reseeding_defaults() {
+        let db = Database::new_for_testing().unwrap();
+        let saved = save_virtual_categories(&db, &[]).unwrap();
+        assert!(saved.is_empty());
+
+        let reloaded = get_virtual_categories(&db).unwrap();
+        assert!(reloaded.is_empty());
+    }
+
+    #[test]
+    fn saves_and_reloads_multi_tag_or_virtual_categories() {
+        let db = Database::new_for_testing().unwrap();
+        let input = vec![
+            vc("news", "Newsletters", vec![tag("intent", "newsletter")]),
+            vc(
+                "product",
+                "  Product Feedback  ",
+                vec![
+                    tag("INTENT", "feedback"),
+                    tag("intent", "bug"),
+                    tag("intent", "question"),
+                    tag("intent", "Feedback"), // case-insensitive duplicate dropped
+                ],
+            ),
+        ];
+
+        let saved = save_virtual_categories(&db, &input).unwrap();
+        assert_eq!(saved[1].name, "Product Feedback");
+        assert_eq!(
+            saved[1].tags,
+            vec![
+                tag("intent", "feedback"),
+                tag("intent", "bug"),
+                tag("intent", "question")
+            ]
+        );
+
+        let reloaded = get_virtual_categories(&db).unwrap();
+        assert_eq!(reloaded, saved);
+    }
+
+    #[test]
+    fn unknown_color_falls_back_to_cyan() {
+        let mut item = vc("c1", "Custom", vec![tag("topic", "billing")]);
+        item.color = "neon-pink".to_string();
+        let validated = validate_virtual_categories(&[item]).unwrap();
+        assert_eq!(validated[0].color, "cyan");
+    }
+
+    #[test]
+    fn rejects_empty_name_empty_tags_duplicate_ids_and_invalid_tag_type() {
+        assert!(matches!(
+            validate_virtual_categories(&[vc("a", "   ", vec![tag("intent", "bug")])]),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            validate_virtual_categories(&[vc("a", "Valid", vec![])]),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            validate_virtual_categories(&[
+                vc("dup", "One", vec![tag("intent", "bug")]),
+                vc("dup", "Two", vec![tag("topic", "billing")]),
+            ]),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            validate_virtual_categories(&[vc("a", "BadType", vec![tag("sender", "x@example.com")])]),
+            Err(AppError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_exceeding_max_virtual_categories() {
+        let too_many: Vec<VirtualCategory> = (0..=MAX_VIRTUAL_CATEGORIES)
+            .map(|i| vc(&format!("vc-{i}"), &format!("Tab {i}"), vec![tag("intent", "bug")]))
+            .collect();
+        assert!(matches!(
+            validate_virtual_categories(&too_many),
+            Err(AppError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn validates_inbox_category_and_tag_filter() {
+        assert_eq!(validate_inbox_category(None).unwrap(), None);
+        assert_eq!(
+            validate_inbox_category(Some("Primary")).unwrap(),
+            Some("primary".into())
+        );
+        assert!(matches!(
+            validate_inbox_category(Some("unknown")),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        let empty_filter = InboxTagFilter::default();
+        assert_eq!(validate_inbox_tag_filter(Some(&empty_filter)).unwrap(), None);
+
+        let filter = InboxTagFilter {
+            include_groups: vec![vec![tag("INTENT", "bug"), tag("intent", "BUG")], vec![]],
+            exclude_tags: vec![tag("intent", "newsletter")],
+        };
+        let clean = validate_inbox_tag_filter(Some(&filter)).unwrap().unwrap();
+        assert_eq!(clean.include_groups, vec![vec![tag("intent", "bug")]]);
+        assert_eq!(clean.exclude_tags, vec![tag("intent", "newsletter")]);
+    }
+}
