@@ -1,0 +1,7 @@
+{
+  "object": "list",
+  "data": [
+    { "id": "local-test-model-a", "object": "model", "owned_by": "local" },
+    { "id": "local-test-model-b", "object": "model", "owned_by": "local" }
+  ]
+}

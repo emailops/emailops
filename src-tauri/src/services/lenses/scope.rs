@@ -81,8 +81,22 @@ pub fn sample(db: &Database, scope: &LensScope, recent: usize) -> Result<ScopeSa
 }
 
 fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>, limit: i64) -> Result<Vec<String>> {
+    let Some((sql, binds)) = build_scope_query(scope, email_ids, limit) else {
+        return Ok(Vec::new());
+    };
     let conn = db.reader();
+    let mut stmt = conn.prepare(&sql)?;
+    let ids = stmt
+        .query_map(params_from_iter(binds.iter()), |row| row.get::<_, String>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(ids)
+}
 
+fn build_scope_query(
+    scope: &LensScope,
+    email_ids: Option<&[&str]>,
+    limit: i64,
+) -> Option<(String, Vec<rusqlite::types::Value>)> {
     // SAFETY: every fragment below either uses a literal SQL constant or a
     // parameter binding. We never interpolate user-supplied strings into SQL.
     let mut where_parts: Vec<String> = vec!["e.is_deleted = 0".to_string()];
@@ -90,7 +104,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>,
 
     if let Some(ids) = email_ids {
         if ids.is_empty() {
-            return Ok(Vec::new());
+            return None;
         }
         if ids.len() == 1 {
             where_parts.push(format!("e.id = ?{}", binds.len() + 1));
@@ -110,7 +124,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>,
     // Accounts.
     if let Some(account_ids) = scope.account_ids.as_ref() {
         if account_ids.is_empty() {
-            return Ok(Vec::new());
+            return None;
         }
         let placeholders = (1..=account_ids.len())
             .map(|i| format!("?{}", binds.len() + i))
@@ -128,7 +142,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>,
     // Mailboxes.
     if let Some(boxes) = scope.mailboxes.as_ref() {
         if boxes.is_empty() {
-            return Ok(Vec::new());
+            return None;
         }
         let placeholders = (1..=boxes.len())
             .map(|i| format!("?{}", binds.len() + i))
@@ -144,7 +158,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>,
     // but sync stores `emails.category` lowercased, so we normalize both sides.
     if let Some(cats) = scope.categories.as_ref() {
         if cats.is_empty() {
-            return Ok(Vec::new());
+            return None;
         }
         let placeholders = (1..=cats.len())
             .map(|i| format!("?{}", binds.len() + i))
@@ -159,7 +173,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>,
     // Sender domains.
     if let Some(domains) = scope.sender_domains.as_ref() {
         if domains.is_empty() {
-            return Ok(Vec::new());
+            return None;
         }
         let placeholders = (1..=domains.len())
             .map(|i| format!("?{}", binds.len() + i))
@@ -174,7 +188,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>,
     // Sender emails.
     if let Some(emails) = scope.sender_emails.as_ref() {
         if emails.is_empty() {
-            return Ok(Vec::new());
+            return None;
         }
         let placeholders = (1..=emails.len())
             .map(|i| format!("?{}", binds.len() + i))
@@ -263,11 +277,7 @@ fn run_scope_query(db: &Database, scope: &LensScope, email_ids: Option<&[&str]>,
     );
     binds.push(limit.into());
 
-    let mut stmt = conn.prepare(&sql)?;
-    let ids = stmt
-        .query_map(params_from_iter(binds.iter()), |row| row.get::<_, String>(0))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(ids)
+    Some((sql, binds))
 }
 
 /// FTS5 has its own micro-syntax (`AND`, `OR`, `NEAR`, quoted phrases, etc.).
@@ -793,5 +803,58 @@ mod tests {
             !ids.contains(&"hub".to_string()),
             "impacthub.net email must not match billing@stripe.com filter"
         );
+    }
+
+    #[test]
+    fn explain_production_scope_queries_never_full_scan_emails() {
+        let db = Database::new_for_testing().expect("test db");
+        let conn = db.reader();
+        let scopes = [
+            (
+                "account_and_category_nocase",
+                LensScope {
+                    account_ids: Some(vec!["acc1".into()]),
+                    categories: Some(vec!["Primary".into()]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "account_and_sender_domain",
+                LensScope {
+                    account_ids: Some(vec!["acc1".into()]),
+                    sender_domains: Some(vec!["stripe.com".into()]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "account_and_sender_email",
+                LensScope {
+                    account_ids: Some(vec!["acc1".into()]),
+                    sender_emails: Some(vec!["billing@stripe.com".into()]),
+                    ..Default::default()
+                },
+            ),
+        ];
+
+        for (name, scope) in scopes {
+            let (sql, binds) = build_scope_query(&scope, None, 50).expect("query built");
+            let mut stmt = conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .expect("prepare explain");
+            let plan: Vec<String> = stmt
+                .query_map(params_from_iter(binds.iter()), |r| r.get::<_, String>(3))
+                .expect("query plan")
+                .map(|r| r.expect("row"))
+                .collect();
+            let joined = plan.join(" | ");
+            let has_full_scan = plan.iter().any(|line| {
+                let up = line.to_uppercase();
+                up.starts_with("SCAN E") && !up.contains("USING INDEX") && !up.contains("USING COVERING INDEX")
+            });
+            assert!(
+                !has_full_scan,
+                "Production Lens scope `{name}` regressed to full table scan on `emails`: {joined}"
+            );
+        }
     }
 }

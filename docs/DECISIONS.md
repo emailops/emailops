@@ -5549,6 +5549,22 @@ mail.
 tasks/facts from junk mail). Adding per-folder AI toggles in the same change (can be layered on
 later if a user explicitly asks to opt a folder back in).
 
+## 2026-12-18 — Gate agent-authored branches with architectural tests and post-diff adversarial review
+
+**Decision:** Encode EmailOps' recurring cross-cutting invariants directly in automated architectural
+tests (`src/lib/tauriListenGuard.test.ts`, `src-tauri/tests/architectural_guards.rs`,
+`src-tauri/tests/hostile_provider_corpus.rs`, and production `EXPLAIN QUERY PLAN` helpers) and
+introduce a read-only `adversarial-reviewer` agent against `origin/main...HEAD` for feature and
+moderate-fix branches before opening a PR.
+**Context:** A 7-month retrospective of git history and Claude Code sessions showed ~42% of non-merge
+commits remained bug fixes even though ~87% of recent fix commits already touched a test file.
+Author-written tests shared the author's blind spots, while independent post-implementation diff
+reviews repeatedly caught 5–10 real bugs per PR and static architectural gates reliably eliminated
+whole defect classes.
+**Rejected:** Adding prose checklists to `CLAUDE.md` alone without automated enforcement (decays over
+long sessions and cannot catch sibling-path omissions); relying solely on front-loaded plan-time
+review (misses implementation-level bugs in callers, concurrency, and provider quirks).
+
 ## 2026-12-18 — Multi-word and phrase list searches rank by match quality, then conversation date
 
 **Decision:** Regular search (`list_threads`) ranks multi-word conjunctions and quoted phrases by

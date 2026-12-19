@@ -106,6 +106,7 @@ private-scripts/
 .emailops-data*/
 .emailops-demo-data/
 .emailops-demo-data-es/
+.emailops-verify-fresh*/
 
 # Bundled local AI models (fetched by `make fetch-bundled-models`, pinned by
 # URL + SHA-256 in scripts/fetch_bundled_models.sh; the .gguf itself is too
