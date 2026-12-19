@@ -248,7 +248,8 @@ export const BRIDGE_SCRIPT = String.raw`
         var p = n.parentElement;
         if (!p) return NodeFilter.FILTER_REJECT;
         var t = p.tagName;
-        if (t === 'SCRIPT' || t === 'STYLE' || t === 'MARK' || t === 'SUMMARY') return NodeFilter.FILTER_REJECT;
+        if (t === 'SCRIPT' || t === 'STYLE' || t === 'MARK') return NodeFilter.FILTER_REJECT;
+        if (p.closest && p.closest('summary.eo-quoted-toggle')) return NodeFilter.FILTER_REJECT;
         if (!n.nodeValue || n.nodeValue.toLowerCase().indexOf(ql) === -1) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }

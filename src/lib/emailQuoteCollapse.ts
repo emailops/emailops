@@ -100,10 +100,16 @@ export function collapseQuotedThreadHtml(sanitizedHtml: string, options: Collaps
   }
 
   // Strategy 1: Explicit mail-client quote containers (try each candidate in
-  // document order so an unwrappable leading element does not block a later one).
-  for (const nodes of findExplicitQuoteCandidates(root, options.inThread)) {
-    if (tryWrapRange(root, nodes, options)) {
+  // document order so an unwrappable leading element does not block a later one,
+  // unless an earlier quote has substantive own content after it — an interleaved
+  // inline reply where collapsing a later chunk would hide part of the Q&A).
+  for (const candidate of findExplicitQuoteCandidates(root, options.inThread)) {
+    const outcome = tryWrapRange(root, candidate, options);
+    if (outcome === 'wrapped') {
       return { html: tpl.innerHTML, hasCollapsedQuotes: true };
+    }
+    if (outcome === 'interleaved') {
+      return { html: sanitizedHtml, hasCollapsedQuotes: false };
     }
   }
 
@@ -112,14 +118,14 @@ export function collapseQuotedThreadHtml(sanitizedHtml: string, options: Collaps
   // so only collapse it inside a multi-message thread to avoid hiding standalone forwards.
   if (options.inThread) {
     const outlookMatch = findOutlookDividerNodes(root);
-    if (outlookMatch && tryWrapRange(root, outlookMatch, options)) {
+    if (outlookMatch && tryWrapRange(root, outlookMatch, options) === 'wrapped') {
       return { html: tpl.innerHTML, hasCollapsedQuotes: true };
     }
   }
 
   // Strategy 3: Reply attribution or Original Message element + following blockquote/siblings.
   const attrMatch = findAttributionBlockNodes(root);
-  if (attrMatch && tryWrapRange(root, attrMatch, options)) {
+  if (attrMatch && tryWrapRange(root, attrMatch, options) === 'wrapped') {
     return { html: tpl.innerHTML, hasCollapsedQuotes: true };
   }
 
@@ -131,7 +137,7 @@ export function collapseQuotedThreadHtml(sanitizedHtml: string, options: Collaps
   // Strategy 5: Inside a multi-message thread, collapse a trailing bare blockquote.
   if (options.inThread) {
     const trailingBq = findTrailingBlockquoteNodes(root);
-    if (trailingBq && tryWrapRange(root, trailingBq, options)) {
+    if (trailingBq && tryWrapRange(root, trailingBq, options) === 'wrapped') {
       return { html: tpl.innerHTML, hasCollapsedQuotes: true };
     }
   }
@@ -157,18 +163,28 @@ function buildDetails(toggleLabel: string): { details: HTMLDetailsElement; body:
   return { details, body };
 }
 
+const HIDDEN_STYLE_RE =
+  /\bdisplay\s*:\s*none\b|\bvisibility\s*:\s*hidden\b|\bopacity\s*:\s*0(?:\.0+)?(?:\s|;|$)|\bmax-height\s*:\s*0(?:px|em|rem|%)?(?:\s|;|$)/i;
+
+function isHiddenElement(el: Element): boolean {
+  if (el.hasAttribute('hidden')) return true;
+  const style = el.getAttribute('style');
+  return Boolean(style && HIDDEN_STYLE_RE.test(style));
+}
+
 function isEmptyOrBreak(node: Node): boolean {
   if (node.nodeType === Node.TEXT_NODE) return !(node.textContent ?? '').trim();
   if (node.nodeType === Node.ELEMENT_NODE) {
     const el = node as Element;
     if (el.tagName === 'BR') return true;
     if (el.tagName === 'STYLE') return false;
+    if (isHiddenElement(el)) return true;
     return !el.querySelector('img') && !(el.textContent ?? '').trim();
   }
   return true;
 }
 
-/** True when any visible text or `<img>` (outside `<style>`) appears before `stopNode`. */
+/** True when any visible text or `<img>` (outside `<style>` and hidden preheaders) appears before `stopNode`. */
 function hasSubstantiveContentBefore(root: Node, stopNode: Node): boolean {
   let found = false;
   let stopped = false;
@@ -185,7 +201,7 @@ function hasSubstantiveContentBefore(root: Node, stopNode: Node): boolean {
     }
     if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as Element;
-      if (el.tagName === 'STYLE') return;
+      if (el.tagName === 'STYLE' || isHiddenElement(el)) return;
       if (el.tagName === 'IMG') {
         found = true;
         return;
@@ -200,7 +216,7 @@ function hasSubstantiveContentBefore(root: Node, stopNode: Node): boolean {
   return found;
 }
 
-/** True when any visible text or `<img>` (outside `<style>`) appears after `afterNode`. */
+/** True when any visible text or `<img>` (outside `<style>` and hidden elements) appears after `afterNode`. */
 function hasSubstantiveContentAfter(root: Node, afterNode: Node): boolean {
   let past = false;
   let found = false;
@@ -218,7 +234,7 @@ function hasSubstantiveContentAfter(root: Node, afterNode: Node): boolean {
       }
       if (node.nodeType === Node.ELEMENT_NODE) {
         const el = node as Element;
-        if (el.tagName === 'STYLE') return;
+        if (el.tagName === 'STYLE' || isHiddenElement(el)) return;
         if (el.tagName === 'IMG') {
           found = true;
           return;
@@ -281,35 +297,66 @@ interface WrapCandidate {
    *  whose following siblings carry the quoted message body. */
   insertParent?: Node;
   insertBefore?: Node | null;
+  /** Optional trailing attribution child pulled from the end of the preceding
+   *  paragraph (e.g. `<p>Thanks<br><span>On … wrote:</span></p><blockquote>`). */
+  leadingInlineAttr?: Element;
+}
+
+type WrapOutcome = 'wrapped' | 'skipped' | 'interleaved';
+
+function nodesTextWithBreaks(nodes: Node[]): string {
+  return nodes
+    .map((n) => (n.nodeType === Node.ELEMENT_NODE ? elementLines(n as Element).join('\n') : (n.textContent ?? '')))
+    .join('\n');
 }
 
 function tryWrapRange(
   root: DocumentFragment,
   candidate: Node[] | WrapCandidate,
   options: CollapseQuotesOptions,
-): boolean {
-  const { nodes, insertParent, insertBefore } = Array.isArray(candidate)
-    ? { nodes: candidate, insertParent: undefined, insertBefore: undefined }
+): WrapOutcome {
+  const { nodes, insertParent, insertBefore, leadingInlineAttr } = Array.isArray(candidate)
+    ? { nodes: candidate, insertParent: undefined, insertBefore: undefined, leadingInlineAttr: undefined }
     : candidate;
-  if (nodes.length === 0) return false;
+  if (nodes.length === 0) return 'skipped';
   const first = nodes[0];
+  const last = nodes[nodes.length - 1];
   const parent = insertParent ?? first.parentNode;
-  if (!parent) return false;
+  if (!parent) return 'skipped';
   if (parent.nodeType === Node.ELEMENT_NODE && DISALLOWED_DETAILS_PARENTS.has((parent as Element).tagName)) {
-    return false;
+    return 'skipped';
   }
 
-  if (!hasSubstantiveContentBefore(root, first)) return false;
+  if (!hasSubstantiveContentBefore(root, leadingInlineAttr ?? first)) return 'skipped';
+  // Never collapse a quote when substantive own content follows it (e.g. an
+  // interleaved inline reply where the sender answers between quoted chunks).
+  if (hasSubstantiveContentAfter(root, last)) return 'interleaved';
 
-  const combinedText = nodes.map((n) => n.textContent ?? '').join('\n');
-  if (!options.inThread && isForwardedHeader(combinedText)) return false;
+  const combinedText = nodesTextWithBreaks(nodes);
+  // Never collapse a forwarded message (neither standalone nor inside a thread):
+  // forwarded content is new to the reader, not repeated thread history.
+  if (isForwardedHeader(combinedText)) return 'skipped';
+  // Apple Mail places "Begin forwarded message:" in a sibling <div> right
+  // before `<blockquote type="cite">`.
+  const prevSibling = prevNonEmptySibling(first);
+  if (prevSibling && isForwardedHeader(elementLines(prevSibling).join('\n'))) return 'skipped';
 
   const { details, body } = buildDetails(options.toggleLabel);
   parent.insertBefore(details, insertParent ? (insertBefore ?? null) : first);
+
+  if (leadingInlineAttr) {
+    const attrParent = leadingInlineAttr.parentNode;
+    body.appendChild(leadingInlineAttr);
+    // Trim trailing `<br>` / whitespace left behind at the end of the preceding paragraph.
+    while (attrParent?.lastChild && isEmptyOrBreak(attrParent.lastChild)) {
+      attrParent.removeChild(attrParent.lastChild);
+    }
+  }
+
   for (const node of nodes) {
     body.appendChild(node);
   }
-  return true;
+  return 'wrapped';
 }
 
 function isForwardedHeader(text: string): boolean {
@@ -404,12 +451,23 @@ function isOutlookHeaderBlock(el: Element): boolean {
 
 const VISIBLE_BORDER_TOP = /border-top\s*:\s*(?!none\b|0(?:px|pt|em|rem|%)?(?:\s|;|$))[^;]+/i;
 
-function includePrecedingAttribution(target: Element): Node[] {
+function includePrecedingAttribution(target: Element): WrapCandidate {
   const prev = prevNonEmptySibling(target);
   if (prev && (prev.classList.contains('moz-cite-prefix') || isReplyAttribution(prev.textContent ?? ''))) {
-    return siblingSpan(prev, target);
+    return { nodes: siblingSpan(prev, target) };
   }
-  return [target];
+  if (prev && (prev.tagName === 'P' || prev.tagName === 'DIV')) {
+    const nonEmptyChildren = Array.from(prev.childNodes).filter((n) => !isEmptyOrBreak(n));
+    const lastChild = nonEmptyChildren[nonEmptyChildren.length - 1];
+    if (
+      nonEmptyChildren.length >= 2 &&
+      lastChild?.nodeType === Node.ELEMENT_NODE &&
+      isReplyAttribution(lastChild.textContent ?? '')
+    ) {
+      return { nodes: [target], leadingInlineAttr: lastChild as Element };
+    }
+  }
+  return { nodes: [target] };
 }
 
 function findExplicitQuoteCandidates(root: DocumentFragment, inThread: boolean): WrapCandidate[] {
@@ -457,22 +515,39 @@ function findExplicitQuoteCandidates(root: DocumentFragment, inThread: boolean):
     }
 
     if (match.tagName === 'BLOCKQUOTE') {
-      results.push({ nodes: includePrecedingAttribution(match) });
+      results.push(includePrecedingAttribution(match));
       continue;
     }
 
-    // Gmail wraps `.gmail_quote` inside `<div class="gmail_extra"><br><br>...</div>`;
-    // when `.gmail_extra` holds nothing else, collapse the wrapper itself so the
-    // blank `<br><br>` padding does not float above the `···` pill.
+    // Gmail wraps `.gmail_quote` inside `<div class="gmail_extra"><br><br>...</div>`
+    // (sometimes followed by a trailing `-- ` signature when "insert signature
+    // before quoted text" is off). When `.gmail_extra` has no own content before
+    // `.gmail_quote`, collapse `.gmail_extra` itself so neither `<br><br>` nor
+    // a trailing signature breaks collapsing.
     const extraParent = match.parentElement;
     if (
       extraParent &&
       (extraParent.classList.contains('gmail_extra') || extraParent.classList.contains('ecxgmail_extra'))
     ) {
-      const nonEmptySiblings = Array.from(extraParent.childNodes).filter((n) => !isEmptyOrBreak(n));
-      if (nonEmptySiblings.length === 1 && nonEmptySiblings[0] === match) {
-        results.push({ nodes: [extraParent] });
-        continue;
+      const beforeMatch = [];
+      for (let cur = extraParent.firstChild; cur && cur !== match; cur = cur.nextSibling) {
+        if (!isEmptyOrBreak(cur)) beforeMatch.push(cur);
+      }
+      if (beforeMatch.length === 0) {
+        const afterMatch = (match.nextSibling ? siblingSpan(match.nextSibling, null) : []).filter(
+          (n) => !isEmptyOrBreak(n),
+        );
+        const afterText = nodesTextWithBreaks(afterMatch).trim();
+        const isEmptyOrSignature =
+          afterMatch.length === 0 ||
+          afterText.startsWith('--') ||
+          afterMatch.every(
+            (n) => n.nodeType === Node.ELEMENT_NODE && (n as Element).classList.contains('gmail_signature'),
+          );
+        if (isEmptyOrSignature) {
+          results.push({ nodes: [extraParent] });
+          continue;
+        }
       }
     }
 
@@ -533,7 +608,7 @@ function findAttributionBlockNodes(root: DocumentFragment): Node[] | null {
   return null;
 }
 
-function findTrailingBlockquoteNodes(root: DocumentFragment): Node[] | null {
+function findTrailingBlockquoteNodes(root: DocumentFragment): WrapCandidate | null {
   const quotes = root.querySelectorAll('blockquote');
   for (const bq of quotes) {
     if (bq.closest(EXPLICIT_QUOTE_SELECTOR)) continue;
@@ -658,7 +733,7 @@ function tryCollapsePreWrap(root: DocumentFragment, options: CollapseQuotesOptio
 
     const quotedLines = lines.slice(splitAt);
     const quotedText = quotedLines.map((l) => l.text).join('\n');
-    if (!options.inThread && isForwardedHeader(quotedText)) continue;
+    if (isForwardedHeader(quotedText)) continue;
 
     let ownEnd = splitAt;
     while (ownEnd > 0 && !lines[ownEnd - 1].text.trim()) ownEnd--;

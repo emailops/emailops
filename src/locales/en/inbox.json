@@ -169,7 +169,7 @@
     "messageCount_many": "{{count}} msgs",
     "replyAllThreadTitle": "Reply all: everyone in the conversation",
     "forwardThreadTitle": "Forward the whole conversation",
-    "toggleQuotedThread": "Show trimmed content"
+    "toggleQuotedThread": "Show quoted content"
   },
   "compose": {
     "open": "Compose",

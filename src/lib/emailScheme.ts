@@ -46,11 +46,14 @@ export function planEmailScheme(html: string, appScheme: Scheme): EmailSchemePla
   if (bgLums.length === 0) return { canvas: 'dark', invert: true, darkRules: 'drop' };
 
   const bodyBg = bodyBackgroundLuminance(html);
-  // On a light or transparent canvas, white text inside a dark cell
-  // (`<td style="background:#1e3a8a;color:#fff">`) is a self-contained CTA
-  // button or badge, not body copy. Symmetrically, on a dark `<body>`, dark
-  // text inside a white promo card is self-contained on that card.
-  const textLums = declaredTextColors(html, bodyBg)
+  const bgMedian = median(bgLums);
+  const isDarkSurface = bodyBg !== null ? bodyBg < 0.5 : bgMedian < 0.5;
+  // On a light or transparent canvas, white text inside a dark subtree
+  // (`<td bgcolor="#1e3a8a"><span style="color:#fff">`) is a self-contained CTA
+  // button or badge, not body copy. Symmetrically, on a dark surface, dark text
+  // inside a white promo card (`<td bgcolor="#fff"><p style="color:#111">`) is
+  // self-contained on that card.
+  const textLums = declaredTextColors(html, isDarkSurface)
     .map(relativeLuminance)
     .filter((l): l is number => l !== null)
     .sort((a, b) => a - b);
@@ -74,7 +77,7 @@ export function planEmailScheme(html: string, appScheme: Scheme): EmailSchemePla
     }
   }
 
-  return { canvas: 'dark', invert: median(bgLums) >= 0.5, darkRules: 'drop' };
+  return { canvas: 'dark', invert: bgMedian >= 0.5, darkRules: 'drop' };
 }
 
 const DARK_MEDIA_START = /@media[^{]*prefers-color-scheme\s*:\s*dark[^{]*\{/gi;
@@ -154,6 +157,25 @@ const HIDDEN_STYLE = /\bdisplay\s*:\s*none\b|\bopacity\s*:\s*0(?:\.0+)?(?:\s|;|$
 const STYLE_BLOCK_RE = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
 const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const START_TAG_RE = /<([a-z][a-z0-9-]*)\b([^>]*)>/gi;
+const TAG_TOKEN_RE = /<(\/?)([a-z][a-z0-9-]*)\b([^>]*)>/gi;
+const CSS_RULE_RE = /([^{}]+)\{([^{}]*)\}/g;
+const LINK_SELECTOR_RE = /(?:^|[\s,+>~])(?:a|button)(?:[:.#[\s,+>~]|$)/i;
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
 const CSS_URL_RE = /url\([^)]*\)/gi;
 const COLOR_TOKEN = /#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)|\b[a-z]+\b/gi;
 
@@ -276,40 +298,94 @@ function bodyBackgroundLuminance(html: string): number | null {
   return null;
 }
 
+/** Non-link text colours declared in `<style>` blocks (ignoring `a`/`button` rules). */
+function styleBodyTextColors(html: string): string[] {
+  const styles = styleBlocksWithoutDarkMedia(html);
+  if (!styles) return [];
+  const out: string[] = [];
+  for (const m of styles.matchAll(CSS_RULE_RE)) {
+    const selector = m[1].trim();
+    if (!selector || selector.startsWith('@')) continue;
+    // Skip rules that exclusively target links or buttons (e.g. `p a { color: #2f00e4 }`).
+    const parts = selector.split(',').map((s) => s.trim());
+    if (parts.every((p) => LINK_SELECTOR_RE.test(p))) continue;
+    out.push(...textColorsFromCss(m[2]));
+  }
+  return out;
+}
+
 /**
  * Foreground body-text colours that sit on the page canvas (ignoring links,
- * buttons, hidden preheaders, and self-contained contrasting accent cells).
+ * buttons, hidden preheader subtrees, and text inside contrasting accent
+ * subtrees — e.g. white text in a dark CTA cell on a light email, or dark text
+ * in a white promo card on a dark email).
  */
-function declaredTextColors(html: string, bodyBg: number | null): string[] {
-  const skipDarkOwned = bodyBg === null || bodyBg >= 0.5;
-  const skipLightOwned = bodyBg !== null && bodyBg < 0.5;
-  const inline: string[] = [];
+function declaredTextColors(html: string, isDarkSurface: boolean): string[] {
+  const canvasInline: string[] = [];
+  const allInline: string[] = [];
   const markup = stripStyleAndComments(html);
-  for (const m of markup.matchAll(START_TAG_RE)) {
-    const tag = m[1].toLowerCase();
-    if (BUTTON_TEXT_TAGS.has(tag)) continue;
-    const attrs = m[2];
-    const style = extractInlineStyle(attrs);
-    if (style && HIDDEN_STYLE.test(style)) continue;
-    if (tag !== 'body') {
-      const ownBg = tagOwnBackgroundLuminance(attrs, style);
-      if (ownBg !== null) {
-        if (skipDarkOwned && ownBg < 0.5) continue;
-        if (skipLightOwned && ownBg >= 0.5) continue;
+
+  interface Frame {
+    tag: string;
+    /** Nearest non-`body` background luminance in scope, or null. */
+    bgLum: number | null;
+    hidden: boolean;
+  }
+  const stack: Frame[] = [];
+
+  for (const m of markup.matchAll(TAG_TOKEN_RE)) {
+    const isClose = m[1] === '/';
+    const tag = m[2].toLowerCase();
+    const attrs = m[3];
+
+    if (isClose) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].tag === tag) {
+          stack.length = i;
+          break;
+        }
       }
+      continue;
     }
-    if (style) inline.push(...textColorsFromCss(style));
+
+    const parent = stack[stack.length - 1];
+    const style = extractInlineStyle(attrs);
+    const hidden = Boolean(parent?.hidden || (style && HIDDEN_STYLE.test(style)));
+    const ownBg = tag === 'body' ? null : tagOwnBackgroundLuminance(attrs, style);
+    const effectiveBg = ownBg ?? parent?.bgLum ?? null;
+
+    const selfClosing = VOID_TAGS.has(tag) || /\/\s*$/.test(attrs);
+    if (!selfClosing) {
+      stack.push({ tag, bgLum: effectiveBg, hidden });
+    }
+
+    if (hidden || BUTTON_TEXT_TAGS.has(tag)) continue;
+
+    const tagColors: string[] = [];
+    if (style) tagColors.push(...textColorsFromCss(style));
     if (tag === 'body') {
       const textAttr = attrs.match(BODY_TEXT_ATTR);
-      if (textAttr) inline.push((textAttr[1] ?? textAttr[2] ?? textAttr[3]).trim());
+      if (textAttr) tagColors.push((textAttr[1] ?? textAttr[2] ?? textAttr[3]).trim());
     } else if (tag === 'font') {
       const colorAttr = attrs.match(FONT_COLOR_ATTR);
-      if (colorAttr) inline.push((colorAttr[1] ?? colorAttr[2] ?? colorAttr[3]).trim());
+      if (colorAttr) tagColors.push((colorAttr[1] ?? colorAttr[2] ?? colorAttr[3]).trim());
+    }
+    if (tagColors.length === 0) continue;
+
+    allInline.push(...tagColors);
+    const inContrastingSubtree = effectiveBg !== null && (isDarkSurface ? effectiveBg >= 0.5 : effectiveBg < 0.5);
+    if (!inContrastingSubtree) {
+      canvasInline.push(...tagColors);
     }
   }
-  if (inline.length > 0) return inline;
-  const styles = styleBlocksWithoutDarkMedia(html);
-  return styles ? textColorsFromCss(styles) : [];
+
+  const styleColors = styleBodyTextColors(html);
+  const canvasMerged = [...canvasInline, ...styleColors];
+  if (canvasMerged.length > 0) return canvasMerged;
+  // On a dark outer `<body>` framing a single centered white newsletter with
+  // zero light copy anywhere, fall back to all inline text so the dark copy
+  // inside the white card still triggers inversion.
+  return allInline;
 }
 
 function firstColorToken(value: string): string | null {

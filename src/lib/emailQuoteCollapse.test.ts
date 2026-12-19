@@ -201,19 +201,34 @@ describe('collapseQuotedThreadHtml', () => {
     expect(res.html).toBe(article);
   });
 
-  it('does not collapse a standalone forwarded message when not in a thread, but collapses quoted replies in a thread', () => {
-    const standaloneForward =
-      '<div>FYI, see below.</div>' +
+  it('does not collapse forwarded messages (standalone or inside a thread), including Apple Mail forwards, while still collapsing replies that quote an earlier forward', () => {
+    const forward =
+      '<div>FYI, see the vendor reply below.</div>' +
       '<div class="gmail_quote">' +
       '<div class="gmail_attr">---------- Forwarded message ---------<br>From: Ana<br>Subject: Invoice</div>' +
       '<div>Invoice attached.</div></div>';
 
-    const singleRes = collapseQuotedThreadHtml(standaloneForward, { inThread: false, toggleLabel: LABEL });
-    expect(singleRes.hasCollapsedQuotes).toBe(false);
+    expect(collapseQuotedThreadHtml(forward, { inThread: false, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(false);
+    expect(collapseQuotedThreadHtml(forward, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(false);
 
     const plainForward =
       '<div style="white-space:pre-wrap;">FYI\n\n---------- Forwarded message ---------\nFrom: Ana\nBody text.</div>';
     expect(collapseQuotedThreadHtml(plainForward, { inThread: false, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+    expect(collapseQuotedThreadHtml(plainForward, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+
+    // Apple Mail places "Begin forwarded message:" in a sibling <div> BEFORE <blockquote type="cite">.
+    const appleForward =
+      '<div>FYI, see below.</div>' +
+      '<div>Begin forwarded message:</div>' +
+      '<blockquote type="cite"><div><b>From:</b> Ana</div><div>Invoice attached.</div></blockquote>';
+    expect(collapseQuotedThreadHtml(appleForward, { inThread: false, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+    expect(collapseQuotedThreadHtml(appleForward, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
       false,
     );
 
@@ -222,6 +237,52 @@ describe('collapseQuotedThreadHtml', () => {
       '<div class="gmail_quote"><div class="gmail_attr">On Tue, Jan 6, 2026, Bob wrote:</div>' +
       '<blockquote class="gmail_quote">FYI<br>---------- Forwarded message ---------<br>Invoice attached.</blockquote></div>';
     expect(collapseQuotedThreadHtml(threadReply, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(true);
+  });
+
+  it('does not collapse interleaved HTML replies where the sender answers between quoted chunks', () => {
+    const interleavedGmail =
+      '<div>See inline:</div>' +
+      '<div class="gmail_quote"><blockquote class="gmail_quote">Q1: What is the budget?</blockquote></div>' +
+      '<div>A1: 5k.</div>' +
+      '<div class="gmail_quote"><blockquote class="gmail_quote">Q2: When do we ship?</blockquote></div>' +
+      '<div>A2: Friday.</div>';
+    expect(collapseQuotedThreadHtml(interleavedGmail, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+
+    const interleavedApple =
+      '<div>Inline answers:</div>' +
+      '<blockquote type="cite">Q1?</blockquote>' +
+      '<div>Answer 1.</div>' +
+      '<blockquote type="cite">Q2?</blockquote>';
+    expect(collapseQuotedThreadHtml(interleavedApple, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+  });
+
+  it('never counts hidden preheaders as own content before a quote', () => {
+    const hiddenPreheaderOnly =
+      '<div style="display:none;max-height:0;overflow:hidden">Hidden preview text</div>' +
+      '<div class="gmail_quote"><div class="gmail_attr">On Mon, Jan 5, 2026, Ana wrote:</div>' +
+      '<blockquote class="gmail_quote">Hello</blockquote></div>';
+    expect(
+      collapseQuotedThreadHtml(hiddenPreheaderOnly, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes,
+    ).toBe(false);
+  });
+
+  it('pulls a trailing inline attribution <span> out of a preceding paragraph into the collapsed block', () => {
+    const html =
+      '<p>Thanks!<br><span>On Mon, Jan 5, 2026, Ana wrote:</span></p>' +
+      '<blockquote type="cite"><p>Earlier message.</p></blockquote>';
+    const res = collapseQuotedThreadHtml(html, { inThread: true, toggleLabel: LABEL });
+    expect(res.hasCollapsedQuotes).toBe(true);
+    const doc = parse(res.html);
+    const details = doc.querySelector('details.eo-quoted-thread');
+    expect(details?.textContent).toContain('On Mon, Jan 5, 2026, Ana wrote:');
+    expect(details?.textContent).toContain('Earlier message.');
+    const own = doc.body.cloneNode(true) as HTMLElement;
+    own.querySelector('details.eo-quoted-thread')?.remove();
+    expect(own.textContent?.trim()).toBe('Thanks!');
   });
 
   it('never collapses the entire message when there is no own content before the quote', () => {

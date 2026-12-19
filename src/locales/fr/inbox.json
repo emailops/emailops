@@ -169,7 +169,7 @@
     "messageCount_many": "{{count}} messages",
     "replyAllThreadTitle": "Répondre à tous : toute la conversation",
     "forwardThreadTitle": "Transférer toute la conversation",
-    "toggleQuotedThread": "Afficher le contenu masqué"
+    "toggleQuotedThread": "Afficher le contenu cité"
   },
   "compose": {
     "open": "Nouveau message",

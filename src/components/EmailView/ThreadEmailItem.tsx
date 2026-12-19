@@ -233,7 +233,7 @@ export function ThreadEmailItem({
                 onMatchesReported={onSearchMatches ? handleMatchesReported : undefined}
                 accountId={email.accountId}
                 senderEmail={email.senderEmail}
-                collapseQuoted
+                collapseQuoted={inThread}
                 inThread={inThread}
               />
             )}

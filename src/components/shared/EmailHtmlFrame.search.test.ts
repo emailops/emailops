@@ -113,14 +113,16 @@ describe('EmailHtmlFrame bridge occurrence reporting', () => {
     expect(typeof msg?.height).toBe('number');
   });
 
-  it('never wraps matches inside the quoted-thread summary toggle pill', () => {
+  it('never wraps matches inside the quoted-thread summary toggle pill, but still searches sender-authored <summary>', () => {
     document.body.innerHTML =
       '<p>Reply···body</p>' +
+      '<details><summary>FAQ···item</summary><p>Details</p></details>' +
       '<details class="eo-quoted-thread"><summary class="eo-quoted-toggle">···</summary>' +
       '<div class="eo-quoted-body"><p>Old</p></div></details>';
     postHighlight('···', 0);
-    expect(marks()).toHaveLength(1);
-    expect(document.querySelector('summary mark')).toBeNull();
+    expect(marks()).toHaveLength(2);
+    expect(document.querySelector('summary.eo-quoted-toggle mark')).toBeNull();
+    expect(document.querySelector('details:not(.eo-quoted-thread) summary mark')).not.toBeNull();
   });
 
   it('re-posts height when a collapsed quoted thread is toggled', () => {

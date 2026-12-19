@@ -234,4 +234,62 @@ describe('planEmailScheme', () => {
       '<div style="background: #f9fafb; color: #111111">Promo card 2</div>';
     expect(planEmailScheme(cssDarkBody, 'dark')).toEqual({ canvas: 'dark', invert: false, darkRules: 'drop' });
   });
+
+  it('keeps a dark newsletter un-inverted when dark text sits inside a descendant of a white promo card', () => {
+    // Probe A: dark outer tables with light copy plus a single white promo cell
+    // whose child <p> elements carry dark text (not on the <td> itself).
+    const darkWithWhiteCardDescendants =
+      '<table bgcolor="#0c0c0c"><tr><td style="color: #eeeeee">Hero</td></tr></table>' +
+      '<table bgcolor="#1c1c1c"><tr><td style="color: #d1d5db">Section 1</td></tr></table>' +
+      '<table bgcolor="#1c1c1c"><tr><td bgcolor="#ffffff">' +
+      '<p style="color: #111111">Promo title</p>' +
+      '<p style="color: #333333">Promo body 1</p>' +
+      '<p style="color: #333333">Promo body 2</p>' +
+      '</td></tr></table>';
+    expect(planEmailScheme(darkWithWhiteCardDescendants, 'dark')).toEqual({
+      canvas: 'dark',
+      invert: false,
+      darkRules: 'drop',
+    });
+  });
+
+  it('keeps a class-styled dark email un-inverted when a single inline dark text colour appears', () => {
+    // Probe B: <style> declares dark body and light class copy; one inline
+    // dark colour must not discard the <style> rules.
+    const classStyledDark =
+      '<style>body { background: #000000; } .t { color: #dddddd; }</style>' +
+      '<body><div class="t">Paragraph 1</div><div class="t">Paragraph 2</div>' +
+      '<table><tr><td style="color: #222222">Footnote</td></tr></table></body>';
+    expect(planEmailScheme(classStyledDark, 'dark')).toEqual({
+      canvas: 'dark',
+      invert: false,
+      darkRules: 'drop',
+    });
+  });
+
+  it('adapts a light body whose dark CTA cell wraps a white <span> label and <style> sets dark body copy', () => {
+    const lightBodyStyleCopyDarkSpan =
+      '<style>body { color: #222222; }</style>' +
+      '<body bgcolor="#ffffff"><p>Hello</p>' +
+      '<table><tr><td bgcolor="#1e3a8a"><span style="color: #ffffff">CTA 1</span></td></tr>' +
+      '<tr><td bgcolor="#1e3a8a"><span style="color: #ffffff">CTA 2</span></td></tr></table></body>';
+    expect(planEmailScheme(lightBodyStyleCopyDarkSpan, 'dark')).toEqual({
+      canvas: 'dark',
+      invert: true,
+      darkRules: 'drop',
+    });
+  });
+
+  it('still adapts a centered white newsletter framed by a dark outer body when there is no light copy', () => {
+    const whiteCardOnDarkBackdrop =
+      '<body bgcolor="#111111"><table bgcolor="#ffffff"><tr><td>' +
+      '<p style="color: #333333">Newsletter paragraph 1</p>' +
+      '<p style="color: #333333">Newsletter paragraph 2</p>' +
+      '</td></tr></table></body>';
+    expect(planEmailScheme(whiteCardOnDarkBackdrop, 'dark')).toEqual({
+      canvas: 'dark',
+      invert: true,
+      darkRules: 'drop',
+    });
+  });
 });

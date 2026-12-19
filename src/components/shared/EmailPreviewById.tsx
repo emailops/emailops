@@ -12,7 +12,6 @@ import { useFormatters } from '@/hooks/useFormatters';
 import { useRemoteContentPolicy } from '@/hooks/useRemoteContentPolicy';
 import * as api from '@/lib/api';
 import { sanitizeEmailHtmlFull, senderName } from '@/lib/emailFormatting';
-import { collapseQuotedThreadHtml } from '@/lib/emailQuoteCollapse';
 import { errorText } from '@/lib/errors';
 import type { Email } from '@/types';
 import { EmailHtmlFrame } from './EmailHtmlFrame';
@@ -53,12 +52,10 @@ export function EmailPreviewById({
   // fetch under the permissive default before the real preference arrives.
   const { ready: policyReady, allowRemote } = useRemoteContentPolicy(accountId, email?.senderEmail ?? null, emailId);
 
-  const toggleQuotedLabel = t('inbox:emailView.toggleQuotedThread');
-  const safeHtml = useMemo(() => {
-    if (!email) return '';
-    const sanitized = sanitizeEmailHtmlFull(body || email.snippet || '', allowRemote).html;
-    return collapseQuotedThreadHtml(sanitized, { inThread: false, toggleLabel: toggleQuotedLabel }).html;
-  }, [body, email, allowRemote, toggleQuotedLabel]);
+  const safeHtml = useMemo(
+    () => (email ? sanitizeEmailHtmlFull(body || email.snippet || '', allowRemote).html : ''),
+    [body, email, allowRemote],
+  );
 
   useEffect(() => {
     if (!emailId) {

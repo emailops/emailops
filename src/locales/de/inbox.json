@@ -169,7 +169,7 @@
     "messageCount_many": "{{count}} Nachrichten",
     "replyAllThreadTitle": "Allen antworten: alle in der Unterhaltung",
     "forwardThreadTitle": "Ganze Unterhaltung weiterleiten",
-    "toggleQuotedThread": "Zitierten Verlauf anzeigen"
+    "toggleQuotedThread": "Zitierten Inhalt anzeigen"
   },
   "compose": {
     "open": "Verfassen",
