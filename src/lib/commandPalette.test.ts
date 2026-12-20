@@ -38,9 +38,9 @@ const account = (over: Partial<Account> = {}): Account => ({
   ...over,
 });
 
-const folder = (serverPath: string): Folder => ({
+const folder = (serverPath: string, accountId = 'acc-1'): Folder => ({
   id: `f-${serverPath}`,
-  accountId: 'acc-1',
+  accountId,
   serverPath,
   displayName: serverPath,
   role: '',
@@ -113,6 +113,12 @@ describe('buildPaletteItems', () => {
     ).toBe(false);
   });
 
+  it('leaves out folders the store still holds for another account', () => {
+    // folderStore keeps the previous account's list until the new fetch lands.
+    const items = buildPaletteItems(ctx({ folders: [folder('Old', 'acc-other')] }));
+    expect(items.some((i) => i.kind === 'folder')).toBe(false);
+  });
+
   it('offers All accounts only with more than one account', () => {
     expect(ids(buildPaletteItems(ctx()))).not.toContain(`account:${ALL_ACCOUNTS_ID}`);
     const two = [account(), account({ id: 'acc-2', email: 'second@example.org', name: '' })];
@@ -129,6 +135,14 @@ describe('buildPaletteItems', () => {
       lensId: 'l1',
     });
     expect(ids(buildPaletteItems(ctx({ lenses, lensesEnabled: false })))).not.toContain('lens:l1');
+  });
+
+  it('offers the contact filters the sidebar shows, and every tag filter', () => {
+    const contacts = Array.from({ length: 12 }, (_, n) => ({ type: 'domain' as const, value: `d${n}.test`, count: 1 }));
+    const tags = Array.from({ length: 12 }, (_, n) => ({ type: 'topic' as const, value: `topic${n}`, count: 1 }));
+    const items = buildPaletteItems(ctx({ smartFilters: [...contacts, ...tags] }));
+    expect(items.filter((i) => i.id.startsWith('filter:domain:'))).toHaveLength(10);
+    expect(items.filter((i) => i.id.startsWith('filter:topic:'))).toHaveLength(12);
   });
 
   it('turns a smart filter into a filter target', () => {
@@ -184,6 +198,20 @@ describe('rankPalette', () => {
     // the label match wins.
     const rows = rowIds(rankPalette(items, 'ca'));
     expect(rows[0]).toBe('calendar');
+  });
+
+  it('keeps a kind word or an account address below the search row', () => {
+    // "cuenta" names every account and "example" every address: neither names
+    // one place, so Enter must still search mail.
+    expect(rankPalette(items, 'cuenta')[0]).toEqual({ type: 'search' });
+    expect(rankPalette(items, 'example')[0]).toEqual({ type: 'search' });
+    expect(rowIds(rankPalette(items, 'cuenta uli'))[0]).toBe('account:acc-1');
+  });
+
+  it('treats negation and grouping as search syntax', () => {
+    expect(rankPalette(items, '-spam')).toEqual([]);
+    expect(rankPalette(items, 'sent -draft')).toEqual([]);
+    expect(rankPalette(items, '(sent)')).toEqual([]);
   });
 
   it('caps the navigation rows', () => {

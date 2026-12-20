@@ -98,6 +98,9 @@ export function SearchBar({
   // the highlighted row Enter runs.
   const paletteRows = useMemo(() => rankPalette(paletteItems, query), [paletteItems, query]);
   const [highlight, setHighlight] = useState(0);
+  // The rows can shrink while the palette is open (folders refetched after a
+  // sync): clamp, so the row drawn highlighted is the one Enter runs.
+  const activeRow = Math.min(highlight, Math.max(paletteRows.length - 1, 0));
 
   // Focus input on mount
   useEffect(() => {
@@ -292,16 +295,18 @@ export function SearchBar({
   const handleInputKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
       if (!autocomplete) {
+        // Enter and the arrows pick an IME candidate while composing (zh).
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (paletteRows.length === 0) return;
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          setHighlight((i) => (i + 1) % paletteRows.length);
+          setHighlight((activeRow + 1) % paletteRows.length);
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
-          setHighlight((i) => (i - 1 + paletteRows.length) % paletteRows.length);
+          setHighlight((activeRow - 1 + paletteRows.length) % paletteRows.length);
         } else if (e.key === 'Enter') {
           e.preventDefault();
-          runPaletteRow(paletteRows[Math.min(highlight, paletteRows.length - 1)]);
+          runPaletteRow(paletteRows[activeRow]);
         }
         return;
       }
@@ -338,7 +343,7 @@ export function SearchBar({
         setAutocomplete(null);
       }
     },
-    [autocomplete, applySuggestion, paletteRows, highlight, runPaletteRow],
+    [autocomplete, applySuggestion, paletteRows, activeRow, runPaletteRow],
   );
 
   const handleSubmit = useCallback(
@@ -456,7 +461,7 @@ export function SearchBar({
                   }}
                   onMouseEnter={() => setHighlight(idx)}
                   className={`w-full text-left px-4 py-2 flex items-center gap-3 text-sm ${
-                    idx === highlight ? 'bg-primary-50' : 'hover:bg-gray-50'
+                    idx === activeRow ? 'bg-primary-50' : 'hover:bg-gray-50'
                   }`}
                 >
                   {row.type === 'search' ? (

@@ -52,19 +52,7 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  act(() => {
-    root.render(
-      <SearchBar
-        accountId="acct-1"
-        view="inbox"
-        paletteItems={ITEMS}
-        onNavigate={onNavigate}
-        onSelectEmail={() => {}}
-        onApplySearch={onApplySearch}
-        onClose={onClose}
-      />,
-    );
-  });
+  render(ITEMS);
 });
 
 afterEach(() => {
@@ -85,9 +73,25 @@ function type(query: string) {
   });
 }
 
-function press(key: string) {
+function press(key: string, init: KeyboardEventInit = {}) {
   act(() => {
-    input().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    input().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+  });
+}
+
+function render(items: PaletteItem[]) {
+  act(() => {
+    root.render(
+      <SearchBar
+        accountId="acct-1"
+        view="inbox"
+        paletteItems={items}
+        onNavigate={onNavigate}
+        onSelectEmail={() => {}}
+        onApplySearch={onApplySearch}
+        onClose={onClose}
+      />,
+    );
   });
 }
 
@@ -139,6 +143,25 @@ describe('SearchBar navigation rows', () => {
     });
     expect(onNavigate).toHaveBeenCalledWith({ type: 'calendar' });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('leaves Enter and the arrows to the IME while composing', () => {
+    type('se');
+    press('ArrowDown', { isComposing: true });
+    press('Enter', { isComposing: true });
+    press('Enter', { keyCode: 229 });
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(onApplySearch).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('runs the row it shows highlighted when the places shrink while open', () => {
+    type('se');
+    press('ArrowDown'); // highlight the search row (index 1)
+    render([]); // e.g. a refetch emptied the list: only the search row is left
+    expect(rows()[0].className).toContain('bg-primary-50');
+    press('Enter');
+    expect(onApplySearch).toHaveBeenCalledWith('se');
   });
 
   it('shows no places for search syntax', () => {

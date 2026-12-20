@@ -1658,7 +1658,9 @@ function AppInner() {
     (target: PaletteTarget) => {
       switch (target.type) {
         case 'view':
-          handleSetViewMode(target.view);
+          // The sidebar's Chat entry keeps the open email (onOpenChatView).
+          if (target.view === 'chat') setViewMode('chat');
+          else handleSetViewMode(target.view);
           return;
         case 'calendar':
           openRightDock('calendar');

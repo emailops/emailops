@@ -28,7 +28,8 @@ export interface PaletteItem {
   id: string;
   kind: PaletteKind;
   label: string;
-  /** Shown beside the label (the kind, or an account's address); matched too. */
+  /** Shown beside the label (the kind, and an account's address). Matched,
+   *  but never enough alone: "account" or a mail domain names no one place. */
   hint: string;
   /** Matched, never shown: the English id, so `sent` finds Sent in any language. */
   keywords: string[];
@@ -78,6 +79,9 @@ const VIEW_LABELS: [ViewMode, string][] = [
   ['skills', 'sidebar:skills'],
   ['lenses', 'sidebar:lenses'],
 ];
+
+const TAG_FILTER_TYPES = new Set(['company', 'priority', 'intent', 'topic']);
+const CONTACT_FILTER_LIMIT = 10;
 
 /** Whether the sidebar shows this view (mirrors its conditions). */
 function viewShown(view: ViewMode, ctx: PaletteContext): boolean {
@@ -137,7 +141,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       kind: 'account',
       label: t('sidebar:allAccounts'),
       hint: accountKind,
-      keywords: ['account', 'all', accountKind],
+      keywords: [],
       target: { type: 'account', accountId: ALL_ACCOUNTS_ID },
     });
   }
@@ -147,35 +151,42 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       id: `account:${a.id}`,
       kind: 'account',
       label: named ? a.name : a.email,
-      hint: named ? a.email : accountKind,
-      keywords: ['account', accountKind],
+      hint: named ? `${accountKind} · ${a.email}` : accountKind,
+      keywords: [],
       target: { type: 'account', accountId: a.id },
     });
   }
 
-  // Folders belong to one account: the sidebar lists them only for a concrete one.
-  if (ctx.activeAccount && !ctx.isUnified) {
+  // Folders belong to one account: the sidebar lists them only for a concrete
+  // one. The folder store keeps the previous account's list until the new
+  // fetch lands, so check whose they are.
+  const active = ctx.activeAccount;
+  if (active && !ctx.isUnified) {
     const folderKind = kind('folder');
-    for (const f of ctx.folders) {
+    for (const f of ctx.folders.filter((folder) => folder.accountId === active.id)) {
       items.push({
         id: `folder:${f.serverPath}`,
         kind: 'folder',
         label: folderLabel(f.displayName, f.delimiter),
         hint: folderKind,
-        keywords: ['folder'],
+        keywords: [],
         target: { type: 'view', view: `folder:${f.serverPath}` },
       });
     }
   }
 
+  // Same cut as SmartFilters.tsx: the first 10 contact filters (no "show
+  // more"), every tag filter (their groups expand).
   const filterKind = kind('filter');
-  for (const f of ctx.smartFilters) {
+  const contactFilters = ctx.smartFilters.filter((f) => !TAG_FILTER_TYPES.has(f.type)).slice(0, CONTACT_FILTER_LIMIT);
+  const tagFilters = ctx.smartFilters.filter((f) => TAG_FILTER_TYPES.has(f.type));
+  for (const f of [...contactFilters, ...tagFilters]) {
     items.push({
       id: `filter:${f.type}:${f.value}`,
       kind: 'filter',
       label: f.value,
       hint: filterKind,
-      keywords: ['filter', f.type],
+      keywords: [],
       target: { type: 'filter', filter: { type: f.type, value: f.value } },
     });
   }
@@ -188,7 +199,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
         kind: 'lens',
         label: l.name,
         hint: lensKind,
-        keywords: ['lens'],
+        keywords: [],
         target: { type: 'lens', lensId: l.id },
       });
     }
@@ -222,14 +233,17 @@ function words(s: string): string[] {
     .filter(Boolean);
 }
 
-// How well an item matches, lower is better; null for no match. 0–2 are strong
-// (every query word starts a word of the item), 3 is weak (some query word
-// only occurs inside a word). Scattered letters never match: "ana" must not
-// open Calendario when the user meant to search mail.
+// How well an item matches, lower is better; null for no match. 0–2 are strong:
+// every query word starts a word of the item, and one of them a word of its
+// label or English id (a hint alone, like "account", names no one place).
+// 3 is weak: listed below the search row. Scattered letters never match: "ana"
+// must not open Calendario when the user meant to search mail.
 function matchTier(item: PaletteItem, query: string, tokens: string[]): number | null {
   const labelWords = words(item.label);
-  const allWords = [...labelWords, ...words(item.hint), ...item.keywords.flatMap(words)];
-  if (tokens.every((tok) => allWords.some((w) => w.startsWith(tok)))) {
+  const anchorWords = [...labelWords, ...item.keywords.flatMap(words)];
+  const allWords = [...anchorWords, ...words(item.hint)];
+  const startsAny = (ws: string[], tok: string) => ws.some((w) => w.startsWith(tok));
+  if (tokens.every((tok) => startsAny(allWords, tok)) && tokens.some((tok) => startsAny(anchorWords, tok))) {
     if (fold(item.label).startsWith(query)) return 0;
     if (tokens.every((tok) => labelWords.some((w) => w.startsWith(tok)))) return 1;
     return 2;
@@ -238,9 +252,10 @@ function matchTier(item: PaletteItem, query: string, tokens: string[]): number |
   return tokens.every((tok) => text.includes(tok)) ? 3 : null;
 }
 
-/** True when the query is search syntax (`from:`, a quoted phrase), not a place. */
+/** True when the query is search syntax (`from:`, a quoted phrase, `-word`,
+ *  grouping), not a place. */
 function isSearchSyntax(query: string): boolean {
-  return query.includes(':') || query.includes('"');
+  return /[:"()]/.test(query) || query.split(/\s+/).some((tok) => tok.startsWith('-'));
 }
 
 /**
