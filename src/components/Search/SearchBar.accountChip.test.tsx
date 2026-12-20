@@ -93,6 +93,8 @@ async function searchFor(accountId: string | null, query: string) {
       <SearchBar
         accountId={accountId}
         view="inbox"
+        paletteItems={[]}
+        onNavigate={() => {}}
         onSelectEmail={() => {}}
         onApplySearch={() => {}}
         onClose={() => {}}

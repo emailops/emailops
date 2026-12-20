@@ -4,6 +4,7 @@ import { TagChips } from '@/components/common/TagChips';
 import type { MailboxView, ParsedSearchQuery, SenderSuggestion, ThreadPage } from '@/lib/api';
 import * as api from '@/lib/api';
 import { accountColorClass } from '@/lib/colors';
+import { type PaletteItem, type PaletteRow, type PaletteTarget, rankPalette } from '@/lib/commandPalette';
 import { errorText } from '@/lib/errors';
 import { formatDate as formatDateIntl, formatTime as formatTimeIntl } from '@/lib/intl';
 import { selectEffectiveAccountId, useAccountStore } from '@/stores/accountStore';
@@ -38,6 +39,9 @@ interface SearchBarProps {
   accountId: string | null;
   /** The view the panel opened over: its preview lists what that view lists. */
   view: MailboxView;
+  /** Places the palette can open (`buildPaletteItems`), ranked as you type. */
+  paletteItems: PaletteItem[];
+  onNavigate: (target: PaletteTarget) => void;
   onSelectEmail: (email: Email) => void;
   onApplySearch: (query: string) => void;
   onClose: () => void;
@@ -46,7 +50,15 @@ interface SearchBarProps {
 /** How many rows the panel previews. Applying the search lists them all. */
 const PREVIEW_ROWS = 50;
 
-export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClose }: SearchBarProps) {
+export function SearchBar({
+  accountId,
+  view,
+  paletteItems,
+  onNavigate,
+  onSelectEmail,
+  onApplySearch,
+  onClose,
+}: SearchBarProps) {
   useOverlay();
   const { t, i18n } = useTranslation(['common', 'inbox']);
   const locale = i18n.language || 'en';
@@ -81,6 +93,11 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
     selectedIndex: number;
   } | null>(null);
   const autocompleteReqRef = useRef(0);
+
+  // Places the query names, ranked on every key press (no backend call), and
+  // the highlighted row Enter runs.
+  const paletteRows = useMemo(() => rankPalette(paletteItems, query), [paletteItems, query]);
+  const [highlight, setHighlight] = useState(0);
 
   // Focus input on mount
   useEffect(() => {
@@ -196,6 +213,7 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
   const handleInputChange = useCallback(
     (value: string) => {
       setQuery(value);
+      setHighlight(0);
 
       // Check for autocomplete trigger at cursor position
       const cursor = inputRef.current?.selectionStart ?? value.length;
@@ -246,10 +264,47 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
     [autocomplete, query],
   );
 
+  /** List every match for the query in the mail list and close. */
+  const applySearch = useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    onApplySearch(trimmed);
+    onClose();
+  }, [query, onApplySearch, onClose]);
+
+  const runPaletteRow = useCallback(
+    (row: PaletteRow) => {
+      if (row.type === 'search') {
+        applySearch();
+        return;
+      }
+      onNavigate(row.item.target);
+      onClose();
+    },
+    [applySearch, onNavigate, onClose],
+  );
+
   /** Keyboard navigation for autocomplete dropdown */
   const handleInputKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (!autocomplete) return;
+      if (!autocomplete) {
+        if (paletteRows.length === 0) return;
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setHighlight((i) => (i + 1) % paletteRows.length);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setHighlight((i) => (i - 1 + paletteRows.length) % paletteRows.length);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          runPaletteRow(paletteRows[Math.min(highlight, paletteRows.length - 1)]);
+        }
+        return;
+      }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         setAutocomplete((prev) =>
@@ -283,7 +338,7 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
         setAutocomplete(null);
       }
     },
-    [autocomplete, applySuggestion],
+    [autocomplete, applySuggestion, paletteRows, highlight, runPaletteRow],
   );
 
   const handleSubmit = useCallback(
@@ -291,16 +346,9 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
       e.preventDefault();
       // If autocomplete dropdown is showing, Enter already got intercepted by onKeyDown.
       // If it wasn't (e.g., no suggestions), fall through to normal submit.
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current);
-        debounceRef.current = null;
-      }
-      const trimmed = query.trim();
-      if (!trimmed) return;
-      onApplySearch(trimmed);
-      onClose();
+      applySearch();
     },
-    [query, onApplySearch, onClose],
+    [applySearch],
   );
 
   const handleResultClick = useCallback(
@@ -394,10 +442,44 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
           </div>
         )}
 
+        {/* Places the query names (views, accounts, folders…), then "search mail" */}
+        {!autocomplete && paletteRows.length > 0 && (
+          <ul className="border-b border-gray-200 py-1">
+            {paletteRows.map((row, idx) => (
+              <li key={row.type === 'search' ? 'search' : row.item.id}>
+                <button
+                  type="button"
+                  data-testid="palette-row"
+                  onMouseDown={(e) => {
+                    e.preventDefault(); // keep input focused
+                    runPaletteRow(row);
+                  }}
+                  onMouseEnter={() => setHighlight(idx)}
+                  className={`w-full text-left px-4 py-2 flex items-center gap-3 text-sm ${
+                    idx === highlight ? 'bg-primary-50' : 'hover:bg-gray-50'
+                  }`}
+                >
+                  {row.type === 'search' ? (
+                    <span className="flex-1 truncate text-gray-700">
+                      {t('inbox:palette.searchMail', { query: query.trim() })}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="flex-1 truncate text-gray-900">{row.item.label}</span>
+                      <span className="flex-shrink-0 max-w-[50%] truncate text-xs text-gray-500">{row.item.hint}</span>
+                    </>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
         {/* Search Tips */}
         {!query && (
           <div className="p-4 bg-gray-50 border-b border-gray-200">
             <h4 className="text-xs font-semibold text-gray-500 uppercase mb-2">{t('inbox:searchTips.title')}</h4>
+            <p className="text-sm text-gray-600 mb-2">{t('inbox:searchTips.goToHint')}</p>
             <div className="grid grid-cols-2 gap-2 text-sm text-gray-600">
               <div>
                 <code className="text-primary-600">from:</code> {/* // i18n-ignore: literal query syntax */}{' '}

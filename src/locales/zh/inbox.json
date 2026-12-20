@@ -210,7 +210,8 @@
     "afterHint": "YYYY-MM-DD",
     "beforeHint": "YYYY-MM-DD",
     "tagHint": "分类标签",
-    "booleanHint": "精确短语、任一词、排除某词、分组"
+    "booleanHint": "精确短语、任一词、排除某词、分组",
+    "goToHint": "输入视图、账户、文件夹、AI 视图或设置名称即可跳转"
   },
   "translation": {
     "detectedLabel": "此邮件为{{language}}",
@@ -499,5 +500,16 @@
       "tagsRequired": "请至少添加一个匹配标签。",
       "accountsRequired": "请至少选择一个账户，或选择“所有账户”。"
     }
+  },
+  "palette": {
+    "kind": {
+      "view": "视图",
+      "account": "账户",
+      "folder": "文件夹",
+      "lens": "AI 视图",
+      "filter": "筛选",
+      "settings": "设置"
+    },
+    "searchMail": "在邮件中搜索“{{query}}”"
   }
 }
