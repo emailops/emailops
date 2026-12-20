@@ -5656,3 +5656,21 @@ to Primary on upgrade (silently hides other categories and newsletters for exist
 tag groups from the sidebar Smart Filters (sidebar filters still serve cross-mailbox search including
 Archive/Sent); client-side tag filtering over loaded pages (rare tags would appear empty until
 scrolling through hundreds of messages).
+
+## 2026-12-20 — cmd+k is one box for places and mail search
+
+**Decision:** The cmd+k palette lists the places the query names (sidebar views, accounts,
+custom folders of the active account, smart filters, lenses, Settings tabs) above a
+*Search mail for "…"* row and the mail hits. Enter runs the highlighted row: a place when
+every query word starts a word of its label or English id, the mail search otherwise.
+Places are ranked locally on every key press (`src/lib/commandPalette.ts`), offer only what
+the sidebar and Settings show, and give way to search syntax (`:`, quotes, `-word`,
+parentheses).
+**Context:** Asked for a launcher-style cmd+k with fast autocomplete, like Hyperbox's
+command palette, without losing the existing mail search.
+**Rejected:**
+- *Prefix modes* (`>` for commands, `@` accounts, `#` tags): predictable, but you have to
+  learn the prefixes.
+- *Tabs inside the palette* ("Go to" / "Search"): one more step on every use.
+- *Fuzzy subsequence matching*: scattered letters ("ana" in "Calendario") would take Enter
+  away from the mail search.
