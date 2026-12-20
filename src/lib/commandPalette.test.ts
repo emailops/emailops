@@ -124,7 +124,9 @@ describe('buildPaletteItems', () => {
     const two = [account(), account({ id: 'acc-2', email: 'second@example.org', name: '' })];
     const items = buildPaletteItems(ctx({ accounts: two }));
     expect(ids(items)).toContain(`account:${ALL_ACCOUNTS_ID}`);
-    // An account without a name is labelled by its address.
+    // Labelled by address, as the sidebar lists them: names repeat across a
+    // person's accounts.
+    expect(items.find((i) => i.id === 'account:acc-1')?.label).toBe('ulises@example.com');
     expect(items.find((i) => i.id === 'account:acc-2')?.label).toBe('second@example.org');
   });
 
@@ -200,12 +202,16 @@ describe('rankPalette', () => {
     expect(rows[0]).toBe('calendar');
   });
 
-  it('keeps a kind word or an account address below the search row', () => {
-    // "cuenta" names every account and "example" every address: neither names
-    // one place, so Enter must still search mail.
+  it('keeps a kind word alone below the search row', () => {
+    // "cuenta" names every account, "carpeta" every folder: neither names one
+    // place, so Enter must still search mail.
     expect(rankPalette(items, 'cuenta')[0]).toEqual({ type: 'search' });
-    expect(rankPalette(items, 'example')[0]).toEqual({ type: 'search' });
+    expect(rankPalette(items, 'carpeta')[0]).toEqual({ type: 'search' });
     expect(rowIds(rankPalette(items, 'cuenta uli'))[0]).toBe('account:acc-1');
+  });
+
+  it('finds an account by the address the sidebar shows', () => {
+    expect(rowIds(rankPalette(items, 'example'))[0]).toBe('account:acc-1');
   });
 
   it('treats negation and grouping as search syntax', () => {

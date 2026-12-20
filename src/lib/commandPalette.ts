@@ -145,13 +145,15 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       target: { type: 'account', accountId: ALL_ACCOUNTS_ID },
     });
   }
+  // Labelled by address, as the sidebar lists them: a person's accounts often
+  // share one name.
   for (const a of ctx.accounts) {
     const named = a.name && a.name !== a.email;
     items.push({
       id: `account:${a.id}`,
       kind: 'account',
-      label: named ? a.name : a.email,
-      hint: named ? `${accountKind} · ${a.email}` : accountKind,
+      label: a.email,
+      hint: named ? `${accountKind} · ${a.name}` : accountKind,
       keywords: [],
       target: { type: 'account', accountId: a.id },
     });
