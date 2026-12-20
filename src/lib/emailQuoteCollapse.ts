@@ -250,6 +250,34 @@ function hasSubstantiveContentAfter(root: Node, afterNode: Node): boolean {
   return found;
 }
 
+/** True when another quote block (`<blockquote>` or explicit client quote) appears after `afterNode`. */
+function hasAnotherQuoteAfter(root: Node, afterNode: Node): boolean {
+  let past = false;
+  let found = false;
+
+  function walk(node: Node): void {
+    if (found) return;
+    if (node === afterNode) {
+      past = true;
+      return;
+    }
+    if (past && node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      if (el.tagName === 'STYLE' || isHiddenElement(el)) return;
+      if (el.tagName === 'BLOCKQUOTE' || el.matches(EXPLICIT_QUOTE_SELECTOR)) {
+        found = true;
+        return;
+      }
+    }
+    for (let child = node.firstChild; child && !found; child = child.nextSibling) {
+      walk(child);
+    }
+  }
+
+  walk(root);
+  return found;
+}
+
 /** Previous non-empty sibling element, skipping whitespace text nodes and empty `<br>`/wrapper divs. */
 function prevNonEmptySibling(node: Node): Element | null {
   let cur = node.previousSibling;
@@ -328,18 +356,21 @@ function tryWrapRange(
   }
 
   if (!hasSubstantiveContentBefore(root, leadingInlineAttr ?? first)) return 'skipped';
-  // Never collapse a quote when substantive own content follows it (e.g. an
-  // interleaved inline reply where the sender answers between quoted chunks).
-  if (hasSubstantiveContentAfter(root, last)) return 'interleaved';
+  // Never collapse a quote when another quote follows it (an interleaved inline
+  // reply like Q1 / A1 / Q2). Trailing non-quote text after a single explicit
+  // quote (e.g. a server-appended corporate disclaimer or Google Groups footer)
+  // stays visible below `···` without disabling collapsing.
+  if (hasAnotherQuoteAfter(root, last)) return 'interleaved';
 
   const combinedText = nodesTextWithBreaks(nodes);
   // Never collapse a forwarded message (neither standalone nor inside a thread):
   // forwarded content is new to the reader, not repeated thread history.
   if (isForwardedHeader(combinedText)) return 'skipped';
-  // Apple Mail places "Begin forwarded message:" in a sibling <div> right
-  // before `<blockquote type="cite">`.
+  // Apple Mail places "Begin forwarded message:" as a standalone marker line in
+  // a sibling <div> right before `<blockquote type="cite">`. Requiring an exact
+  // marker line avoids false-positives on prose like "the forwarded message I sent".
   const prevSibling = prevNonEmptySibling(first);
-  if (prevSibling && isForwardedHeader(elementLines(prevSibling).join('\n'))) return 'skipped';
+  if (prevSibling && isStandaloneForwardMarker(elementLines(prevSibling))) return 'skipped';
 
   const { details, body } = buildDetails(options.toggleLabel);
   parent.insertBefore(details, insertParent ? (insertBefore ?? null) : first);
@@ -359,20 +390,36 @@ function tryWrapRange(
   return 'wrapped';
 }
 
+const OUTLOOK_FORWARD_SUBJECT_RE = /^(?:subject|asunto|betreff|objet)\s*:\s*(?:fw|fwd|rv|wg|tr)\s*:/i;
+
+function isForwardMarkerLine(line: string): boolean {
+  const norm = normalizeMarker(line).replace(/:$/, '').trim();
+  return FORWARDED_MARKERS.includes(norm);
+}
+
+function isStandaloneForwardMarker(lines: string[]): boolean {
+  const nonEmpty = lines.map((l) => l.trim()).filter(Boolean);
+  if (nonEmpty.length === 0) return false;
+  return nonEmpty.some(isForwardMarkerLine);
+}
+
 function isForwardedHeader(text: string): boolean {
-  const head = text
+  const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
-    .slice(0, 6)
-    .join('\n')
-    .toLowerCase();
-  if (!head) return false;
+    .slice(0, 8);
+  if (lines.length === 0) return false;
   // If an explicit reply attribution comes first, this is a reply that happens
-  // to quote an earlier forward — not a standalone forward.
-  const firstLine = head.split('\n')[0] ?? '';
-  if (isReplyAttribution(firstLine)) return false;
-  return FORWARDED_MARKERS.some((m) => head.includes(m));
+  // to quote an earlier forward — not a forward itself.
+  if (isReplyAttribution(lines[0])) return false;
+  if (lines.some(isForwardMarkerLine)) return true;
+  // Outlook forwards reuse the exact same From:/Sent:/To:/Subject: header block
+  // as replies, distinguished by a FW:/FWD:/RV:/WG:/TR: Subject prefix.
+  if (isOutlookHeaderLines(lines, 0) && lines.some((l) => OUTLOOK_FORWARD_SUBJECT_RE.test(l))) {
+    return true;
+  }
+  return false;
 }
 
 function normalizeMarker(line: string): string {

@@ -239,6 +239,68 @@ describe('collapseQuotedThreadHtml', () => {
     expect(collapseQuotedThreadHtml(threadReply, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(true);
   });
 
+  it('does not collapse an Outlook forward in a thread whose Subject header has a FW/RV/WG/TR prefix', () => {
+    const outlookFw =
+      '<div><p>FYI, see vendor terms below.</p></div>' +
+      '<div id="divRplyFwdMsg"><p><b>From:</b> Vendor<br><b>Sent:</b> Mon<br><b>To:</b> Pat<br>' +
+      '<b>Subject:</b> FW: Terms</p></div>' +
+      '<div><p>Attached are the updated terms.</p></div>';
+    expect(collapseQuotedThreadHtml(outlookFw, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(false);
+
+    const outlookRvEs =
+      '<div class="WordSection1"><p>Te reenvío esto.</p>' +
+      '<div><div style="border-top:solid #E1E1E1 1.0pt"><p><b>De:</b> Proveedor<br><b>Enviado el:</b> lunes<br>' +
+      '<b>Asunto:</b> RV: Condiciones</p></div></div>' +
+      '<p>Adjunto condiciones.</p></div>';
+    expect(collapseQuotedThreadHtml(outlookRvEs, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      false,
+    );
+  });
+
+  it('still collapses a trailing quote when a server disclaimer or Google Groups footer is appended after it', () => {
+    const gmailWithDisclaimer =
+      '<div dir="ltr">Approved, go ahead.</div>' +
+      '<div class="gmail_quote"><div class="gmail_attr">On Mon, Jan 5, 2026, Ana wrote:</div>' +
+      '<blockquote class="gmail_quote">Can we proceed?</blockquote></div>' +
+      '<p>CONFIDENTIALITY NOTICE: This email is intended only for the addressee.</p>';
+    const res1 = collapseQuotedThreadHtml(gmailWithDisclaimer, { inThread: true, toggleLabel: LABEL });
+    expect(res1.hasCollapsedQuotes).toBe(true);
+    const doc1 = parse(res1.html);
+    expect(doc1.querySelector('details.eo-quoted-thread')?.textContent).toContain('Can we proceed?');
+    const own1 = doc1.body.cloneNode(true) as HTMLElement;
+    own1.querySelector('details.eo-quoted-thread')?.remove();
+    expect(own1.textContent).toContain('Approved, go ahead.');
+    expect(own1.textContent).toContain('CONFIDENTIALITY NOTICE');
+
+    const outlookWithDisclaimer =
+      '<div class="WordSection1"><p>Sounds good.</p>' +
+      '<div id="divRplyFwdMsg"><p><b>From:</b> Ana<br><b>Sent:</b> Mon<br><b>Subject:</b> Re: Plan</p></div>' +
+      '<p>Original question.</p></div>' +
+      '<p>This message is confidential.</p>';
+    expect(
+      collapseQuotedThreadHtml(outlookWithDisclaimer, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes,
+    ).toBe(true);
+
+    const groupsFooter =
+      '<div dir="ltr">Count me in.</div>' +
+      '<div class="gmail_quote"><div class="gmail_attr">On Mon, Jan 5, 2026, Ana wrote:</div>' +
+      '<blockquote class="gmail_quote">Who is joining?</blockquote></div>' +
+      '<div>-- <br>You received this message because you are subscribed to the group.</div>';
+    expect(collapseQuotedThreadHtml(groupsFooter, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      true,
+    );
+  });
+
+  it('still collapses a normal reply when the sender prose mentions "forwarded message"', () => {
+    const proseMention =
+      '<div>Did you get the forwarded message I sent?</div>' +
+      '<div class="gmail_quote"><div class="gmail_attr">On Mon, Jan 5, 2026, Ana wrote:</div>' +
+      '<blockquote class="gmail_quote">Checking in.</blockquote></div>';
+    expect(collapseQuotedThreadHtml(proseMention, { inThread: true, toggleLabel: LABEL }).hasCollapsedQuotes).toBe(
+      true,
+    );
+  });
+
   it('does not collapse interleaved HTML replies where the sender answers between quoted chunks', () => {
     const interleavedGmail =
       '<div>See inline:</div>' +

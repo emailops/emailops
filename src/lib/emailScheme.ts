@@ -53,7 +53,21 @@ export function planEmailScheme(html: string, appScheme: Scheme): EmailSchemePla
   // button or badge, not body copy. Symmetrically, on a dark surface, dark text
   // inside a white promo card (`<td bgcolor="#fff"><p style="color:#111">`) is
   // self-contained on that card.
-  const textLums = declaredTextColors(html, isDarkSurface)
+  const { canvasColors, unpaintedColors } = declaredTextColors(html, isDarkSurface);
+  // When `<body>` declares no background and dark text sits directly on the
+  // unpainted transparent canvas (e.g. a dark header band with several white
+  // nav items above a single dark-grey paragraph), leaving it un-inverted would
+  // paint dark-grey text over our dark canvas regardless of nav-item count.
+  if (bodyBg === null) {
+    const unpaintedLums = unpaintedColors
+      .map(relativeLuminance)
+      .filter((l): l is number => l !== null)
+      .sort((a, b) => a - b);
+    if (unpaintedLums.length > 0 && median(unpaintedLums) < 0.25) {
+      return { canvas: 'dark', invert: true, darkRules: 'drop' };
+    }
+  }
+  const textLums = canvasColors
     .map(relativeLuminance)
     .filter((l): l is number => l !== null)
     .sort((a, b) => a - b);
@@ -320,8 +334,12 @@ function styleBodyTextColors(html: string): string[] {
  * subtrees — e.g. white text in a dark CTA cell on a light email, or dark text
  * in a white promo card on a dark email).
  */
-function declaredTextColors(html: string, isDarkSurface: boolean): string[] {
+function declaredTextColors(
+  html: string,
+  isDarkSurface: boolean,
+): { canvasColors: string[]; unpaintedColors: string[] } {
   const canvasInline: string[] = [];
+  const unpaintedInline: string[] = [];
   const allInline: string[] = [];
   const markup = stripStyleAndComments(html);
 
@@ -373,6 +391,9 @@ function declaredTextColors(html: string, isDarkSurface: boolean): string[] {
     if (tagColors.length === 0) continue;
 
     allInline.push(...tagColors);
+    if (effectiveBg === null) {
+      unpaintedInline.push(...tagColors);
+    }
     const inContrastingSubtree = effectiveBg !== null && (isDarkSurface ? effectiveBg >= 0.5 : effectiveBg < 0.5);
     if (!inContrastingSubtree) {
       canvasInline.push(...tagColors);
@@ -381,11 +402,10 @@ function declaredTextColors(html: string, isDarkSurface: boolean): string[] {
 
   const styleColors = styleBodyTextColors(html);
   const canvasMerged = [...canvasInline, ...styleColors];
-  if (canvasMerged.length > 0) return canvasMerged;
-  // On a dark outer `<body>` framing a single centered white newsletter with
-  // zero light copy anywhere, fall back to all inline text so the dark copy
-  // inside the white card still triggers inversion.
-  return allInline;
+  return {
+    canvasColors: canvasMerged.length > 0 ? canvasMerged : allInline,
+    unpaintedColors: unpaintedInline,
+  };
 }
 
 function firstColorToken(value: string): string | null {

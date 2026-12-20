@@ -292,4 +292,21 @@ describe('planEmailScheme', () => {
       darkRules: 'drop',
     });
   });
+
+  it('adapts a transparent-canvas email with a dark header band even when white nav items outnumber body paragraphs', () => {
+    // Probe H2: dark header band is the only declared background and carries 3
+    // white nav links, while the single dark-grey paragraph sits on the unpainted canvas.
+    const darkBandSparseBody =
+      '<table bgcolor="#111111"><tr>' +
+      '<td style="color: #ffffff">Home</td>' +
+      '<td style="color: #ffffff">Docs</td>' +
+      '<td style="color: #ffffff">Pricing</td>' +
+      '</tr></table>' +
+      '<p style="color: #444444">Short update on the transparent canvas.</p>';
+    expect(planEmailScheme(darkBandSparseBody, 'dark')).toEqual({
+      canvas: 'dark',
+      invert: true,
+      darkRules: 'drop',
+    });
+  });
 });
