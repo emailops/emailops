@@ -4,11 +4,14 @@ import {
   BUILTIN_NEWSLETTERS_ID,
   buildInboxQueryFilter,
   groupTagCriteria,
+  MAX_TAGS_PER_GROUP,
+  migrateLegacyInboxCategories,
   parseInboxTabKey,
   resolveActiveInboxTab,
   resolveVisibleProviderCategories,
   serializeInboxTabKey,
   toggleTagCriterion,
+  VIRTUAL_CATEGORY_PRESETS,
 } from './inboxCategories';
 
 const tag = (tagType: TagCriterion['tagType'], tagValue: string): TagCriterion => ({ tagType, tagValue });
@@ -222,5 +225,45 @@ describe('buildInboxQueryFilter', () => {
       category: null,
       tagFilter: null,
     });
+  });
+
+  it('caps per-type secondary chips at MAX_TAGS_PER_GROUP so IPC limits are never exceeded', () => {
+    let list: TagCriterion[] = [];
+    for (let i = 0; i < MAX_TAGS_PER_GROUP + 5; i++) {
+      list = toggleTagCriterion(list, tag('topic', `t-${i}`));
+    }
+    expect(list).toHaveLength(MAX_TAGS_PER_GROUP);
+    const groups = groupTagCriteria([
+      ...list,
+      tag('topic', 'overflow-1'),
+      tag('topic', 'overflow-2'),
+      tag('intent', 'question'),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toHaveLength(1);
+    expect(groups[1]).toHaveLength(MAX_TAGS_PER_GROUP);
+  });
+});
+
+describe('migrateLegacyInboxCategories', () => {
+  it('migrates a single persisted category and keeps all other states on All', () => {
+    expect(migrateLegacyInboxCategories('["primary"]')).toEqual({ kind: 'category', category: 'primary' });
+    expect(migrateLegacyInboxCategories('["updates"]')).toEqual({ kind: 'category', category: 'updates' });
+    expect(migrateLegacyInboxCategories('["primary","social","updates","forums","promotions"]')).toEqual({
+      kind: 'all',
+    });
+    expect(migrateLegacyInboxCategories('["primary","updates"]')).toEqual({ kind: 'all' });
+    expect(migrateLegacyInboxCategories('[]')).toEqual({ kind: 'all' });
+    expect(migrateLegacyInboxCategories(null)).toEqual({ kind: 'all' });
+    expect(migrateLegacyInboxCategories('{bad json')).toEqual({ kind: 'all' });
+  });
+});
+
+describe('VIRTUAL_CATEGORY_PRESETS', () => {
+  it('uses only valid classifier priority levels and keeps fallback notifications view-only', () => {
+    const actionNeeded = VIRTUAL_CATEGORY_PRESETS.find((p) => p.key === 'actionNeeded');
+    expect(actionNeeded?.tags).toEqual([tag('priority', 'urgent')]);
+    const notifications = VIRTUAL_CATEGORY_PRESETS.find((p) => p.key === 'notifications');
+    expect(notifications?.hideFromPrimary).toBe(false);
   });
 });

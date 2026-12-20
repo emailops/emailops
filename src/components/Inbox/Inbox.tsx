@@ -432,10 +432,13 @@ export function Inbox({
   // the user would otherwise see a misleading empty inbox. We only nudge once
   // per account per session (tracked via the ref) so an explicit choice by
   // the user — including via handleTabClick above — is respected afterwards.
+  // Legacy client-filtered auto-expand: only applies when the caller does not
+  // control `activeTab` (server-filtered lists only contain rows of the active
+  // tab, and the default tab is All anyway).
   useEffect(() => {
+    if (controlledActiveTab) return;
     if (!accountId || !showCategoryFilter) return;
     if (isLoading || isSyncing) return;
-    // Skip while search, a smart filter, a virtual tab, or secondary tag chips are active.
     if (searchQuery || activeFilter || activeTab.kind !== 'category' || selectedTagChips.length > 0) return;
     if (visibleCategories.length <= 1) return;
     if (emails.length === 0) return;
@@ -446,6 +449,7 @@ export function Inbox({
       handleSelectTab({ kind: 'all' });
     }
   }, [
+    controlledActiveTab,
     accountId,
     emails,
     activeTab,

@@ -61,8 +61,11 @@ pub async fn get_emails(
     sort_dir: Option<String>,
 ) -> Result<Vec<Email>, AppError> {
     let sort = crate::db::emails::list_sort::ListSort::parse(sort_by.as_deref(), sort_dir.as_deref())?;
-    let clean_category = services::virtual_categories::validate_inbox_category(category.as_deref())?;
-    let clean_tag_filter = services::virtual_categories::validate_inbox_tag_filter(tag_filter.as_ref())?;
+    let (clean_category, clean_tag_filter) = services::virtual_categories::validate_inbox_list_filters(
+        mailbox.as_deref(),
+        category.as_deref(),
+        tag_filter.as_ref(),
+    )?;
     let db = state.db.clone();
     super::run_blocking(move || {
         services::emails::get_emails_filtered(

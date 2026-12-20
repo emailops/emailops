@@ -120,6 +120,26 @@ pub fn validate_inbox_tag_filter(filter: Option<&InboxTagFilter>) -> Result<Opti
     }
 }
 
+/// Validate `category` and `tag_filter` together against the requested `mailbox`.
+/// Category and tag filters are inbox-only: rejecting them on `archive`, `sent`,
+/// `spam`, `trash`, or custom folders prevents bypassing view-specific queries
+/// such as `resolve_archive_targets`.
+pub fn validate_inbox_list_filters(
+    mailbox: Option<&str>,
+    category: Option<&str>,
+    tag_filter: Option<&InboxTagFilter>,
+) -> Result<(Option<String>, Option<InboxTagFilter>)> {
+    let clean_category = validate_inbox_category(category)?;
+    let clean_tag_filter = validate_inbox_tag_filter(tag_filter)?;
+    let is_inbox = matches!(mailbox, None | Some("inbox"));
+    if !is_inbox && (clean_category.is_some() || clean_tag_filter.is_some()) {
+        return Err(AppError::InvalidInput(
+            "Category and tag filters are only supported in the inbox view".to_string(),
+        ));
+    }
+    Ok((clean_category, clean_tag_filter))
+}
+
 /// Pure planner: validate and normalize a list of virtual categories before persistence.
 pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<VirtualCategory>> {
     if raw.len() > MAX_VIRTUAL_CATEGORIES {
@@ -129,6 +149,7 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
     }
 
     let mut seen_ids = HashSet::new();
+    let mut primary_exclusions = HashSet::new();
     let mut normalized = Vec::with_capacity(raw.len());
 
     for item in raw {
@@ -165,7 +186,10 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
         for tag in &item.tags {
             let clean = normalize_tag_criterion(tag)?;
             let key = (clean.tag_type.clone(), clean.tag_value.to_lowercase());
-            if seen_tags.insert(key) {
+            if seen_tags.insert(key.clone()) {
+                if item.enabled && item.hide_from_primary {
+                    primary_exclusions.insert(key);
+                }
                 tags.push(clean);
             }
         }
@@ -187,18 +211,25 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
         });
     }
 
+    if primary_exclusions.len() > MAX_EXCLUDE_TAGS {
+        return Err(AppError::InvalidInput(format!(
+            "At most {MAX_EXCLUDE_TAGS} unique tags can be hidden from Primary across enabled virtual categories"
+        )));
+    }
+
     Ok(normalized)
 }
 
 /// Load the user's virtual categories, returning the built-in defaults when none have been saved yet.
 /// An explicitly saved empty list (`"[]"`) stays empty so deleting every virtual category persists.
+/// Revalidates stored rows so corrupt or out-of-policy entries never reach `get_emails`.
 pub fn get_virtual_categories(db: &Database) -> Result<Vec<VirtualCategory>> {
     let Some(raw) = db.get_preference(VIRTUAL_CATEGORIES_PREF_KEY)? else {
         return Ok(default_virtual_categories());
     };
     let parsed: Vec<VirtualCategory> = serde_json::from_str(&raw)
         .map_err(|e| AppError::InvalidInput(format!("Stored virtual categories are corrupt: {e}")))?;
-    Ok(parsed)
+    validate_virtual_categories(&parsed)
 }
 
 /// Validate and persist the user's virtual categories.
@@ -348,5 +379,52 @@ mod tests {
         let clean = validate_inbox_tag_filter(Some(&filter)).unwrap().unwrap();
         assert_eq!(clean.include_groups, vec![vec![tag("intent", "bug")]]);
         assert_eq!(clean.exclude_tags, vec![tag("intent", "newsletter")]);
+    }
+
+    #[test]
+    fn rejects_saving_more_than_max_exclude_tags_across_enabled_hide_from_primary_categories() {
+        let categories: Vec<VirtualCategory> = (0..6)
+            .map(|c| {
+                let tags = (0..20).map(|t| tag("topic", &format!("t-{c}-{t}"))).collect();
+                vc(&format!("vc-{c}"), &format!("Cat {c}"), tags)
+            })
+            .collect();
+        assert!(matches!(
+            validate_virtual_categories(&categories),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        let mut allowed = categories;
+        allowed[4].hide_from_primary = false;
+        allowed[5].hide_from_primary = false;
+        assert!(validate_virtual_categories(&allowed).is_ok());
+    }
+
+    #[test]
+    fn get_virtual_categories_revalidates_stored_json() {
+        let db = Database::new_for_testing().unwrap();
+        let bad_json =
+            serde_json::to_string(&vec![vc("bad", "Bad", vec![tag("sender", "alice@example.com")])]).unwrap();
+        db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, &bad_json).unwrap();
+        assert!(matches!(get_virtual_categories(&db), Err(AppError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn rejects_category_or_tag_filter_outside_inbox_mailbox() {
+        let filter = InboxTagFilter {
+            include_groups: vec![vec![tag("intent", "newsletter")]],
+            exclude_tags: vec![],
+        };
+        assert!(validate_inbox_list_filters(Some("inbox"), Some("primary"), Some(&filter)).is_ok());
+        assert!(validate_inbox_list_filters(None, Some("primary"), Some(&filter)).is_ok());
+        assert!(matches!(
+            validate_inbox_list_filters(Some("archive"), None, Some(&filter)),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            validate_inbox_list_filters(Some("sent"), Some("primary"), None),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(validate_inbox_list_filters(Some("archive"), None, None).is_ok());
     }
 }

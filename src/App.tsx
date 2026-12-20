@@ -55,6 +55,7 @@ import { useChatModelStatusFeed } from '@/hooks/useChatModelStatusFeed';
 import { useColumnSpace } from '@/hooks/useColumnSpace';
 import { useEmails } from '@/hooks/useEmails';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
+import { useInboxActiveTab } from '@/hooks/useInboxActiveTab';
 import { usePersistedPref } from '@/hooks/usePersistedPref';
 import { useSmartFilters } from '@/hooks/useSmartFilters';
 import { i18n } from '@/i18n';
@@ -73,13 +74,7 @@ import { errorText } from '@/lib/errors';
 import { buildFeedbackEmail, type FeedbackType } from '@/lib/feedback';
 import { appendFilterToken, filterToken } from '@/lib/filterQuery';
 import { showGpuRuntimeNotice } from '@/lib/gpuRuntimeNotice';
-import {
-  buildInboxQueryFilter,
-  parseInboxTabKey,
-  resolveActiveInboxTab,
-  resolveVisibleProviderCategories,
-  serializeInboxTabKey,
-} from '@/lib/inboxCategories';
+import { buildInboxQueryFilter, resolveActiveInboxTab, resolveVisibleProviderCategories } from '@/lib/inboxCategories';
 import { mailboxTitle } from '@/lib/mailboxTitle';
 import { decideOnboarding, firstStep, type WizardStep, writeUndecided } from '@/lib/onboarding';
 import { restoredBodyHtml } from '@/lib/outbox';
@@ -390,15 +385,9 @@ function AppInner() {
     },
   );
   const selectedCategoriesList = useMemo(() => Array.from(selectedCategories), [selectedCategories]);
-  const [inboxActiveTab, setInboxActiveTab] = usePersistedPref<InboxTabKey>(
-    'inbox_active_tab',
-    { kind: 'category', category: 'primary' },
-    {
-      parse: parseInboxTabKey,
-      serialize: serializeInboxTabKey,
-    },
-  );
+  const [inboxActiveTab, setInboxActiveTab, inboxTabLoaded] = useInboxActiveTab();
   const virtualCategories = useVirtualCategoryStore((s) => s.categories);
+  const virtualCategoriesLoaded = useVirtualCategoryStore((s) => s.loaded);
   const selectedTagChips = useVirtualCategoryStore((s) => s.selectedTagChips);
   const tagBarOpen = useVirtualCategoryStore((s) => s.tagBarOpen);
   const loadVirtualCategories = useVirtualCategoryStore((s) => s.load);
@@ -533,6 +522,7 @@ function AppInner() {
   // no active account. Inbox renders no chips while this is null, avoiding a
   // flash of the hard-coded default trio.
   const [availableCategories, setAvailableCategories] = useState<EmailCategory[] | null>(null);
+  const [availableCategoriesAccount, setAvailableCategoriesAccount] = useState<string | null>(null);
   const accountSettingsVersion = useAccountStore((s) => s.accountSettingsVersion);
   // Stable key over the enabled non-IMAP accounts so the categories effect
   // (and unified-mode consumers) don't re-run on every accounts array identity
@@ -548,6 +538,7 @@ function AppInner() {
   useEffect(() => {
     if (!activeAccountId) {
       setAvailableCategories(null);
+      setAvailableCategoriesAccount(null);
       return;
     }
     // Unified mode: union of every enabled non-IMAP account's categories, so
@@ -555,6 +546,7 @@ function AppInner() {
     const targets = isUnified ? enabledCategoryAccountsKey.split(',').filter(Boolean) : [activeAccountId];
     if (targets.length === 0) {
       setAvailableCategories(null);
+      setAvailableCategoriesAccount(activeAccountId);
       return;
     }
     let cancelled = false;
@@ -567,17 +559,21 @@ function AppInner() {
         // hides the chip strip entirely. Otherwise pass the provider-aware
         // set straight through.
         setAvailableCategories(union.length > 0 ? union : null);
+        setAvailableCategoriesAccount(activeAccountId);
       })
       .catch(() => {
         if (cancelled) return;
         // Fallback to the conservative defaults rather than nothing — keeps
         // the inbox usable if the backend command transiently fails.
         setAvailableCategories([...DEFAULT_CATEGORIES]);
+        setAvailableCategoriesAccount(activeAccountId);
       });
     return () => {
       cancelled = true;
     };
   }, [activeAccountId, accountSettingsVersion, isUnified, enabledCategoryAccountsKey]);
+  const availableCategoriesLoaded = !activeAccountId || availableCategoriesAccount === activeAccountId;
+  const inboxReady = viewMode !== 'inbox' || (inboxTabLoaded && virtualCategoriesLoaded && availableCategoriesLoaded);
   const showInboxCategoryFilter =
     (isUnified ? accounts.some((a) => a.enabled && a.provider !== 'imap') : activeAccount?.provider !== 'imap') &&
     viewMode === 'inbox';
@@ -619,7 +615,7 @@ function AppInner() {
     silentRefetch: silentRefetchEmails,
     error: emailError,
     clearError: clearEmailError,
-  } = useEmails(selectedCategoriesList, viewModeToMailbox(viewMode), inboxQueryFilter);
+  } = useEmails(selectedCategoriesList, viewModeToMailbox(viewMode), inboxQueryFilter, inboxReady);
 
   // Keep stable refs so the sync effects always call the latest version.
   const refetchEmailsRef = useRef(refetchEmails);

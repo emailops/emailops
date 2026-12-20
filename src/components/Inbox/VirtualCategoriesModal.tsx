@@ -18,7 +18,7 @@ import {
 import { useVirtualCategoryStore } from '@/stores/virtualCategoryStore';
 import type { SmartFilter, TagCriterion, TagFilterType, VirtualCategory, VirtualCategoryColor } from '@/types';
 
-const DEFAULT_PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
+const DEFAULT_PRIORITIES = ['urgent', 'normal', 'low'] as const;
 
 interface DraftCategory {
   /** Existing category id when editing, or null when creating a new one. */
@@ -54,8 +54,12 @@ export function VirtualCategoriesModal({
 }: VirtualCategoriesModalProps) {
   const { t } = useTranslation(['inbox', 'common']);
   const categories = useVirtualCategoryStore((s) => s.categories);
+  const isLoading = useVirtualCategoryStore((s) => s.isLoading);
   const isSaving = useVirtualCategoryStore((s) => s.isSaving);
+  const loadError = useVirtualCategoryStore((s) => s.loadError);
+  const loadCategories = useVirtualCategoryStore((s) => s.load);
   const saveCategories = useVirtualCategoryStore((s) => s.saveCategories);
+  const mutationsBlocked = isSaving || isLoading || Boolean(loadError);
 
   const [draft, setDraft] = useState<DraftCategory | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -192,6 +196,9 @@ export function VirtualCategoriesModal({
   };
 
   const persistList = async (next: VirtualCategory[], created?: VirtualCategory) => {
+    // Never write over stored categories when the last load failed — the in-memory
+    // list would be empty and would wipe existing user configuration.
+    if (loadError) return false;
     setFormError(null);
     try {
       await saveCategories(next);
@@ -296,7 +303,7 @@ export function VirtualCategoriesModal({
       <button
         type="button"
         onClick={() => void handleSaveDraft()}
-        disabled={isSaving}
+        disabled={mutationsBlocked}
         data-testid="vc-save-btn"
         className="px-4 py-1.5 text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 disabled:opacity-50 rounded-lg transition-colors"
       >
@@ -308,7 +315,7 @@ export function VirtualCategoriesModal({
       <button
         type="button"
         onClick={startNew}
-        disabled={isSaving}
+        disabled={mutationsBlocked}
         data-testid="vc-new-btn"
         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 disabled:opacity-50 rounded-lg transition-colors"
       >
@@ -344,14 +351,25 @@ export function VirtualCategoriesModal({
       footer={footer}
     >
       <div className="flex flex-col flex-1 min-h-0">
-        {/* Error banner pinned above scroll container so validation/save errors are always visible. */}
-        {formError && (
+        {/* Error banner pinned above scroll container so load/validation/save errors are always visible. */}
+        {(loadError || formError) && (
           <div
             role="alert"
             data-testid="vc-error-banner"
-            className="mx-6 mt-4 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex-shrink-0"
+            className="mx-6 mt-4 px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-2 flex-shrink-0"
           >
-            {formError}
+            <span>{loadError ?? formError}</span>
+            {loadError && (
+              <button
+                type="button"
+                onClick={() => void loadCategories()}
+                disabled={isLoading}
+                data-testid="vc-retry-load-btn"
+                className="px-2 py-0.5 rounded bg-red-100 hover:bg-red-200 text-red-800 font-medium flex-shrink-0"
+              >
+                {t('common:actions.retry')}
+              </button>
+            )}
           </div>
         )}
 
@@ -634,9 +652,10 @@ export function VirtualCategoriesModal({
                     <button
                       key={preset.key}
                       type="button"
+                      disabled={mutationsBlocked}
                       onClick={() => startFromPreset(preset)}
                       data-testid={`vc-preset-${preset.key}`}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 hover:border-gray-300 transition-colors"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-white border border-gray-200 text-gray-700 hover:bg-gray-100 hover:border-gray-300 disabled:opacity-50 transition-colors"
                     >
                       <span className={`w-2 h-2 rounded-full ${VIRTUAL_CATEGORY_DOT[preset.color]}`} />
                       <span>{t(`inbox:virtualCategories.presets.${preset.key}` as const)}</span>

@@ -5576,16 +5576,20 @@ with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a 
 IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; and
 (2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
 active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
-one-click "Save as tab" promotion path. Sidebar Smart Filters remain untouched as global search
-across Inbox, Archive, Sent, and folders. Virtual categories are persisted via validated backend
-commands in `user_preferences` (`virtual_categories`) without a schema migration.
+one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from
+legacy `inbox_categories` when `inbox_active_tab` is absent) so upgrading users never silently lose
+mail from `Primary`, other categories, or `Newsletters`. Sidebar Smart Filters remain untouched as
+global search across Inbox, Archive, Sent, and folders. Virtual categories are persisted via
+validated backend commands in `user_preferences` (`virtual_categories`) without a schema migration.
 **Context:** Inbox noise (such as newsletters landing in Primary) could not be separated without
 clicking sidebar filters that hijacked the search box, disabled category tabs, pulled in Archive/Sent,
 and only supported `AND`. Pushing category and tag predicates into SQL (driving `include_groups`
-from `idx_email_tags_type_value` via a `UNION` CTE and requesting `limit + 1` to avoid a separate
-`COUNT(*)`) keeps pagination accurate and sub-millisecond on large mailboxes.
+via two-column `(tag_type=? AND tag_value=?)` seeks on `idx_email_tags_type_value` in a `UNION` CTE
+and requesting `limit + 1` to avoid a separate `COUNT(*)`) keeps pagination accurate without scanning
+the full inbox for rare tags.
 **Rejected:** Tag-chip bar only (does not calm Primary by default without manual clicks); virtual
-categories only (lacks quick ad-hoc slicing inside a category); removing tag groups from the
-sidebar Smart Filters (sidebar filters still serve cross-mailbox search including Archive/Sent);
-client-side tag filtering over loaded pages (rare tags would appear empty until scrolling through
-hundreds of messages).
+categories only (lacks quick ad-hoc slicing inside a category); switching the default tab from All
+to Primary on upgrade (silently hides other categories and newsletters for existing users); removing
+tag groups from the sidebar Smart Filters (sidebar filters still serve cross-mailbox search including
+Archive/Sent); client-side tag filtering over loaded pages (rare tags would appear empty until
+scrolling through hundreds of messages).

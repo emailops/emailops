@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { hasTagCriterion, TAG_FILTER_TYPE_ORDER, tagCriterionKey } from '@/lib/inboxCategories';
+import { hasTagCriterion, MAX_TAGS_PER_GROUP, TAG_FILTER_TYPE_ORDER, tagCriterionKey } from '@/lib/inboxCategories';
 import type { SmartFilter, TagCriterion, TagFilterType } from '@/types';
 
 const CHIP_LIMIT = 10;
@@ -165,16 +165,19 @@ export function InboxTagFilterBar({
       <div className="flex items-center gap-1.5 flex-wrap">
         {visibleItems.map((item) => {
           const isSelected = hasTagCriterion(selectedChips, item);
+          const typeAtLimit =
+            !isSelected && selectedChips.filter((c) => c.tagType === item.tagType).length >= MAX_TAGS_PER_GROUP;
+          const chipDisabled = disabled || typeAtLimit;
           const key = tagCriterionKey(item);
           return (
             <button
               key={key}
               type="button"
               aria-pressed={isSelected}
-              disabled={disabled}
+              disabled={chipDisabled}
               data-testid={`tag-chip-${item.tagType}-${item.tagValue}`}
               onClick={() => onToggleChip({ tagType: item.tagType, tagValue: item.tagValue })}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors disabled:cursor-default ${
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors disabled:cursor-default disabled:opacity-50 ${
                 isSelected
                   ? 'bg-primary-100 text-primary-700 border-primary-300 font-medium'
                   : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100 hover:border-gray-300'

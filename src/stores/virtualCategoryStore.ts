@@ -10,6 +10,8 @@ export interface VirtualCategoryState {
   loaded: boolean;
   isLoading: boolean;
   isSaving: boolean;
+  /** Set when the initial or retried load failed; blocks mutating saves until load succeeds. */
+  loadError: string | null;
   error: string | null;
   /** Session-only secondary tag filter chips active on the Inbox list. */
   selectedTagChips: TagCriterion[];
@@ -22,6 +24,7 @@ export const initialVirtualCategoryState: VirtualCategoryState = {
   loaded: false,
   isLoading: false,
   isSaving: false,
+  loadError: null,
   error: null,
   selectedTagChips: [],
   tagBarOpen: false,
@@ -47,15 +50,15 @@ export function virtualCategoryReducer(
 ): VirtualCategoryState {
   switch (action.type) {
     case 'LOAD_START':
-      return { ...state, isLoading: true, error: null };
+      return { ...state, isLoading: true, loadError: null, error: null };
     case 'LOAD_SUCCESS':
-      return { ...state, categories: action.categories, loaded: true, isLoading: false, error: null };
+      return { ...state, categories: action.categories, loaded: true, isLoading: false, loadError: null, error: null };
     case 'LOAD_ERROR':
-      return { ...state, loaded: true, isLoading: false, error: action.error };
+      return { ...state, loaded: true, isLoading: false, loadError: action.error, error: action.error };
     case 'SAVE_START':
       return { ...state, isSaving: true, error: null };
     case 'SAVE_SUCCESS':
-      return { ...state, categories: action.categories, loaded: true, isSaving: false, error: null };
+      return { ...state, categories: action.categories, loaded: true, isSaving: false, loadError: null, error: null };
     case 'SAVE_ERROR':
       return { ...state, isSaving: false, error: action.error };
     case 'CLEAR_ERROR':

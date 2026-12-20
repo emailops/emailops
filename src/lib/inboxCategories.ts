@@ -10,6 +10,9 @@ import type {
 
 export const BUILTIN_NEWSLETTERS_ID = 'builtin-newsletters';
 
+/** Mirrors backend `MAX_TAGS_PER_GROUP` so secondary chips never exceed IPC limits. */
+export const MAX_TAGS_PER_GROUP = 20;
+
 export const CANONICAL_PROVIDER_CATEGORIES: readonly EmailCategory[] = [
   'primary',
   'social',
@@ -59,10 +62,7 @@ export const VIRTUAL_CATEGORY_PRESETS: readonly VirtualCategoryPreset[] = [
     key: 'actionNeeded',
     color: 'rose',
     hideFromPrimary: false,
-    tags: [
-      { tagType: 'priority', tagValue: 'urgent' },
-      { tagType: 'priority', tagValue: 'high' },
-    ],
+    tags: [{ tagType: 'priority', tagValue: 'urgent' }],
   },
   {
     key: 'billingFinance',
@@ -76,7 +76,9 @@ export const VIRTUAL_CATEGORY_PRESETS: readonly VirtualCategoryPreset[] = [
   {
     key: 'notifications',
     color: 'amber',
-    hideFromPrimary: true,
+    // `notification` is the classifier's fallback intent when a model emits an
+    // unknown label, so this preset stays view-only unless the user opts in.
+    hideFromPrimary: false,
     tags: [{ tagType: 'intent', tagValue: 'notification' }],
   },
 ];
@@ -92,11 +94,17 @@ export function hasTagCriterion(list: readonly TagCriterion[], target: TagCriter
   return list.some((item) => tagCriterionKey(item) === key);
 }
 
-export function toggleTagCriterion(list: readonly TagCriterion[], target: TagCriterion): TagCriterion[] {
+export function toggleTagCriterion(
+  list: readonly TagCriterion[],
+  target: TagCriterion,
+  maxPerType: number = MAX_TAGS_PER_GROUP,
+): TagCriterion[] {
   const key = tagCriterionKey(target);
   if (list.some((item) => tagCriterionKey(item) === key)) {
     return list.filter((item) => tagCriterionKey(item) !== key);
   }
+  const countOfType = list.filter((item) => item.tagType === target.tagType).length;
+  if (countOfType >= maxPerType) return [...list];
   return [...list, target];
 }
 
@@ -111,6 +119,7 @@ export function groupTagCriteria(tags: readonly TagCriterion[]): TagCriterion[][
     if (seen.has(key)) continue;
     seen.add(key);
     const list = buckets.get(tag.tagType) ?? [];
+    if (list.length >= MAX_TAGS_PER_GROUP) continue;
     list.push({ tagType: tag.tagType, tagValue: cleanValue });
     buckets.set(tag.tagType, list);
   }
@@ -120,6 +129,31 @@ export function groupTagCriteria(tags: readonly TagCriterion[]): TagCriterion[][
     if (list && list.length > 0) groups.push(list);
   }
   return groups;
+}
+
+/**
+ * Migrate the legacy `inbox_categories` JSON array into an `InboxTabKey` when
+ * `inbox_active_tab` has not been written yet.
+ *
+ * On `main`, `DEFAULT_CATEGORIES` is all five categories (showing the All tab).
+ * Only a deliberate single-category choice (e.g. `["primary"]` or `["updates"]`)
+ * migrates to that category tab; everything else (all 5, multi-select, empty,
+ * absent, or malformed) stays on `{ kind: 'all' }` so upgrading never silently
+ * hides mail.
+ */
+export function migrateLegacyInboxCategories(raw: string | null): InboxTabKey {
+  if (!raw) return { kind: 'all' };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { kind: 'all' };
+    const valid = Array.from(
+      new Set(parsed.filter((v): v is EmailCategory => typeof v === 'string' && VALID_PROVIDER_SET.has(v))),
+    );
+    if (valid.length === 1) return { kind: 'category', category: valid[0] };
+    return { kind: 'all' };
+  } catch {
+    return { kind: 'all' };
+  }
 }
 
 export function serializeInboxTabKey(tab: InboxTabKey): string {

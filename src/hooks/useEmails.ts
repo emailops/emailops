@@ -11,6 +11,7 @@ export function useEmails(
   selectedCategories: EmailCategory[] = [],
   mailbox: MailboxView = 'inbox',
   inboxFilter: InboxQueryFilter | null = null,
+  ready: boolean = true,
 ) {
   const {
     emails,
@@ -44,6 +45,7 @@ export function useEmails(
   // biome-ignore lint/correctness/useExhaustiveDependencies: searchQuery, unreadOnly and listSort are deliberate refetch triggers (fetchEmails reads them from the store)
   useEffect(() => {
     if (activeAccountId) {
+      if (!ready) return;
       fetchEmails(queryAccountId, activeFilter, selectedCategories, false, mailbox, stableInboxFilter);
     } else {
       // No account selected — either startup before accounts load (list is
@@ -63,6 +65,7 @@ export function useEmails(
     selectedCategories,
     mailbox,
     stableInboxFilter,
+    ready,
     reset,
   ]);
 

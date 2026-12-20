@@ -854,10 +854,13 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     // every later search or filter until the account changed.
     if (get().navigationInFlight) return;
 
-    const { searchQuery, unreadOnly, listSort } = get();
+    const { searchQuery, unreadOnly, listSort, navigationMode } = get();
     const view = mailbox ?? 'inbox';
     const source = planListSource(searchQuery);
-    const activeInboxFilter = source.kind === 'mailbox' ? activeInboxFilterFor(inboxFilter, view) : null;
+    // In navigationMode, a silent background refresh keeps the unfiltered list
+    // built around the focused email (an explicit non-silent fetch exits navigationMode).
+    const activeInboxFilter =
+      source.kind === 'mailbox' && !(silent && navigationMode) ? activeInboxFilterFor(inboxFilter, view) : null;
     const inboxFilterChanged = JSON.stringify(activeInboxFilter) !== JSON.stringify(get().lastInboxFilter);
 
     // A refresh of a list with a query is the same list: it merges its first
@@ -996,12 +999,15 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
   },
 
   loadMoreEmails: async (accountId, _filter, _selectedCategories, mailbox, inboxFilter) => {
-    const { paging, totalCount, currentFetchId, searchQuery, unreadOnly, listSort } = get();
+    const { paging, totalCount, currentFetchId, searchQuery, unreadOnly, listSort, navigationMode } = get();
     if (paging.status !== 'idle') return;
     const view = mailbox ?? 'inbox';
     const source = planListSource(searchQuery);
     if (source.kind === 'query' && paging.cursor === null) return;
-    const activeInboxFilter = source.kind === 'mailbox' ? activeInboxFilterFor(inboxFilter, view) : null;
+    // `navigateToEmail` loaded an unfiltered list with offset = emails.length;
+    // subsequent pages must continue from that same unfiltered set.
+    const activeInboxFilter =
+      source.kind === 'mailbox' && !navigationMode ? activeInboxFilterFor(inboxFilter, view) : null;
 
     const dispatch = (action: ListPagingAction) =>
       set((state) => ({ paging: listPagingReducer(state.paging, action) }));
@@ -1154,6 +1160,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
       focusEmailId: emailId,
       navigationMode: true,
       navigationInFlight: true,
+      lastInboxFilter: null,
       // The message is placed by its date in the newest-first list.
       listSort: DEFAULT_LIST_SORT,
     });

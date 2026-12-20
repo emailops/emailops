@@ -139,4 +139,33 @@ describe('VirtualCategoriesModal', () => {
 
     expect(api.saveVirtualCategories).toHaveBeenCalledWith([]);
   });
+
+  it('blocks mutations when load failed so stored categories cannot be overwritten, and allows retry', async () => {
+    useVirtualCategoryStore.setState({
+      categories: [],
+      loaded: true,
+      isLoading: false,
+      loadError: 'Stored virtual categories are corrupt',
+      error: 'Stored virtual categories are corrupt',
+    });
+
+    await act(async () => {
+      root.render(<VirtualCategoriesModal open onClose={vi.fn()} tagSuggestions={[]} />);
+    });
+
+    expect(container.querySelector('[data-testid="vc-error-banner"]')?.textContent).toContain(
+      'Stored virtual categories are corrupt',
+    );
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="vc-new-btn"]')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="vc-preset-newsletters"]')?.disabled).toBe(true);
+    expect(api.saveVirtualCategories).not.toHaveBeenCalled();
+
+    // Retrying a successful load restores the categories and re-enables actions.
+    vi.mocked(api.getVirtualCategories).mockResolvedValueOnce([newsletters]);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-retry-load-btn"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="vc-error-banner"]')).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="vc-new-btn"]')?.disabled).toBe(false);
+  });
 });
