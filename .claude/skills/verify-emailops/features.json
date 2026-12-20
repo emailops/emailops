@@ -341,6 +341,7 @@
         "src/components/Inbox/InboxSearchBox",
         "src/lib/searchQuery",
         "src/components/Search",
+        "src/lib/commandPalette",
         "src/lib/apiContract/busqueda.api.test",
         "src/lib/filterQuery",
         "src/lib/listPaging",
