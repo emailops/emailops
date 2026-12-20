@@ -360,6 +360,11 @@ export async function saveVirtualCategories(categories: VirtualCategory[]): Prom
   return invoke('save_virtual_categories', { categories });
 }
 
+/** Restore the built-in default virtual inbox categories (explicit recovery from corrupt config). */
+export async function resetVirtualCategories(): Promise<VirtualCategory[]> {
+  return invoke('reset_virtual_categories');
+}
+
 /** Custom folders of one account, sorted by display name. Empty for
  *  Gmail/Outlook accounts (folder sync is IMAP-only). */
 export async function getFolders(accountId: string): Promise<Folder[]> {

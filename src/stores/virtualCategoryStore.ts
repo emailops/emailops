@@ -89,6 +89,7 @@ export function selectHasActiveTagChips(state: VirtualCategoryState): boolean {
 interface VirtualCategoryStore extends VirtualCategoryState {
   load: () => Promise<void>;
   saveCategories: (categories: VirtualCategory[]) => Promise<VirtualCategory[]>;
+  resetToDefaults: () => Promise<VirtualCategory[]>;
   clearError: () => void;
   toggleTagChip: (tag: TagCriterion) => void;
   clearTagChips: () => void;
@@ -133,6 +134,22 @@ export const useVirtualCategoryStore = create<VirtualCategoryStore>((set) => ({
     } catch (err) {
       const msg = errorText(err);
       useLogStore.getState().addLog('error', 'system', `Failed to save virtual categories: ${msg}`);
+      dispatch(set, { type: 'SAVE_ERROR', error: msg });
+      throw err;
+    }
+  },
+
+  resetToDefaults: async () => {
+    loadSeq++;
+    dispatch(set, { type: 'SAVE_START' });
+    try {
+      const defaults = await api.resetVirtualCategories();
+      dispatch(set, { type: 'SAVE_SUCCESS', categories: defaults });
+      useLogStore.getState().addLog('success', 'system', 'Reset virtual categories to defaults');
+      return defaults;
+    } catch (err) {
+      const msg = errorText(err);
+      useLogStore.getState().addLog('error', 'system', `Failed to reset virtual categories: ${msg}`);
       dispatch(set, { type: 'SAVE_ERROR', error: msg });
       throw err;
     }

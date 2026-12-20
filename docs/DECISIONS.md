@@ -5576,17 +5576,21 @@ with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a 
 IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; and
 (2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
 active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
-one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from
-legacy `inbox_categories` when `inbox_active_tab` is absent) so upgrading users never silently lose
-mail from `Primary`, other categories, or `Newsletters`. Sidebar Smart Filters remain untouched as
-global search across Inbox, Archive, Sent, and folders. Virtual categories are persisted via
-validated backend commands in `user_preferences` (`virtual_categories`) without a schema migration.
+one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from legacy `inbox_categories` when
+`inbox_active_tab` is absent): users on the default **All** view, multi-category selections, or
+IMAP stay on **All** with no mail hidden on upgrade, while users who previously picked only
+**Primary** stay on **Primary** with `intent=newsletter` split into the adjacent **Newsletters**
+tab (which can be toggled off or set view-only in one click). Sidebar Smart Filters remain
+untouched as global search across Inbox, Archive, Sent, and folders. Virtual categories are
+persisted via validated backend commands in `user_preferences` (`virtual_categories`) without a
+schema migration.
 **Context:** Inbox noise (such as newsletters landing in Primary) could not be separated without
 clicking sidebar filters that hijacked the search box, disabled category tabs, pulled in Archive/Sent,
 and only supported `AND`. Pushing category and tag predicates into SQL (driving `include_groups`
-via two-column `(tag_type=? AND tag_value=?)` seeks on `idx_email_tags_type_value` in a `UNION` CTE
-and requesting `limit + 1` to avoid a separate `COUNT(*)`) keeps pagination accurate without scanning
-the full inbox for rare tags.
+from `idx_email_tags_type_value` via a `UNION` CTE with `COLLATE NOCASE` — matching `list_threads`
+and `exclude_tags` so virtual tabs and Primary exclusions always agree on mixed-case tags — and
+requesting `limit + 1` to avoid a separate `COUNT(*)`) keeps pagination accurate without adding a
+schema migration.
 **Rejected:** Tag-chip bar only (does not calm Primary by default without manual clicks); virtual
 categories only (lacks quick ad-hoc slicing inside a category); switching the default tab from All
 to Primary on upgrade (silently hides other categories and newsletters for existing users); removing

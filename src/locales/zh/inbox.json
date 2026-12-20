@@ -476,6 +476,7 @@
     "moveDown": "下移",
     "on": "开启",
     "off": "关闭",
+    "resetDefaults": "恢复默认设置",
     "presets": {
       "newsletters": "订阅通讯",
       "feedbackQuestions": "反馈与问题",

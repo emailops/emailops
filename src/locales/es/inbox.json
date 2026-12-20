@@ -476,6 +476,7 @@
     "moveDown": "Bajar",
     "on": "Activa",
     "off": "Inactiva",
+    "resetDefaults": "Restablecer valores por defecto",
     "presets": {
       "newsletters": "Newsletters",
       "feedbackQuestions": "Feedback y preguntas",

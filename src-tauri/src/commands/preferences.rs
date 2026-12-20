@@ -19,6 +19,14 @@ pub async fn save_virtual_categories(
 }
 
 #[tauri::command]
+pub async fn reset_virtual_categories(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::models::VirtualCategory>, AppError> {
+    let db = state.db.clone();
+    super::run_blocking(move || crate::services::virtual_categories::reset_virtual_categories(&db)).await
+}
+
+#[tauri::command]
 pub async fn get_pref(state: State<'_, AppState>, key: String) -> Result<Option<String>, AppError> {
     ensure_pref_key_readable(&key)?;
     if crate::services::password::is_app_locked(&state.db)?

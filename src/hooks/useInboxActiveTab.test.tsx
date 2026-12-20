@@ -26,9 +26,13 @@ afterEach(() => {
   container.remove();
 });
 
-function Harness({ onState }: { onState: (tab: InboxTabKey, loaded: boolean) => void }) {
-  const [tab, , loaded] = useInboxActiveTab();
-  onState(tab, loaded);
+function Harness({
+  onState,
+}: {
+  onState: (tab: InboxTabKey, loaded: boolean, setTab: (next: InboxTabKey) => void) => void;
+}) {
+  const [tab, setTab, loaded] = useInboxActiveTab();
+  onState(tab, loaded, setTab);
   return null;
 }
 
@@ -77,5 +81,40 @@ describe('useInboxActiveTab', () => {
       loaded: true,
     });
     expect(api.getPref).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves an explicit user tab click made before the initial preference load finishes', async () => {
+    let resolvePref!: (value: string | null) => void;
+    vi.mocked(api.getPref).mockReturnValue(
+      new Promise<string | null>((r) => {
+        resolvePref = r;
+      }),
+    );
+
+    let latestTab: InboxTabKey = { kind: 'all' };
+    let setter!: (next: InboxTabKey) => void;
+    await act(async () => {
+      root.render(
+        <Harness
+          onState={(tab, _loaded, setTab) => {
+            latestTab = tab;
+            setter = setTab;
+          }}
+        />,
+      );
+    });
+
+    // User clicks Newsletters before getPref resolves.
+    await act(async () => {
+      setter({ kind: 'virtual', id: 'builtin-newsletters' });
+    });
+    expect(latestTab).toEqual({ kind: 'virtual', id: 'builtin-newsletters' });
+    expect(api.setPref).toHaveBeenCalledWith('inbox_active_tab', 'virtual:builtin-newsletters');
+
+    // Stale load resolves with Updates — must NOT clobber the user's pick.
+    await act(async () => {
+      resolvePref('category:updates');
+    });
+    expect(latestTab).toEqual({ kind: 'virtual', id: 'builtin-newsletters' });
   });
 });

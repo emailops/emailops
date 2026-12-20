@@ -16,6 +16,7 @@ vi.mock('@/lib/api', () => ({
   })),
   getVirtualCategories: vi.fn(async () => []),
   saveVirtualCategories: vi.fn(async (list) => list),
+  resetVirtualCategories: vi.fn(async () => []),
 }));
 
 import * as api from '@/lib/api';
@@ -167,5 +168,28 @@ describe('VirtualCategoriesModal', () => {
     });
     expect(container.querySelector('[data-testid="vc-error-banner"]')).toBeNull();
     expect(container.querySelector<HTMLButtonElement>('[data-testid="vc-new-btn"]')?.disabled).toBe(false);
+  });
+
+  it('offers explicit Reset to defaults recovery when stored JSON is permanently corrupt', async () => {
+    useVirtualCategoryStore.setState({
+      categories: [],
+      loaded: true,
+      isLoading: false,
+      loadError: 'Stored virtual categories are corrupt',
+      error: 'Stored virtual categories are corrupt',
+    });
+    vi.mocked(api.resetVirtualCategories).mockResolvedValueOnce([newsletters]);
+
+    await act(async () => {
+      root.render(<VirtualCategoriesModal open onClose={vi.fn()} tagSuggestions={[]} />);
+    });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-reset-defaults-btn"]')?.click();
+    });
+
+    expect(api.resetVirtualCategories).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="vc-error-banner"]')).toBeNull();
+    expect(useVirtualCategoryStore.getState().categories).toEqual([newsletters]);
   });
 });

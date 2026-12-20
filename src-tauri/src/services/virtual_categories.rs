@@ -220,16 +220,114 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
     Ok(normalized)
 }
 
+/// Pure sanitizer for stored virtual categories read from SQLite.
+///
+/// Unlike [`validate_virtual_categories`] (which rejects invalid input at save
+/// time), reading stored data from disk or a restored backup drops invalid
+/// entries/tags and clears `hide_from_primary` on excess categories if the
+/// exclusion cap would be exceeded — returning `(sanitized, issues_repaired)` so
+/// the caller can log a warning without locking the user out of their inbox.
+pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<VirtualCategory>, usize) {
+    let mut seen_ids = HashSet::new();
+    let mut primary_exclusions = HashSet::new();
+    let mut clean_list = Vec::new();
+    let mut issues = 0usize;
+
+    for item in raw {
+        if clean_list.len() >= MAX_VIRTUAL_CATEGORIES {
+            issues += 1;
+            continue;
+        }
+        let id = item.id.trim().to_string();
+        if id.is_empty() || id.chars().count() > 64 || !seen_ids.insert(id.clone()) {
+            issues += 1;
+            continue;
+        }
+        let name = item.name.trim().to_string();
+        if name.is_empty() || name.chars().count() > 40 {
+            issues += 1;
+            continue;
+        }
+
+        let mut seen_tags = HashSet::new();
+        let mut tags = Vec::new();
+        for tag in &item.tags {
+            if tags.len() >= MAX_TAGS_PER_GROUP {
+                issues += 1;
+                break;
+            }
+            match normalize_tag_criterion(tag) {
+                Ok(clean) => {
+                    let key = (clean.tag_type.clone(), clean.tag_value.to_lowercase());
+                    if seen_tags.insert(key) {
+                        tags.push(clean);
+                    }
+                }
+                Err(_) => {
+                    issues += 1;
+                }
+            }
+        }
+        if tags.is_empty() {
+            issues += 1;
+            continue;
+        }
+
+        let mut hide_from_primary = item.hide_from_primary;
+        if item.enabled && hide_from_primary {
+            let new_keys: Vec<(String, String)> = tags
+                .iter()
+                .map(|t| (t.tag_type.clone(), t.tag_value.to_lowercase()))
+                .filter(|k| !primary_exclusions.contains(k))
+                .collect();
+            if primary_exclusions.len() + new_keys.len() > MAX_EXCLUDE_TAGS {
+                hide_from_primary = false;
+                issues += 1;
+            } else {
+                primary_exclusions.extend(new_keys);
+            }
+        }
+
+        let color_lower = item.color.trim().to_ascii_lowercase();
+        let color = if ALLOWED_VIRTUAL_CATEGORY_COLORS.contains(&color_lower.as_str()) {
+            color_lower
+        } else {
+            issues += 1;
+            "cyan".to_string()
+        };
+
+        clean_list.push(VirtualCategory {
+            id,
+            name,
+            tags,
+            hide_from_primary,
+            color,
+            enabled: item.enabled,
+        });
+    }
+
+    (clean_list, issues)
+}
+
 /// Load the user's virtual categories, returning the built-in defaults when none have been saved yet.
 /// An explicitly saved empty list (`"[]"`) stays empty so deleting every virtual category persists.
-/// Revalidates stored rows so corrupt or out-of-policy entries never reach `get_emails`.
+/// Sanitizes individual invalid entries/tags with a warning log; returns an error only if the
+/// stored JSON itself cannot be parsed (the UI offers Retry and Reset to defaults for recovery).
 pub fn get_virtual_categories(db: &Database) -> Result<Vec<VirtualCategory>> {
     let Some(raw) = db.get_preference(VIRTUAL_CATEGORIES_PREF_KEY)? else {
         return Ok(default_virtual_categories());
     };
     let parsed: Vec<VirtualCategory> = serde_json::from_str(&raw)
         .map_err(|e| AppError::InvalidInput(format!("Stored virtual categories are corrupt: {e}")))?;
-    validate_virtual_categories(&parsed)
+    let (clean, issues) = sanitize_stored_virtual_categories(parsed);
+    if issues > 0 {
+        crate::services::logger::log(
+            "warn",
+            "system",
+            format!("Sanitized {issues} invalid stored virtual category item(s)"),
+        );
+    }
+    Ok(clean)
 }
 
 /// Validate and persist the user's virtual categories.
@@ -238,6 +336,14 @@ pub fn save_virtual_categories(db: &Database, categories: &[VirtualCategory]) ->
     let json = serde_json::to_string(&normalized)?;
     db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, &json)?;
     Ok(normalized)
+}
+
+/// Explicitly restore the built-in default virtual categories (recovery path for corrupt config).
+pub fn reset_virtual_categories(db: &Database) -> Result<Vec<VirtualCategory>> {
+    let defaults = default_virtual_categories();
+    let json = serde_json::to_string(&defaults)?;
+    db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, &json)?;
+    Ok(defaults)
 }
 
 #[cfg(test)]
@@ -401,12 +507,23 @@ mod tests {
     }
 
     #[test]
-    fn get_virtual_categories_revalidates_stored_json() {
+    fn get_virtual_categories_sanitizes_invalid_entries_and_caps_exclusions() {
         let db = Database::new_for_testing().unwrap();
-        let bad_json =
-            serde_json::to_string(&vec![vc("bad", "Bad", vec![tag("sender", "alice@example.com")])]).unwrap();
-        db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, &bad_json).unwrap();
+        let good = vc("good", "Good", vec![tag("intent", "newsletter")]);
+        let bad = vc("bad", "Bad", vec![tag("sender", "alice@example.com")]);
+        let stored_json = serde_json::to_string(&vec![good.clone(), bad]).unwrap();
+        db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, &stored_json).unwrap();
+
+        let loaded = get_virtual_categories(&db).unwrap();
+        assert_eq!(loaded, vec![good]);
+
+        // Unparseable JSON returns an error, and reset_virtual_categories recovers cleanly.
+        db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, "{not valid json")
+            .unwrap();
         assert!(matches!(get_virtual_categories(&db), Err(AppError::InvalidInput(_))));
+        let reset = reset_virtual_categories(&db).unwrap();
+        assert_eq!(reset, default_virtual_categories());
+        assert_eq!(get_virtual_categories(&db).unwrap(), default_virtual_categories());
     }
 
     #[test]

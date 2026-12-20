@@ -59,6 +59,7 @@ export function VirtualCategoriesModal({
   const loadError = useVirtualCategoryStore((s) => s.loadError);
   const loadCategories = useVirtualCategoryStore((s) => s.load);
   const saveCategories = useVirtualCategoryStore((s) => s.saveCategories);
+  const resetToDefaults = useVirtualCategoryStore((s) => s.resetToDefaults);
   const mutationsBlocked = isSaving || isLoading || Boolean(loadError);
 
   const [draft, setDraft] = useState<DraftCategory | null>(null);
@@ -360,15 +361,28 @@ export function VirtualCategoriesModal({
           >
             <span>{loadError ?? formError}</span>
             {loadError && (
-              <button
-                type="button"
-                onClick={() => void loadCategories()}
-                disabled={isLoading}
-                data-testid="vc-retry-load-btn"
-                className="px-2 py-0.5 rounded bg-red-100 hover:bg-red-200 text-red-800 font-medium flex-shrink-0"
-              >
-                {t('common:actions.retry')}
-              </button>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void loadCategories()}
+                  disabled={isLoading || isSaving}
+                  data-testid="vc-retry-load-btn"
+                  className="px-2 py-0.5 rounded bg-red-100 hover:bg-red-200 text-red-800 font-medium"
+                >
+                  {t('common:actions.retry')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void resetToDefaults().catch((err) => setFormError(errorText(err)));
+                  }}
+                  disabled={isLoading || isSaving}
+                  data-testid="vc-reset-defaults-btn"
+                  className="px-2 py-0.5 rounded bg-white border border-red-200 hover:bg-red-50 text-red-700 font-medium"
+                >
+                  {t('inbox:virtualCategories.resetDefaults')}
+                </button>
+              </div>
             )}
           </div>
         )}

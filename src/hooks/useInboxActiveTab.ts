@@ -16,6 +16,7 @@ const LEGACY_CATEGORIES_KEY = 'inbox_categories';
 export function useInboxActiveTab(): readonly [InboxTabKey, Dispatch<SetStateAction<InboxTabKey>>, boolean] {
   const [tab, setTabState] = useState<InboxTabKey>({ kind: 'all' });
   const loadedRef = useRef(false);
+  const userTouchedRef = useRef(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const addLog = useLogStore((s) => s.addLog);
 
@@ -24,13 +25,13 @@ export function useInboxActiveTab(): readonly [InboxTabKey, Dispatch<SetStateAct
     (async () => {
       try {
         const rawTab = await api.getPref(ACTIVE_TAB_KEY);
-        if (cancelled) return;
+        if (cancelled || userTouchedRef.current) return;
         const parsed = rawTab != null ? parseInboxTabKey(rawTab) : null;
         if (parsed) {
           setTabState(parsed);
         } else {
           const legacyRaw = await api.getPref(LEGACY_CATEGORIES_KEY);
-          if (cancelled) return;
+          if (cancelled || userTouchedRef.current) return;
           setTabState(migrateLegacyInboxCategories(legacyRaw));
         }
       } catch (err) {
@@ -57,6 +58,10 @@ export function useInboxActiveTab(): readonly [InboxTabKey, Dispatch<SetStateAct
   }, [tab, addLog]);
 
   const setTab = useCallback<Dispatch<SetStateAction<InboxTabKey>>>((next) => {
+    // An explicit user click before the async preference read resolves wins
+    // and persists immediately instead of being overwritten by stale storage.
+    userTouchedRef.current = true;
+    loadedRef.current = true;
     setTabState(next);
   }, []);
 

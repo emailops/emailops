@@ -813,10 +813,10 @@ impl Database {
 
         // Optional thread-level tag filter (virtual categories + secondary tag chips).
         // When `include_groups` has at least one non-empty group, the first group
-        // drives from `email_tags` via a `UNION` CTE using exact BINARY equality
-        // so every branch performs a two-column `(tag_type=? AND tag_value=?)`
-        // seek on `idx_email_tags_type_value` (adding a lowercase branch when
-        // the caller passed mixed case, e.g. user-typed `"BUG"` vs stored `"bug"`).
+        // drives from `email_tags` via a `UNION` CTE using `idx_email_tags_type_value`
+        // with `COLLATE NOCASE` — matching `thread_tags_match_sql`, `list.rs`, and
+        // `filters.rs` so Primary exclusions and virtual tabs always agree on
+        // mixed-case user/company tags.
         let mut cte_prefix = String::new();
         let mut has_driver_cte = false;
         if let Some(tf) = tag_filter {
@@ -824,27 +824,20 @@ impl Database {
             if let Some(driver_group) = non_empty_groups.next() {
                 let mut branches = Vec::with_capacity(driver_group.len());
                 for tag in driver_group {
-                    let mut values = vec![tag.tag_value.clone()];
-                    let lower = tag.tag_value.to_lowercase();
-                    if lower != tag.tag_value {
-                        values.push(lower);
-                    }
-                    for val in values {
-                        let p_type = param_idx;
-                        let p_val = param_idx + 1;
-                        params_vec.push(Box::new(tag.tag_type.clone()));
-                        params_vec.push(Box::new(val));
-                        param_idx += 2;
-                        branches.push(format!(
-                            "SELECT e_tag.account_id, e_tag.thread_id \
-                             FROM email_tags et INDEXED BY idx_email_tags_type_value \
-                             CROSS JOIN emails e_tag ON e_tag.id = et.email_id \
-                             WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} \
-                               AND e_tag.is_deleted = 0 \
-                               AND e_tag.mailbox NOT IN ('spam', 'trash') \
-                               AND {e_tag_account_cond}"
-                        ));
-                    }
+                    let p_type = param_idx;
+                    let p_val = param_idx + 1;
+                    params_vec.push(Box::new(tag.tag_type.clone()));
+                    params_vec.push(Box::new(tag.tag_value.clone()));
+                    param_idx += 2;
+                    branches.push(format!(
+                        "SELECT e_tag.account_id, e_tag.thread_id \
+                         FROM email_tags et INDEXED BY idx_email_tags_type_value \
+                         CROSS JOIN emails e_tag ON e_tag.id = et.email_id \
+                         WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE \
+                           AND e_tag.is_deleted = 0 \
+                           AND e_tag.mailbox NOT IN ('spam', 'trash') \
+                           AND {e_tag_account_cond}"
+                    ));
                 }
                 cte_prefix = format!("WITH tag_matched_threads AS ({}) ", branches.join(" UNION "));
                 has_driver_cte = true;
@@ -2844,18 +2837,19 @@ mod tests {
         insert_email_with_category(&db, "t1-new", "acc1", "t1", 200, "updates");
         db.upsert_email_tag("t1-old", "intent", "feedback", None).unwrap();
 
-        // Thread 2: stored lowercase `bug`, queried with mixed-case `"BUG"`.
+        // Thread 2: stored mixed-case `"Bug"`, queried with lowercase `"bug"` (N1 regression).
         insert_email_with_category(&db, "t2-1", "acc1", "t2", 300, "primary");
-        db.upsert_email_tag("t2-1", "intent", "bug", None).unwrap();
+        db.upsert_email_tag("t2-1", "intent", "Bug", None).unwrap();
 
-        // Thread 3: tagged `newsletter` (should not match Product virtual category).
+        // Thread 3: stored mixed-case `"Newsletter"` — must appear in Newsletters tab
+        // AND be excluded from Primary (exact partition, never vanishing from both).
         insert_email_with_category(&db, "t3-1", "acc1", "t3", 400, "primary");
-        db.upsert_email_tag("t3-1", "intent", "newsletter", None).unwrap();
+        db.upsert_email_tag("t3-1", "intent", "Newsletter", None).unwrap();
 
         let filter = crate::models::InboxTagFilter {
             include_groups: vec![vec![
                 tag_crit("intent", "feedback"),
-                tag_crit("intent", "BUG"),
+                tag_crit("intent", "bug"),
                 tag_crit("intent", "question"),
             ]],
             exclude_tags: vec![],
@@ -2876,6 +2870,43 @@ mod tests {
 
         // Newest representative of matching threads: t2-1 (300), then t1-new (200).
         assert_eq!(ids_of(listed), vec!["t2-1", "t1-new"]);
+
+        // Partition invariant for mixed-case stored `"Newsletter"` vs lowercase `"newsletter"`:
+        let newsletters_tab = crate::models::InboxTagFilter {
+            include_groups: vec![vec![tag_crit("intent", "newsletter")]],
+            exclude_tags: vec![],
+        };
+        let in_newsletters = db
+            .get_emails_filtered(
+                AccountScope::Account("acc1"),
+                50,
+                0,
+                Some("inbox"),
+                None,
+                Some(&newsletters_tab),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        assert_eq!(ids_of(in_newsletters), vec!["t3-1"]);
+
+        let primary_minus_newsletters = crate::models::InboxTagFilter {
+            include_groups: vec![],
+            exclude_tags: vec![tag_crit("intent", "newsletter")],
+        };
+        let in_primary = db
+            .get_emails_filtered(
+                AccountScope::Account("acc1"),
+                50,
+                0,
+                Some("inbox"),
+                Some("primary"),
+                Some(&primary_minus_newsletters),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        assert!(!ids_of(in_primary).iter().any(|id| id == "t3-1"));
     }
 
     #[test]
@@ -3040,12 +3071,12 @@ mod tests {
                 .iter()
                 .filter(|step| step.contains("idx_email_tags_type_value"))
                 .collect();
-            assert_eq!(tag_seeks.len(), 2, "expected one seek per OR branch: {plan:?}");
+            assert_eq!(tag_seeks.len(), 2, "expected one tag-index branch per OR tag: {plan:?}");
             assert!(
                 tag_seeks
                     .iter()
-                    .all(|step| step.contains("idx_email_tags_type_value (tag_type=? AND tag_value=?)")),
-                "expected full two-column (tag_type, tag_value) index seek: {plan:?}"
+                    .all(|step| step.contains("idx_email_tags_type_value (tag_type=?)")),
+                "expected each branch to use idx_email_tags_type_value on tag_type: {plan:?}"
             );
         }
     }

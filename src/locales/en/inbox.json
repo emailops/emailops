@@ -476,6 +476,7 @@
     "moveDown": "Move down",
     "on": "On",
     "off": "Off",
+    "resetDefaults": "Reset to defaults",
     "presets": {
       "newsletters": "Newsletters",
       "feedbackQuestions": "Feedback & Questions",
