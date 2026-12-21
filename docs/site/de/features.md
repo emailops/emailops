@@ -589,6 +589,13 @@ der Standardansicht angezeigt wird. Die Ansicht ändert nur, was zu sehen ist: *
 **Weiterleiten** beantworten, zitieren und hängen in beiden dieselben Nachrichten an, und die Wahl
 bleibt über Neustarts erhalten.
 
+<!-- claim:feat-interface-9 -->
+In Konversationen mit mehreren Nachrichten wird der am Ende einer Antwort zitierte bisherige Verlauf
+standardmäßig hinter einer `···`-Schaltfläche eingeklappt. Ein Klick auf `···` zeigt oder verbirgt
+ihn, und die Suche in der Konversation öffnet ein eingeklapptes Zitat automatisch, wenn der aktive
+Treffer darin liegt. Weitergeleitete Nachrichten, Inline-Antworten und einzelne E-Mails bleiben
+aufgeklappt.
+
 ## Tastenkombinationen {#keyboard-shortcuts}
 
 <!-- claim:feat-shortcuts-1 -->

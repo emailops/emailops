@@ -594,6 +594,12 @@ alors affiché comme dans la vue par défaut. L'affichage ne change que ce qui e
 à tous** et **Transférer** répondent, citent et joignent les mêmes messages dans les deux cas, et le
 choix est conservé d'un redémarrage à l'autre.
 
+<!-- claim:feat-interface-9 -->
+Dans les conversations de plusieurs messages, le fil précédent cité à la fin d'une réponse est
+replié derrière un bouton `···` par défaut. Cliquez sur `···` pour l'afficher ou le masquer, et la
+recherche dans la conversation déplie automatiquement une citation lorsque la correspondance active
+s'y trouve. Les messages transférés, les réponses intercalées et les e-mails isolés restent dépliés.
+
 ## Raccourcis clavier {#keyboard-shortcuts}
 
 <!-- claim:feat-shortcuts-1 -->

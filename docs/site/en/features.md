@@ -541,6 +541,12 @@ top, unless it was opened on one message, from a link, which is brought into vie
 view. The view only changes what is on screen: **Reply**, **Reply all** and **Forward** answer,
 quote and attach the same messages in both, and the choice is kept across restarts.
 
+<!-- claim:feat-interface-9 -->
+In multi-message conversations, the quoted earlier thread included at the end of a reply is
+collapsed behind a `···` button by default. Click `···` to show or hide it, and searching inside
+the conversation opens a collapsed quote automatically when the active match sits inside it.
+Forwarded messages, interleaved inline replies and single-message emails stay expanded.
+
 ## Keyboard shortcuts {#keyboard-shortcuts}
 
 <!-- claim:feat-shortcuts-1 -->

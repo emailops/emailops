@@ -572,6 +572,12 @@ predeterminada. La vista solo cambia lo
 que se ve: **Responder**, **Responder a todos** y **Reenviar** contestan, citan y adjuntan los mismos
 mensajes en las dos, y la elección se conserva entre reinicios.
 
+<!-- claim:feat-interface-9 -->
+En conversaciones de varios mensajes, el hilo anterior citado al final de una respuesta aparece
+plegado tras un botón `···` por defecto. Haz clic en `···` para mostrarlo u ocultarlo; al buscar
+dentro de la conversación, una cita plegada se abre sola cuando la coincidencia activa está dentro.
+Los mensajes reenviados, las respuestas intercaladas y los correos sueltos se muestran desplegados.
+
 ## Atajos de teclado {#keyboard-shortcuts}
 
 <!-- claim:feat-shortcuts-1 -->

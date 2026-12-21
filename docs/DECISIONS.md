@@ -5595,3 +5595,26 @@ phrase in the subject or body.
   singular/plural.
 - *Falling back to single-word `OR` matches*: floods multi-word searches with unrelated one-word
   hits and breaks implicit-`AND` semantics.
+
+## 2026-12-19 — Collapse quoted thread history in the UI with reversible DOM folding, only on multi-message threads
+
+**Decision:** In the reading pane (`EmailView`), trailing quoted correspondence inside a reply is
+folded behind a closed `<details class="eo-quoted-thread">` (`···` toggle) by default, **only on
+multi-message conversations** (`threadEmails.length > 1`). Single-message conversations and
+single-email previews (`EmailPreviewById` in Tasks and Memory) stay expanded, and forwarded
+messages, interleaved inline replies, and quote-only bodies are never collapsed.
+**Context:** Replies in a thread repeat the entire earlier conversation already rendered above them
+in `EmailView`. The 2026-09-25 decision ("Email text reaches the AI minus only what its thread
+already contains") rejected marker-based stripping for the AI pipeline because AI stripping is
+destructive and converts HTML to plain text. In the reading pane, however, folding is reversible
+with one click, must preserve original HTML formatting and styles inside the sandboxed iframe, and
+only runs when the earlier messages are already visible in the same thread view.
+**Rejected:**
+- *Collapsing on single-message views and `EmailPreviewById`*: when earlier correspondence was not
+  synced or only one originating email is shown (Tasks/Memory), the quoted block may be the only
+  copy of the context the user needs.
+- *Using `thread_clean::History` to strip HTML in the UI*: `thread_clean` operates on flattened
+  plain text and cannot round-trip rich HTML tables, links, and inline formatting back into the
+  iframe.
+- *Splitting the quoted block into a second iframe*: breaks `<style>` scoping, doubles iframe
+  overhead, and splits in-thread `Cmd+F` search highlighting across frames.

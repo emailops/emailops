@@ -168,7 +168,8 @@
     "messageCount_other": "{{count}} msgs",
     "messageCount_many": "{{count}} msgs",
     "replyAllThreadTitle": "Reply all: everyone in the conversation",
-    "forwardThreadTitle": "Forward the whole conversation"
+    "forwardThreadTitle": "Forward the whole conversation",
+    "toggleQuotedThread": "Show quoted content"
   },
   "compose": {
     "open": "Compose",
