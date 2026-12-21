@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resources, SUPPORTED_LANGUAGES } from '@/i18n/resources';
 import type { Folder } from '@/lib/api';
 import { ALL_ACCOUNTS_ID } from '@/stores/accountStore';
 import type { Account } from '@/types';
@@ -10,7 +11,8 @@ import {
   rankPalette,
 } from './commandPalette';
 
-// Spanish labels for the keys the planner reads; any other key echoes back.
+// Spanish labels for the keys the planner reads; any other key gives its last
+// segment (`settings:tabs.junk` → `junk`), so no label carries a namespace.
 const ES: Record<string, string> = {
   'sidebar:inbox': 'Bandeja de entrada',
   'sidebar:sent': 'Enviados',
@@ -23,7 +25,16 @@ const ES: Record<string, string> = {
   'inbox:palette.kind.account': 'Cuenta',
   'inbox:palette.kind.folder': 'Carpeta',
 };
-const t = (key: string) => ES[key] ?? key;
+const lastSegment = (key: string) => key.split(/[:.]/).pop() ?? key;
+const t = (key: string) => ES[key] ?? lastSegment(key);
+// English labels, matched in any UI language.
+const EN: Record<string, string> = {
+  'sidebar:sent': 'Sent',
+  'sidebar:allAccounts': 'All accounts',
+  'settings:tabs.externalTools': 'External tools',
+  'settings:tabs.aitranslation': 'AI Translation',
+};
+const en = (key: string) => EN[key] ?? lastSegment(key);
 
 const account = (over: Partial<Account> = {}): Account => ({
   id: 'acc-1',
@@ -49,6 +60,7 @@ const folder = (serverPath: string, accountId = 'acc-1'): Folder => ({
 
 const ctx = (over: Partial<PaletteContext> = {}): PaletteContext => ({
   t,
+  en,
   accounts: [account()],
   activeAccount: account(),
   isUnified: false,
@@ -156,6 +168,42 @@ describe('buildPaletteItems', () => {
   });
 });
 
+describe('buildPaletteItems labels', () => {
+  it('names the filter type of a tag filter, as the sidebar heading does', () => {
+    const items = buildPaletteItems(
+      ctx({
+        smartFilters: [
+          { type: 'company', value: 'billing', count: 5 },
+          { type: 'topic', value: 'billing', count: 2 },
+        ],
+      }),
+    );
+    const hints = items.filter((i) => i.kind === 'filter').map((i) => i.hint);
+    expect(new Set(hints).size).toBe(2);
+    expect(hints[1]).toContain('topic');
+  });
+
+  it('marks a disabled account, as the sidebar does', () => {
+    const items = buildPaletteItems(ctx({ accounts: [account({ enabled: false })] }));
+    expect(items.find((i) => i.id === 'account:acc-1')?.hint).toContain('accountDisabledSuffix');
+  });
+
+  it('resolves every label it reads in every UI language', () => {
+    for (const lng of SUPPORTED_LANGUAGES) {
+      const lookup = (key: string) => {
+        const [ns, path] = key.split(':');
+        const tree = (resources as Record<string, Record<string, unknown>>)[lng][ns];
+        const value = path.split('.').reduce<unknown>((node, k) => (node as Record<string, unknown>)?.[k], tree);
+        return typeof value === 'string' ? value : `MISSING ${key}`;
+      };
+      const two = [account(), account({ id: 'acc-2', email: 'second@example.org' })];
+      const items = buildPaletteItems(ctx({ t: lookup, en: lookup, accounts: two, lenses: [{ id: 'l', name: 'L' }] }));
+      const missing = items.flatMap((i) => [i.label, i.hint, ...i.keywords]).filter((s) => s.includes('MISSING'));
+      expect({ lng, missing }).toEqual({ lng, missing: [] });
+    }
+  });
+});
+
 describe('rankPalette', () => {
   const items = buildPaletteItems(ctx({ folders: [folder('Proyectos')] }));
 
@@ -212,6 +260,47 @@ describe('rankPalette', () => {
 
   it('finds an account by the address the sidebar shows', () => {
     expect(rowIds(rankPalette(items, 'example'))[0]).toBe('account:acc-1');
+  });
+
+  it('keeps the English settings word alone below the search row', () => {
+    // It names every tab, as "ajustes" does: Enter must still search mail.
+    expect(rankPalette(items, 'set')[0]).toEqual({ type: 'search' });
+    expect(rankPalette(items, 'settings')[0]).toEqual({ type: 'search' });
+  });
+
+  it('keeps a top-level domain from naming an account or a filter', () => {
+    const withDomain = buildPaletteItems(
+      ctx({
+        smartFilters: [
+          { type: 'domain', value: 'empresa.es', count: 5 },
+          // Company tags can hold an address too.
+          { type: 'company', value: 'billing@acme.com', count: 2 },
+        ],
+      }),
+    );
+    expect(rankPalette(withDomain, 'com')[0]).toEqual({ type: 'search' });
+    expect(rankPalette(withDomain, 'es')[0]).toEqual({ type: 'search' });
+    expect(rowIds(rankPalette(withDomain, 'empresa'))[0]).toBe('filter:domain:empresa.es');
+  });
+
+  it('finds an account by its name', () => {
+    const named = buildPaletteItems(ctx({ accounts: [account({ name: 'Personal' })] }));
+    expect(rowIds(rankPalette(named, 'personal'))[0]).toBe('account:acc-1');
+  });
+
+  it('matches every word of the English name whatever the UI language', () => {
+    const two = [account(), account({ id: 'acc-2', email: 'second@example.org' })];
+    const es = buildPaletteItems(ctx({ accounts: two }));
+    expect(rowIds(rankPalette(es, 'tools'))[0]).toBe('settings:externalTools');
+    expect(rowIds(rankPalette(es, 'translation'))[0]).toBe('settings:aitranslation');
+    expect(rowIds(rankPalette(es, 'all accounts'))[0]).toBe(`account:${ALL_ACCOUNTS_ID}`);
+  });
+
+  it('finds a word inside a Chinese label, which has no spaces', () => {
+    const ZH: Record<string, string> = { 'sidebar:sent': '已发送', 'settings:tabs.data': '数据与备份' };
+    const zh = buildPaletteItems(ctx({ t: (key) => ZH[key] ?? lastSegment(key) }));
+    expect(rowIds(rankPalette(zh, '发送'))[0]).toBe('view:sent');
+    expect(rowIds(rankPalette(zh, '备份'))[0]).toBe('settings:data');
   });
 
   it('treats negation and grouping as search syntax', () => {

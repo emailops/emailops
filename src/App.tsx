@@ -1620,6 +1620,7 @@ function AppInner() {
       isSearchOpen
         ? buildPaletteItems({
             t: (key) => t(key as 'sidebar:inbox'),
+            en: (key) => i18n.t(key as 'sidebar:inbox', { lng: 'en' }),
             accounts,
             activeAccount,
             isUnified,

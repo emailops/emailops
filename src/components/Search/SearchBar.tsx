@@ -224,6 +224,8 @@ export function SearchBar({
       if (trigger) {
         fetchSuggestions(trigger.field, trigger.prefix.trim(), trigger.tokenStart);
       } else {
+        // Drop any lookup still in flight: a late answer would cover the places.
+        autocompleteReqRef.current += 1;
         setAutocomplete(null);
       }
 
@@ -368,7 +370,9 @@ export function SearchBar({
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] bg-black/50">
-      <div className="w-full max-w-2xl bg-white rounded-xl shadow-2xl overflow-hidden">
+      {/* Capped to the viewport: with many places listed, the mail results
+          shrink and scroll instead of running off the screen. */}
+      <div className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-white rounded-xl shadow-2xl overflow-hidden">
         {/* Search Input */}
         <form onSubmit={handleSubmit} className="relative">
           <div className="flex items-center px-4 border-b border-gray-200">
@@ -455,10 +459,8 @@ export function SearchBar({
                 <button
                   type="button"
                   data-testid="palette-row"
-                  onMouseDown={(e) => {
-                    e.preventDefault(); // keep input focused
-                    runPaletteRow(row);
-                  }}
+                  onMouseDown={(e) => e.preventDefault() /* keep input focused */}
+                  onClick={() => runPaletteRow(row)}
                   onMouseEnter={() => setHighlight(idx)}
                   className={`w-full text-left px-4 py-2 flex items-center gap-3 text-sm ${
                     idx === activeRow ? 'bg-primary-50' : 'hover:bg-gray-50'
@@ -540,7 +542,7 @@ export function SearchBar({
         {results?.parsedQuery && <ParsedQueryDisplay query={results.parsedQuery} />}
 
         {/* Results */}
-        <div className="max-h-96 overflow-y-auto">
+        <div className="max-h-96 min-h-0 overflow-y-auto">
           {searchError && (
             <div className="p-4 border-b border-red-100 bg-red-50 text-sm text-red-700">
               Search failed: {searchError}

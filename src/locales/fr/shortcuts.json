@@ -39,7 +39,7 @@
     "goScheduled": "Programmés",
     "goContacts": "Contacts",
     "search": "Rechercher dans les e-mails",
-    "searchPalette": "Ouvrir la recherche",
+    "searchPalette": "Rechercher ou ouvrir une vue, un compte ou un paramètre",
     "help": "Afficher les raccourcis clavier"
   },
   "withKeys": "{{label}} ({{keys}})"

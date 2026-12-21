@@ -16,6 +16,7 @@ vi.mock('@/lib/api', () => ({
   autocompleteSenders: vi.fn(async () => []),
 }));
 
+import * as api from '@/lib/api';
 import type { PaletteItem } from '@/lib/commandPalette';
 import { SearchBar } from './SearchBar';
 
@@ -128,6 +129,15 @@ describe('SearchBar navigation rows', () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
+  it('wraps the highlight at both ends', () => {
+    type('sen'); // rows: Sent, search
+    press('ArrowUp'); // wraps to the last row
+    expect(rows()[1].className).toContain('bg-primary-50');
+    press('ArrowDown'); // wraps back to the first
+    press('Enter');
+    expect(onNavigate).toHaveBeenCalledWith({ type: 'view', view: 'sent' });
+  });
+
   it('starts from the first row again when the query changes', () => {
     type('sen');
     press('ArrowDown');
@@ -136,10 +146,15 @@ describe('SearchBar navigation rows', () => {
     expect(onNavigate).toHaveBeenCalledWith({ type: 'view', view: 'sent' });
   });
 
-  it('opens a place on click', () => {
+  it('opens a place on click, not on the press alone', () => {
     type('cal');
     act(() => {
       rows()[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    });
+    // Dragging off before release cancels, as with any button.
+    expect(onNavigate).not.toHaveBeenCalled();
+    act(() => {
+      rows()[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
     expect(onNavigate).toHaveBeenCalledWith({ type: 'calendar' });
     expect(onClose).toHaveBeenCalled();
@@ -153,6 +168,27 @@ describe('SearchBar navigation rows', () => {
     expect(onNavigate).not.toHaveBeenCalled();
     expect(onApplySearch).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+    // The composing ArrowDown did not move the highlight: Enter opens row 0.
+    press('Enter');
+    expect(onNavigate).toHaveBeenCalledWith({ type: 'view', view: 'sent' });
+  });
+
+  it('keeps the places when a sender lookup answers after the query moved on', async () => {
+    let answer: (s: api.SenderSuggestion[]) => void = () => {};
+    vi.mocked(api.autocompleteSenders).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    type('from:a');
+    type('sent');
+    await act(async () => {
+      answer([{ email: 'ana@acme.test', name: 'Ana' }]);
+    });
+    expect(rows().length).toBeGreaterThan(0);
+    press('Enter');
+    expect(onNavigate).toHaveBeenCalledWith({ type: 'view', view: 'sent' });
   });
 
   it('runs the row it shows highlighted when the places shrink while open', () => {

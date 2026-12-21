@@ -5662,7 +5662,9 @@ scrolling through hundreds of messages).
 **Decision:** The cmd+k palette lists the places the query names (sidebar views, accounts,
 custom folders of the active account, smart filters, lenses, Settings tabs) above a
 *Search mail for "…"* row and the mail hits. Enter runs the highlighted row: a place when
-every query word starts a word of its label or English id, the mail search otherwise.
+every query word starts a word of its label or English name, the mail search otherwise; the
+kind shown beside a place ("Settings", "Account") or a top-level domain ("com") does not
+count as naming it.
 Places are ranked locally on every key press (`src/lib/commandPalette.ts`), offer only what
 the sidebar and Settings show, and give way to search syntax (`:`, quotes, `-word`,
 parentheses).

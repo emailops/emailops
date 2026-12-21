@@ -28,16 +28,19 @@ export interface PaletteItem {
   id: string;
   kind: PaletteKind;
   label: string;
-  /** Shown beside the label (the kind, and an account's address). Matched,
-   *  but never enough alone: "account" or a mail domain names no one place. */
+  /** Shown beside the label (the kind, an account's name). Matched, but never
+   *  enough alone: "account" names no one place. */
   hint: string;
-  /** Matched, never shown: the English id, so `sent` finds Sent in any language. */
+  /** Matched like the label: the English name and id, so `sent` finds Sent in
+   *  any language, and an account's name. */
   keywords: string[];
   target: PaletteTarget;
 }
 
 export interface PaletteContext {
   t: (key: string) => string;
+  /** The same keys in English. */
+  en: (key: string) => string;
   accounts: Account[];
   activeAccount: Account | null;
   isUnified: boolean;
@@ -107,7 +110,7 @@ function viewShown(view: ViewMode, ctx: PaletteContext): boolean {
 }
 
 export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
-  const { t } = ctx;
+  const { t, en } = ctx;
   const kind = (k: PaletteKind) => t(`inbox:palette.kind.${k}`);
   const items: PaletteItem[] = [];
 
@@ -119,7 +122,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       kind: 'view',
       label: t(key),
       hint: viewKind,
-      keywords: [view],
+      keywords: [view, en(key)],
       target: { type: 'view', view },
     });
   }
@@ -129,7 +132,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       kind: 'view',
       label: t('sidebar:calendar'),
       hint: viewKind,
-      keywords: ['calendar'],
+      keywords: [en('sidebar:calendar')],
       target: { type: 'calendar' },
     });
   }
@@ -141,7 +144,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       kind: 'account',
       label: t('sidebar:allAccounts'),
       hint: accountKind,
-      keywords: [],
+      keywords: [en('sidebar:allAccounts')],
       target: { type: 'account', accountId: ALL_ACCOUNTS_ID },
     });
   }
@@ -149,12 +152,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   // share one name.
   for (const a of ctx.accounts) {
     const named = a.name && a.name !== a.email;
+    const hint = [accountKind, named ? a.name : '', a.enabled ? '' : t('sidebar:accountDisabledSuffix')];
     items.push({
       id: `account:${a.id}`,
       kind: 'account',
       label: a.email,
-      hint: named ? `${accountKind} · ${a.name}` : accountKind,
-      keywords: [],
+      hint: hint.filter(Boolean).join(' · '),
+      keywords: named ? [a.name] : [],
       target: { type: 'account', accountId: a.id },
     });
   }
@@ -182,12 +186,15 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   const filterKind = kind('filter');
   const contactFilters = ctx.smartFilters.filter((f) => !TAG_FILTER_TYPES.has(f.type)).slice(0, CONTACT_FILTER_LIMIT);
   const tagFilters = ctx.smartFilters.filter((f) => TAG_FILTER_TYPES.has(f.type));
+  // Tag filters carry their group heading, as in the sidebar: one value can
+  // sit under two groups.
+  const groupLabel = (type: string) => (type === 'company' ? t('sidebar:smartFilters.companies') : type);
   for (const f of [...contactFilters, ...tagFilters]) {
     items.push({
       id: `filter:${f.type}:${f.value}`,
       kind: 'filter',
       label: f.value,
-      hint: filterKind,
+      hint: TAG_FILTER_TYPES.has(f.type) ? `${filterKind} · ${groupLabel(f.type)}` : filterKind,
       keywords: [],
       target: { type: 'filter', filter: { type: f.type, value: f.value } },
     });
@@ -209,12 +216,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
 
   const settings = t('sidebar:settings');
   for (const tab of visibleSettingsTabs(ctx.aiEnabled)) {
+    const key = `settings:tabs.${tab.id}`;
     items.push({
       id: `settings:${tab.id}`,
       kind: 'settings',
-      label: t(`settings:tabs.${tab.id}`),
+      label: t(key),
       hint: settings,
-      keywords: ['settings', tab.id],
+      keywords: [tab.id, en(key)],
       target: { type: 'settings', tab: tab.id },
     });
   }
@@ -229,21 +237,41 @@ function fold(s: string): string {
   return s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 }
 
+// Chinese writes words without spaces: split those runs into words too, so
+// "发送" finds "已发送". Elsewhere a word is a run of letters and digits (the
+// ICU word rules would keep "fastmail.com" whole).
+const hanSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh', { granularity: 'word' }) : null;
+
 function words(s: string): string[] {
   return fold(s)
     .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
+    .filter(Boolean)
+    .flatMap((w) =>
+      hanSegmenter && /\p{Script=Han}/u.test(w)
+        ? [...hanSegmenter.segment(w)].filter((g) => g.isWordLike).map((g) => g.segment)
+        : [w],
+    );
+}
+
+/** The words a label names its place by: an address or domain (an account,
+ *  a sender, domain or company filter) without its top-level domain, since
+ *  "com" or "es" names no one place. */
+function anchorLabelWords(label: string): string[] {
+  const ws = words(label);
+  return /^\S+\.\p{L}{2,}$/u.test(label) ? ws.slice(0, -1) : ws;
 }
 
 // How well an item matches, lower is better; null for no match. 0–2 are strong:
 // every query word starts a word of the item, and one of them a word of its
-// label or English id (a hint alone, like "account", names no one place).
+// label or keywords (a hint or the English kind alone, like "account" or
+// "settings", names no one place; nor does a top-level domain).
 // 3 is weak: listed below the search row. Scattered letters never match: "ana"
 // must not open Calendario when the user meant to search mail.
 function matchTier(item: PaletteItem, query: string, tokens: string[]): number | null {
   const labelWords = words(item.label);
-  const anchorWords = [...labelWords, ...item.keywords.flatMap(words)];
-  const allWords = [...anchorWords, ...words(item.hint)];
+  const keywordWords = item.keywords.flatMap(words);
+  const anchorWords = [...anchorLabelWords(item.label), ...keywordWords];
+  const allWords = [...labelWords, ...keywordWords, ...words(item.hint), item.kind];
   const startsAny = (ws: string[], tok: string) => ws.some((w) => w.startsWith(tok));
   if (tokens.every((tok) => startsAny(allWords, tok)) && tokens.some((tok) => startsAny(anchorWords, tok))) {
     if (fold(item.label).startsWith(query)) return 0;
