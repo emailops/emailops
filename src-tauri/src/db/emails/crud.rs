@@ -813,10 +813,12 @@ impl Database {
 
         // Optional thread-level tag filter (virtual categories + secondary tag chips).
         // When `include_groups` has at least one non-empty group, the first group
-        // drives from `email_tags` via a `UNION` CTE using `idx_email_tags_type_value`
-        // with `COLLATE NOCASE` — matching `thread_tags_match_sql`, `list.rs`, and
-        // `filters.rs` so Primary exclusions and virtual tabs always agree on
-        // mixed-case user/company tags.
+        // drives from `email_tags` via a `MATERIALIZED` CTE (`SELECT DISTINCT` so
+        // single-tag groups also deduplicate multi-message threads, and `UNION`
+        // across OR branches) using `idx_email_tags_type_value` with `COLLATE NOCASE`.
+        // The outer `CROSS JOIN emails e INDEXED BY idx_emails_thread_latest` pins
+        // the per-thread seek so SQLite never falls back to scanning the full
+        // `idx_emails_account_mailbox` once per matched tag row.
         let mut cte_prefix = String::new();
         let mut has_driver_cte = false;
         if let Some(tf) = tag_filter {
@@ -830,7 +832,7 @@ impl Database {
                     params_vec.push(Box::new(tag.tag_value.clone()));
                     param_idx += 2;
                     branches.push(format!(
-                        "SELECT e_tag.account_id, e_tag.thread_id \
+                        "SELECT DISTINCT e_tag.account_id, e_tag.thread_id \
                          FROM email_tags et INDEXED BY idx_email_tags_type_value \
                          CROSS JOIN emails e_tag ON e_tag.id = et.email_id \
                          WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE \
@@ -839,7 +841,10 @@ impl Database {
                            AND {e_tag_account_cond}"
                     ));
                 }
-                cte_prefix = format!("WITH tag_matched_threads AS ({}) ", branches.join(" UNION "));
+                cte_prefix = format!(
+                    "WITH tag_matched_threads AS MATERIALIZED ({}) ",
+                    branches.join(" UNION ")
+                );
                 has_driver_cte = true;
             }
             for extra_group in non_empty_groups {
@@ -888,7 +893,7 @@ impl Database {
 
         let where_clause = conditions.join(" AND ");
         let driver_source = if has_driver_cte {
-            "tag_matched_threads tmt CROSS JOIN emails e ON e.account_id = tmt.account_id AND e.thread_id = tmt.thread_id"
+            "tag_matched_threads tmt CROSS JOIN emails e INDEXED BY idx_emails_thread_latest ON e.account_id = tmt.account_id AND e.thread_id = tmt.thread_id"
         } else {
             "emails e"
         };
@@ -915,7 +920,7 @@ impl Database {
                 format!(
                     "{cte_prefix}SELECT {EMAIL_COLUMNS} FROM (
                        SELECT {cols}, snz.woke_at AS sort_ts
-                       FROM thread_snoozes snz CROSS JOIN emails e
+                       FROM thread_snoozes snz CROSS JOIN emails e INDEXED BY idx_emails_thread_latest
                        WHERE snz.woke_at IS NOT NULL
                          AND e.account_id = snz.account_id AND e.thread_id = snz.thread_id
                          AND {where_clause}{driver_exists}{cursor_on_wake}
@@ -2841,9 +2846,11 @@ mod tests {
         insert_email_with_category(&db, "t2-1", "acc1", "t2", 300, "primary");
         db.upsert_email_tag("t2-1", "intent", "Bug", None).unwrap();
 
-        // Thread 3: stored mixed-case `"Newsletter"` — must appear in Newsletters tab
-        // AND be excluded from Primary (exact partition, never vanishing from both).
+        // Thread 3: two messages BOTH tagged `"Newsletter"` — must appear ONCE in
+        // Newsletters tab (even for a single-tag group without UNION) AND be excluded from Primary.
+        insert_email_with_category(&db, "t3-0", "acc1", "t3", 350, "primary");
         insert_email_with_category(&db, "t3-1", "acc1", "t3", 400, "primary");
+        db.upsert_email_tag("t3-0", "intent", "Newsletter", None).unwrap();
         db.upsert_email_tag("t3-1", "intent", "Newsletter", None).unwrap();
 
         let filter = crate::models::InboxTagFilter {
@@ -3061,23 +3068,47 @@ mod tests {
     #[test]
     fn inbox_tag_filter_drives_from_email_tags_index() {
         let db = Database::new_for_testing().unwrap();
-        let filter = crate::models::InboxTagFilter {
+        let multi = crate::models::InboxTagFilter {
             include_groups: vec![vec![tag_crit("intent", "feedback"), tag_crit("intent", "bug")]],
             exclude_tags: vec![],
         };
+        let single = crate::models::InboxTagFilter {
+            include_groups: vec![vec![tag_crit("intent", "newsletter")]],
+            exclude_tags: vec![],
+        };
         for scope in [AccountScope::Account("acc1"), AccountScope::AllEnabled] {
-            let plan = db.explain_get_emails_filtered(scope, 50, 0, Some("inbox"), None, Some(&filter), false);
-            let tag_seeks: Vec<&String> = plan
-                .iter()
-                .filter(|step| step.contains("idx_email_tags_type_value"))
-                .collect();
-            assert_eq!(tag_seeks.len(), 2, "expected one tag-index branch per OR tag: {plan:?}");
-            assert!(
-                tag_seeks
+            for (filter, expected_branches) in [(&multi, 2), (&single, 1)] {
+                let plan = db.explain_get_emails_filtered(scope, 50, 0, Some("inbox"), None, Some(filter), false);
+                let tag_seeks: Vec<&String> = plan
                     .iter()
-                    .all(|step| step.contains("idx_email_tags_type_value (tag_type=?)")),
-                "expected each branch to use idx_email_tags_type_value on tag_type: {plan:?}"
-            );
+                    .filter(|step| step.contains("idx_email_tags_type_value"))
+                    .collect();
+                assert_eq!(
+                    tag_seeks.len(),
+                    expected_branches,
+                    "expected one tag-index branch per OR tag: {plan:?}"
+                );
+                assert!(
+                    tag_seeks
+                        .iter()
+                        .all(|step| step.contains("idx_email_tags_type_value (tag_type=?)")),
+                    "expected each branch to use idx_email_tags_type_value on tag_type: {plan:?}"
+                );
+                // Critical regression guard: joining `tmt` to `emails e` MUST seek
+                // `idx_emails_thread_latest (account_id=? AND thread_id=?)`, never
+                // `idx_emails_account_mailbox` (which caused an O(N*M) nested-loop scan).
+                assert!(
+                    plan.iter().any(|step| step
+                        .contains("SEARCH e USING INDEX idx_emails_thread_latest (account_id=? AND thread_id=?)")),
+                    "expected thread-latest seek when joining tag_matched_threads to emails: {plan:?}"
+                );
+                assert!(
+                    !plan
+                        .iter()
+                        .any(|step| step.contains("SEARCH e USING INDEX idx_emails_account_mailbox")),
+                    "must not scan idx_emails_account_mailbox per matched tag row: {plan:?}"
+                );
+            }
         }
     }
 }
