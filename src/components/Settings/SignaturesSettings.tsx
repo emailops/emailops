@@ -16,6 +16,7 @@ import {
 } from '@/lib/signatureImage';
 import {
   detectComposerNormalization,
+  honorHeightOnlyPreviewImages,
   insertAtRange,
   MAX_SIGNATURE_BYTES,
   neutralizeRemotePreviewImages,
@@ -104,6 +105,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
   const [visualSeedHtml, setVisualSeedHtml] = useState('');
   const [mode, setMode] = useState<EditorMode>('visual');
   const [switchingMode, setSwitchingMode] = useState(false);
+  const [addingImage, setAddingImage] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [error, setError] = useState<string | null>(null);
   const [inspectionEntry, setInspectionEntry] = useState<InspectionEntry | null>(null);
@@ -113,6 +115,8 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
   const htmlTextareaRef = useRef<HTMLTextAreaElement>(null);
   const accountIdRef = useRef(accountId);
   accountIdRef.current = accountId;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const draftHtmlRef = useRef(draft?.html ?? '');
   draftHtmlRef.current = draft?.html ?? '';
   const inspectSeqRef = useRef(0);
@@ -221,10 +225,10 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
     [currentInspection, normalizedPreviewHtml],
   );
 
-  const frameHtml = useMemo(
-    () => (effectiveAllowRemotePreview ? normalizedPreviewHtml : neutralizeRemotePreviewImages(normalizedPreviewHtml)),
-    [effectiveAllowRemotePreview, normalizedPreviewHtml],
-  );
+  const frameHtml = useMemo(() => {
+    const sized = honorHeightOnlyPreviewImages(normalizedPreviewHtml);
+    return effectiveAllowRemotePreview ? sized : neutralizeRemotePreviewImages(sized);
+  }, [effectiveAllowRemotePreview, normalizedPreviewHtml]);
 
   if (accounts.length === 0) {
     return (
@@ -240,7 +244,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
     (draft.html !== savedInput.html ||
       draft.useForNew !== savedInput.useForNew ||
       draft.useForReplies !== savedInput.useForReplies);
-  const busy = status.kind === 'busy' || switchingMode;
+  const busy = status.kind === 'busy' || switchingMode || addingImage;
 
   const blockingInspectionError = currentInspection?.oversized
     ? t('settings:signatures.warnings.oversized', {
@@ -339,15 +343,21 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
 
   /** "Add image": validate, downscale and insert the picked image. */
   const handleImageFile = async (file: File | undefined) => {
-    if (!file || !draft) return;
+    if (!file || !draft || addingImage) return;
     const targetAccount = accountId;
     const activeMode = mode;
     const textarea = htmlTextareaRef.current;
     const selStart = textarea ? textarea.selectionStart : draft.html.length;
     const selEnd = textarea ? textarea.selectionEnd : draft.html.length;
     setError(null);
-    const prepared = await prepareSignatureImage(file, browserSignatureImageDeps);
-    if (accountIdRef.current !== targetAccount) return;
+    setAddingImage(true);
+    let prepared: Awaited<ReturnType<typeof prepareSignatureImage>>;
+    try {
+      prepared = await prepareSignatureImage(file, browserSignatureImageDeps);
+    } finally {
+      setAddingImage(false);
+    }
+    if (accountIdRef.current !== targetAccount || modeRef.current !== activeMode) return;
     if (!prepared.ok) {
       const message = t(`settings:signatures.imageErrors.${prepared.code}` as const);
       setError(message);

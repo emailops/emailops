@@ -151,6 +151,12 @@ describe('RichTextEditor — image links (#406)', () => {
 
   it('normalizes email addresses, host:port, and tel: links while rejecting fragments and unsafe schemes', () => {
     expect(normalizePopoverLinkUrl('ana@example.com')).toBe('mailto:ana@example.com');
+    expect(normalizePopoverLinkUrl('mailto:ana@example.com')).toBe('mailto:ana@example.com');
+    expect(normalizePopoverLinkUrl('https://medium.com/@ana.example')).toBe('https://medium.com/@ana.example');
+    expect(normalizePopoverLinkUrl('https://www.google.com/maps/@40.4,-3.7,15z')).toBe(
+      'https://www.google.com/maps/@40.4,-3.7,15z',
+    );
+    expect(normalizePopoverLinkUrl('https://e.com/?to=a@b.com')).toBe('https://e.com/?to=a@b.com');
     expect(normalizePopoverLinkUrl('example.com:8080/x')).toBe('https://example.com:8080/x');
     expect(normalizePopoverLinkUrl('localhost:3000')).toBe('http://localhost:3000');
     expect(normalizePopoverLinkUrl('tel:+34600000000')).toBe('tel:+34600000000');

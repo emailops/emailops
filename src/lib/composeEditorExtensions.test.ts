@@ -736,6 +736,23 @@ describe('composeEditorExtensions — linked images and HTML signatures (#405, #
     expect(body.querySelector('hr')?.getAttribute('style')).toBe('border-top: 1px solid rgb(204, 204, 204);');
     expect(body.querySelector('hr')?.getAttribute('width')).toBe('50%');
     expect(body.querySelector('pre')?.getAttribute('style')).toBe('background-color: rgb(243, 244, 246);');
+
+    const rtlCell = parse(roundTrip('<table><tbody><tr><td dir="rtl">Shalom</td></tr></tbody></table>')).querySelector(
+      'td',
+    );
+    expect(rtlCell?.getAttribute('dir')).toBe('rtl');
+  });
+
+  it('lets toolbar color and font-size override styles on bold/italic marks (N2)', () => {
+    const editor = createEditor('<p><strong style="color: rgb(10, 75, 140); font-size: 16px;">Ana</strong></p>');
+    editor.chain().selectAll().setColor('rgb(220, 38, 38)').run();
+    const out = parse(editor.getHTML());
+    const strong = out.querySelector<HTMLElement>('strong');
+    const span = out.querySelector<HTMLElement>('span');
+    expect(strong?.style.color).toBe('');
+    expect(strong?.style.fontSize).toBe('16px');
+    expect(span?.style.color).toBe('rgb(220, 38, 38)');
+    editor.destroy();
   });
 
   it('blocks SVG data URLs and unsafe live styles inside the live Image NodeView', () => {

@@ -5593,4 +5593,3 @@ HTML source mode, and composers:
   mail and would let `display: none` blocks from imported drafts or templates become invisible and
   uneditable in the visual editor (while keeping standard sizing properties like `max-height` and
   `font-size` for layout fidelity).
-

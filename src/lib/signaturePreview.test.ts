@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { normalizeComposeHtml } from './composeEditorExtensions';
 import {
   detectComposerNormalization,
+  honorHeightOnlyPreviewImages,
   insertAtRange,
   neutralizeRemotePreviewImages,
   shouldResetRemotePreview,
@@ -51,6 +52,14 @@ describe('detectComposerNormalization', () => {
     expect(detectComposerNormalization(styledName, normalizeComposeHtml(styledName))).toBe(false);
   });
 
+  it('ignores visually equivalent nested shadowed spans and Google Docs <b style="font-weight:normal"> (N5)', () => {
+    const shadowed = '<p><span style="color: red;"><span style="color: blue;">b</span></span></p>';
+    expect(detectComposerNormalization(shadowed, normalizeComposeHtml(shadowed))).toBe(false);
+
+    const gdocs = '<p><b style="font-weight: normal;">Plain text</b></p>';
+    expect(detectComposerNormalization(gdocs, normalizeComposeHtml(gdocs))).toBe(false);
+  });
+
   it('returns true whenever normalization drops any CSS declaration or layout attribute', () => {
     const styledWrapper = '<div style="border-left: 2px solid #ccc; padding-left: 8px;"><p>Ana</p><p>CTO</p></div>';
     expect(detectComposerNormalization(styledWrapper, normalizeComposeHtml(styledWrapper))).toBe(true);
@@ -74,6 +83,22 @@ describe('shouldResetRemotePreview', () => {
       ),
     ).toBe(true);
     expect(shouldResetRemotePreview([], [])).toBe(false);
+  });
+});
+
+describe('honorHeightOnlyPreviewImages', () => {
+  it('applies inline height and auto width only to height-only images in signature preview (N3)', () => {
+    const html =
+      '<p><img src="data:image/png;base64,AAAA" height="40" alt="Logo">' +
+      '<img src="data:image/png;base64,BBBB" width="24" height="24" alt="Icon"></p>';
+    const body = new DOMParser().parseFromString(
+      `<body>${honorHeightOnlyPreviewImages(html)}</body>`,
+      'text/html',
+    ).body;
+    const imgs = Array.from(body.querySelectorAll<HTMLImageElement>('img'));
+    expect(imgs[0].style.height).toBe('40px');
+    expect(imgs[0].style.width).toBe('auto');
+    expect(imgs[1].getAttribute('style')).toBeNull();
   });
 });
 

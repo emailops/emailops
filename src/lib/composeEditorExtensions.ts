@@ -93,7 +93,7 @@ function cellAttributes(stock: Attributes | undefined): Attributes {
   return {
     ...stock,
     colwidth: { default: null, rendered: false },
-    ...verbatim('style', 'width', 'height', 'align', 'valign', 'bgcolor'),
+    ...verbatim('style', 'width', 'height', 'align', 'valign', 'bgcolor', 'dir'),
   };
 }
 
@@ -339,13 +339,17 @@ export function styleProperty(style: string | null, property: string): string | 
   return null;
 }
 
+/** Inline formatting marks that can carry a preserved `style` attribute. */
+const STYLED_INLINE_MARKS = new Set(['bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'small']);
+
 /**
  * Set (or with null, drop) one property of the text style over the selection,
  * or of the text about to be typed when nothing is selected. The text-style
  * mark keeps a draft's inline `style` verbatim, so the property is written
  * into that same string — a separate attribute would render the property
- * twice, and the draft's own value would win. Each styled run keeps its other
- * declarations.
+ * twice, and the draft's own value would win. Any conflicting declaration of
+ * `property` on preserved-style inline marks (such as `<strong style="color:…">`)
+ * is also stripped so the toolbar choice always wins visually.
  */
 function setStyleProperty(property: string, value: string | null) {
   return ({ tr, state, dispatch }: CommandProps) => {
@@ -355,12 +359,28 @@ function setStyleProperty(property: string, value: string | null) {
       const marks = state.storedMarks ?? tr.selection.$from.marks();
       const current = (type.isInSet(marks)?.attrs.style as string | null) ?? null;
       const style = withStyleProperty(current, property, value);
-      tr.setStoredMarks(marks.filter((mark) => mark.type !== type).concat(style ? [type.create({ style })] : []));
+      const nextMarks = marks
+        .filter((mark) => mark.type !== type)
+        .map((mark) => {
+          if (!STYLED_INLINE_MARKS.has(mark.type.name) || typeof mark.attrs.style !== 'string') return mark;
+          const cleaned = withStyleProperty(mark.attrs.style, property, null);
+          return mark.type.create({ ...mark.attrs, style: cleaned });
+        })
+        .concat(style ? [type.create({ style })] : []);
+      tr.setStoredMarks(nextMarks);
     } else {
       tr.doc.nodesBetween(from, to, (node, pos) => {
         if (!node.isText) return;
         const start = Math.max(pos, from);
         const end = Math.min(pos + node.nodeSize, to);
+        for (const mark of node.marks) {
+          if (!STYLED_INLINE_MARKS.has(mark.type.name) || typeof mark.attrs.style !== 'string') continue;
+          const cleaned = withStyleProperty(mark.attrs.style, property, null);
+          if (cleaned !== mark.attrs.style) {
+            tr.removeMark(start, end, mark);
+            tr.addMark(start, end, mark.type.create({ ...mark.attrs, style: cleaned }));
+          }
+        }
         const current = (type.isInSet(node.marks)?.attrs.style as string | null) ?? null;
         const style = withStyleProperty(current, property, value);
         if (style) tr.addMark(start, end, type.create({ style }));
@@ -651,6 +671,14 @@ function applyLocalImageAttrs(img: HTMLImageElement, node: ProseMirrorNode): voi
   const styleEntries = safeLiveImageStyleEntries(typeof node.attrs.style === 'string' ? node.attrs.style : null);
   for (const [prop, val] of styleEntries) {
     img.style.setProperty(prop, val);
+  }
+  const attrHeight = numericDimension(node.attrs.height);
+  const hasExplicitWidth = img.hasAttribute('width') || styleEntries.some(([prop]) => prop === 'width');
+  const hasInlineHeight = styleEntries.some(([prop]) => prop === 'height');
+  if (attrHeight !== null && attrHeight > 0 && !hasExplicitWidth && !hasInlineHeight) {
+    img.style.setProperty('height', `${attrHeight}px`);
+    img.style.setProperty('width', 'auto');
+    img.style.setProperty('object-fit', 'contain');
   }
   img.className = 'inline-block align-middle max-w-full h-auto my-0';
 }

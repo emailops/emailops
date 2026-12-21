@@ -46,6 +46,30 @@ export function neutralizeRemotePreviewImages(html: string): string {
   return root.innerHTML;
 }
 
+/**
+ * Scoped only to signature previews: for an `<img>` that declares an HTML
+ * `height` attribute without `width` or an inline CSS `height`, apply
+ * `height: <N>px; width: auto; object-fit: contain;` so the shared
+ * `EmailHtmlFrame` rule `img { max-width: 100%; height: auto }` does not
+ * inflate a height-only signature logo while incoming mail stays untouched.
+ */
+export function honorHeightOnlyPreviewImages(html: string): string {
+  if (!html.trim()) return html;
+  const root = parseInertBody(html);
+  for (const img of Array.from(root.querySelectorAll<HTMLImageElement>('img[height]'))) {
+    if (img.hasAttribute('width') || img.style.height) continue;
+    const raw = (img.getAttribute('height') ?? '').trim();
+    const match = /^(\d+(?:\.\d+)?)\s*(?:px)?$/i.exec(raw);
+    if (!match) continue;
+    const px = Number(match[1]);
+    if (!Number.isFinite(px) || px <= 0) continue;
+    img.style.setProperty('height', `${px}px`);
+    if (!img.style.width) img.style.setProperty('width', 'auto');
+    img.style.setProperty('object-fit', 'contain');
+  }
+  return root.innerHTML;
+}
+
 const LAYOUT_ATTRIBUTES = [
   'align',
   'valign',
@@ -63,15 +87,41 @@ const LAYOUT_ATTRIBUTES = [
   'color',
 ] as const;
 
+/** True when `span` has no direct non-whitespace text and every child element
+ *  is a styled `<span>` that overrides `prop` (so the outer `prop` is shadowed). */
+function isShadowedSpanProperty(el: HTMLElement, prop: string): boolean {
+  if (el.tagName !== 'SPAN') return false;
+  let hasChildElement = false;
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      if ((child.textContent ?? '').trim() !== '') return false;
+    } else if (child.nodeType === Node.ELEMENT_NODE) {
+      hasChildElement = true;
+      const childEl = child as HTMLElement;
+      if (childEl.tagName !== 'SPAN' || !childEl.style.getPropertyValue(prop).trim()) {
+        return false;
+      }
+    }
+  }
+  return hasChildElement;
+}
+
 function collectStyleDeclarations(root: HTMLElement): Set<string> {
   const declarations = new Set<string>();
   for (const el of Array.from(root.querySelectorAll<HTMLElement>('[style]'))) {
     for (let i = 0; i < el.style.length; i += 1) {
       const prop = el.style[i].toLowerCase();
       const value = el.style.getPropertyValue(prop).trim().toLowerCase();
-      if (prop && value) {
-        declarations.add(`${prop}:${value}`);
+      if (!prop || !value) continue;
+      // Google Docs wraps normal text in `<b style="font-weight:normal">`,
+      // which Tiptap's Bold extension intentionally unwraps with no visual change.
+      if (el.tagName === 'B' && prop === 'font-weight' && (value === 'normal' || value === '400')) {
+        continue;
       }
+      if (isShadowedSpanProperty(el, prop)) {
+        continue;
+      }
+      declarations.add(`${prop}:${value}`);
     }
   }
   return declarations;

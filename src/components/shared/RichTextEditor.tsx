@@ -224,8 +224,9 @@ export function normalizePopoverLinkUrl(raw: string): string | null {
   // Reject relative paths, protocol-relative URLs, and in-document fragments
   // (`UrlRelative::Deny` strips them on save/send).
   if (trimmed.startsWith('/') || trimmed.startsWith('#') || trimmed.startsWith('?')) return null;
-  // Bare email address -> `mailto:` (must run before scheme detection).
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return `mailto:${trimmed}`;
+  // Bare email address -> `mailto:` (exclude `:` and `/` so `mailto:` and
+  // `https://...@handle` URLs are never misclassified as bare addresses).
+  if (/^[^\s@:/]+@[^\s@:/]+\.[^\s@:/]+$/.test(trimmed)) return `mailto:${trimmed}`;
   // Host with explicit port (e.g. `localhost:3000`, `example.com:8080/x`) -> not a URL scheme.
   if (/^localhost:\d+(?:[/?#]|$)/i.test(trimmed)) return `http://${trimmed}`;
   if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+:\d+(?:[/?#]|$)/i.test(trimmed)) return `https://${trimmed}`;
