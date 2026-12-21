@@ -566,8 +566,14 @@ export function SearchBar({
                   <li key={email.id}>
                     <button
                       onClick={() => handleResultClick(email)}
-                      className="w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors border-b border-gray-100"
+                      className="relative w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors border-b border-gray-100"
                     >
+                      {/* The account's colour on the left edge, as the mail list marks rows. */}
+                      <span
+                        data-testid="account-bar"
+                        className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r ${accountColorClass(accounts, email.accountId)}`}
+                        aria-hidden="true"
+                      />
                       <div className="flex items-center justify-between">
                         <span className="flex items-center gap-2 min-w-0">
                           <span className={`font-medium truncate ${email.isRead ? 'text-gray-700' : 'text-gray-900'}`}>
