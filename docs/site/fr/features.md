@@ -454,6 +454,14 @@ côte à côte doivent tous être présents et se regroupent avant `OR` : `factu
 veut dire facture, ou reçu et mars. Les opérateurs s'écrivent en majuscules ; un « or » en
 minuscules est un mot ordinaire.
 
+<!-- claim:feat-search-4 -->
+Lorsque vous recherchez plusieurs mots ou une expression entre guillemets, les résultats sont
+classés d'abord par qualité de correspondance — expression exacte dans l'objet ou
+l'expéditeur, expression exacte dans le corps, tous les mots dans l'objet ou l'expéditeur,
+mots proches les uns des autres, puis correspondances dispersées — avec les conversations les
+plus récentes en premier dans chaque niveau. Les filtres, les recherches d'un seul mot et les
+requêtes avec `OR` restent classés par date.
+
 ## Indésirables et courrier de masse {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -585,6 +593,12 @@ la fait commencer en haut, sauf si elle a été ouverte sur un message précis d
 alors affiché comme dans la vue par défaut. L'affichage ne change que ce qui est à l'écran : **Répondre**, **Répondre
 à tous** et **Transférer** répondent, citent et joignent les mêmes messages dans les deux cas, et le
 choix est conservé d'un redémarrage à l'autre.
+
+<!-- claim:feat-interface-9 -->
+Dans les conversations de plusieurs messages, le fil précédent cité à la fin d'une réponse est
+replié derrière un bouton `···` par défaut. Cliquez sur `···` pour l'afficher ou le masquer, et la
+recherche dans la conversation déplie automatiquement une citation lorsque la correspondance active
+s'y trouve. Les messages transférés, les réponses intercalées et les e-mails isolés restent dépliés.
 
 ## Raccourcis clavier {#keyboard-shortcuts}
 

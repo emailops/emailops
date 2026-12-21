@@ -449,6 +449,13 @@ Nebeneinanderstehende Wörter müssen alle vorkommen und werden vor `OR` gruppie
 quittung märz` heißt Rechnung, oder Quittung und März. Operatoren werden großgeschrieben; ein
 kleingeschriebenes „or“ ist ein normales Wort.
 
+<!-- claim:feat-search-4 -->
+Bei Suchen mit mehreren Wörtern oder einer Wortfolge in Anführungszeichen werden Ergebnisse
+zuerst nach Trefferqualität sortiert — genaue Wortfolge in Betreff oder Absender, genaue
+Wortfolge im Text, alle Wörter in Betreff oder Absender, eng beieinanderstehende Wörter und
+schließlich verstreute Treffer — innerhalb jeder Stufe mit den neuesten Unterhaltungen zuerst.
+Filter, Einzelwortsuchen und `OR`-Abfragen bleiben nach Datum sortiert.
+
 ## Junk und Massen-E-Mails {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -581,6 +588,13 @@ beim Öffnen oben, außer sie wurde über einen Link bei einer bestimmten Nachri
 der Standardansicht angezeigt wird. Die Ansicht ändert nur, was zu sehen ist: **Antworten**, **Allen antworten** und
 **Weiterleiten** beantworten, zitieren und hängen in beiden dieselben Nachrichten an, und die Wahl
 bleibt über Neustarts erhalten.
+
+<!-- claim:feat-interface-9 -->
+In Konversationen mit mehreren Nachrichten wird der am Ende einer Antwort zitierte bisherige Verlauf
+standardmäßig hinter einer `···`-Schaltfläche eingeklappt. Ein Klick auf `···` zeigt oder verbirgt
+ihn, und die Suche in der Konversation öffnet ein eingeklapptes Zitat automatisch, wenn der aktive
+Treffer darin liegt. Weitergeleitete Nachrichten, Inline-Antworten und einzelne E-Mails bleiben
+aufgeklappt.
 
 ## Tastenkombinationen {#keyboard-shortcuts}
 

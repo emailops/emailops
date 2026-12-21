@@ -896,6 +896,8 @@ export interface ThreadPage {
   emails: Email[];
   /** Email id → when that row's thread last had activity. */
   threadLatestAt: Record<string, number>;
+  /** Email id → match-quality tier for ranked text searches. */
+  matchRanks?: Record<string, number>;
   nextCursor: ThreadCursor | null;
   parsedQuery: ParsedSearchQuery | null;
 }

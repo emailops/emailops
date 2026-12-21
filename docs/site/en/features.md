@@ -413,6 +413,13 @@ either, a `-` (or `NOT`) before a word leaves out the mail that has it, and brac
 `invoice OR receipt march` means invoice, or receipt and march. Operators are written in
 capitals; a lowercase "or" is an ordinary word.
 
+<!-- claim:feat-search-4 -->
+When you search with more than one word or a quoted phrase, results rank by match quality
+first — exact phrase in subject or sender, then exact phrase in the body, then all words in
+subject or sender, then words close together, then scattered matches — with newest
+conversations first inside each tier. Filters, single-word searches and `OR` queries stay in
+date order.
+
 ## Junk and bulk mail {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -533,6 +540,12 @@ in says so and shows every message oldest first. Opening another conversation st
 top, unless it was opened on one message, from a link, which is brought into view as in the default
 view. The view only changes what is on screen: **Reply**, **Reply all** and **Forward** answer,
 quote and attach the same messages in both, and the choice is kept across restarts.
+
+<!-- claim:feat-interface-9 -->
+In multi-message conversations, the quoted earlier thread included at the end of a reply is
+collapsed behind a `···` button by default. Click `···` to show or hide it, and searching inside
+the conversation opens a collapsed quote automatically when the active match sits inside it.
+Forwarded messages, interleaved inline replies and single-message emails stay expanded.
 
 ## Keyboard shortcuts {#keyboard-shortcuts}
 

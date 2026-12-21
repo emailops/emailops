@@ -5,6 +5,7 @@ import { useRemoteContentPolicy } from '@/hooks/useRemoteContentPolicy';
 import * as api from '@/lib/api';
 import { plainTextToHtml } from '@/lib/composeHtml';
 import { type ParsedMailto, sanitizeEmailHtmlFull } from '@/lib/emailFormatting';
+import { collapseQuotedThreadHtml } from '@/lib/emailQuoteCollapse';
 import { errorText } from '@/lib/errors';
 import type { Scheme } from '@/lib/theme';
 import { useEmailStore } from '@/stores/emailStore';
@@ -18,6 +19,8 @@ export function EmailBody({
   accountId,
   senderEmail,
   colorScheme,
+  collapseQuoted = false,
+  inThread = false,
 }: {
   html: string;
   highlightQuery?: string | null;
@@ -27,6 +30,10 @@ export function EmailBody({
   senderEmail: string;
   /** Passed to the frame: render in this scheme whatever the app's theme. */
   colorScheme?: Scheme;
+  /** Collapse quoted reply history inside the message body behind a `···` toggle. */
+  collapseQuoted?: boolean;
+  /** Whether the message belongs to a multi-message thread (`threadEmails.length > 1`). */
+  inThread?: boolean;
 }) {
   const { t } = useTranslation(['inbox']);
   const addLog = useLogStore((s) => s.addLog);
@@ -59,6 +66,15 @@ export function EmailBody({
   const { html: sanitizedHtml, hasBlockedImages } = useMemo(
     () => sanitizeEmailHtmlFull(html, effectiveAllowRemote),
     [html, effectiveAllowRemote],
+  );
+
+  const toggleQuotedLabel = t('inbox:emailView.toggleQuotedThread');
+  const renderedHtml = useMemo(
+    () =>
+      collapseQuoted
+        ? collapseQuotedThreadHtml(sanitizedHtml, { inThread, toggleLabel: toggleQuotedLabel }).html
+        : sanitizedHtml,
+    [sanitizedHtml, collapseQuoted, inThread, toggleQuotedLabel],
   );
 
   const handleTrustSender = useCallback(async () => {
@@ -108,7 +124,7 @@ export function EmailBody({
       )}
       {ready ? (
         <EmailHtmlFrame
-          html={sanitizedHtml}
+          html={renderedHtml}
           schemeSource={html}
           allowRemoteContent={effectiveAllowRemote}
           highlightQuery={highlightQuery}

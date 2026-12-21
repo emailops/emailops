@@ -821,6 +821,11 @@ checks = [
   { tests = ['db::emails::list::tests::a_quoted_phrase_matches_its_words_in_order', 'db::emails::list::tests::words_joined_by_or_list_mail_with_either', 'db::emails::list::tests::a_minus_word_takes_mail_away', 'db::emails::list::tests::brackets_group_before_and', 'db::emails::text_query::tests::only_uppercase_operators_are_operators'] },
 ]
 
+[feat-search-4]
+checks = [
+  { tests = ['db::emails::list::tests::multi_word_search_ranks_whole_phrase_above_scattered_newer_matches', 'db::emails::list::tests::quoted_phrase_ranks_subject_matches_ahead_of_body_matches', 'db::emails::list::tests::ranked_cursor_walks_every_tier_without_skips_or_duplicates', 'db::emails::text_query::tests::single_word_and_boolean_or_stay_unranked'] },
+]
+
 [feat-junk-bulk-1]
 checks = [
   { app = true },
@@ -1023,6 +1028,11 @@ checks = [
 [feat-interface-8]
 checks = [
   { judge = "Open Settings → Appearance. Does Conversation view offer 'Open the latest message, expand the others one by one' (selected with no saved choice) and 'Your latest message first, every message open'? With the second chosen, does a conversation the user replied in show the last message they sent on top, then the rest oldest first, every message open and none twice; does one they never wrote in say so and list every message oldest first; does opening another conversation start at the top, while one opened on a message from a link (chat citation) scrolls to that message; do Reply, Reply all and Forward open with the same recipients, quote and attachments as in the default view; and is the choice still selected after a relaunch?", evidence = ["file:src/lib/conversationView.ts", "file:src/lib/conversationView.test.ts", "file:src/components/Settings/ConversationViewSetting.tsx", "file:src/stores/conversationViewStore.test.ts", "file:src/components/EmailView/EmailView.ownFirst.test.tsx"], visual = true, covers = ["Settings → Appearance → Conversation view chooses how an open conversation is shown.", "Open the latest message, expand the others one by one, the default, opens the newest message and shows the earlier ones closed, to open with a click.", "Your latest message first, every message open puts the last message you sent from that account on top and the rest of the conversation below it, oldest first, with every message open and each one shown once; a conversation you have not written in says so and shows every message oldest first.", "Opening another conversation starts it from the top, unless it was opened on one message, from a link, which is brought into view as in the default view.", "The view only changes what is on screen: Reply, Reply all and Forward answer, quote and attach the same messages in both, and the choice is kept across restarts."] },
+]
+
+[feat-interface-9]
+checks = [
+  { judge = "Open a multi-message conversation whose latest reply quotes earlier messages: is the trailing quoted thread collapsed behind a ··· pill by default, does clicking ··· toggle it open and closed with the frame resizing cleanly, does searching in-thread for a word inside the collapsed quote open it automatically and scroll to the match, and do forwarded messages, interleaved inline replies and single-message emails stay expanded?", evidence = ["file:src/lib/emailQuoteCollapse.ts", "file:src/lib/emailQuoteCollapse.test.ts", "file:src/components/EmailView/EmailBody.tsx", "file:src/components/EmailView/EmailBody.quoteCollapse.test.tsx", "file:src/components/EmailView/ThreadEmailItem.tsx", "file:src/components/shared/EmailHtmlFrame.tsx", "file:src/components/shared/EmailHtmlFrame.search.test.ts", "file:src/components/shared/EmailHtmlFrame.searchScroll.test.tsx"], visual = true, covers = ["In multi-message conversations, the quoted earlier thread included at the end of a reply is collapsed behind a `···` button by default.", "Click `···` to show or hide it, and searching inside the conversation opens a collapsed quote automatically when the active match sits inside it.", "Forwarded messages, interleaved inline replies and single-message emails stay expanded."] },
 ]
 
 [feat-shortcuts-1]

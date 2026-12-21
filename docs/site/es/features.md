@@ -435,6 +435,14 @@ seguidas tienen que estar todas y se agrupan antes que `OR`: `factura OR recibo 
 factura, o recibo y marzo. Los operadores van en mayúsculas; un «or» en minúsculas es una
 palabra más.
 
+<!-- claim:feat-search-4 -->
+Cuando buscas con más de una palabra o una frase entre comillas, los resultados se ordenan
+primero por calidad de coincidencia — frase exacta en el asunto o remitente, frase exacta en
+el cuerpo, todas las palabras en el asunto o remitente, palabras cercanas entre sí y, por
+último, palabras dispersas — mostrando primero las conversaciones más recientes dentro de
+cada nivel. Los filtros, las búsquedas de una sola palabra y las consultas con `OR` mantienen
+el orden por fecha.
+
 ## Correo basura y masivo {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -563,6 +571,12 @@ salvo si se abrió en un mensaje concreto desde un enlace, que se muestra como e
 predeterminada. La vista solo cambia lo
 que se ve: **Responder**, **Responder a todos** y **Reenviar** contestan, citan y adjuntan los mismos
 mensajes en las dos, y la elección se conserva entre reinicios.
+
+<!-- claim:feat-interface-9 -->
+En conversaciones de varios mensajes, el hilo anterior citado al final de una respuesta aparece
+plegado tras un botón `···` por defecto. Haz clic en `···` para mostrarlo u ocultarlo; al buscar
+dentro de la conversación, una cita plegada se abre sola cuando la coincidencia activa está dentro.
+Los mensajes reenviados, las respuestas intercaladas y los correos sueltos se muestran desplegados.
 
 ## Atajos de teclado {#keyboard-shortcuts}
 

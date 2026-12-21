@@ -265,6 +265,39 @@ impl Database {
         )
     }
 
+    /// [`Self::thread_tail`] for a ranked text search whose `matched` CTE also
+    /// emits a `rank` column. Each thread keeps its highest-ranking matching
+    /// message (breaking ties newest-first), and conversations sort by
+    /// `rank DESC, thread_ts DESC, timestamp DESC, id DESC`.
+    pub(super) fn ranked_thread_tail(thread_sql: &str, after: &str, page: &str) -> String {
+        format!(
+            "picked AS (
+                 SELECT aid, tid, mid, rank,
+                        ROW_NUMBER() OVER (PARTITION BY aid, tid ORDER BY rank DESC, mts DESC, mid DESC) AS rn
+                 FROM matched
+             ),
+             thread_latest AS (
+                 SELECT p.mid AS rep_id,
+                        p.rank AS rank,
+                        (SELECT e3.timestamp
+                         FROM emails e3 INDEXED BY idx_emails_thread_latest
+                         WHERE e3.account_id = p.aid AND e3.thread_id = p.tid
+                           AND {thread_sql}
+                         ORDER BY e3.timestamp DESC, e3.id DESC
+                         LIMIT 1) AS thread_ts
+                 FROM picked p
+                 WHERE p.rn = 1
+             )
+             SELECT {cols}, l.thread_ts, l.rank
+             FROM thread_latest l
+             CROSS JOIN emails e
+             WHERE e.id = l.rep_id{after}
+             ORDER BY l.rank DESC, l.thread_ts DESC, e.timestamp DESC, e.id DESC
+             {page}",
+            cols = EMAIL_COLUMNS,
+        )
+    }
+
     /// Read the rows [`Self::representative_tail`] returns.
     pub(super) fn read_representatives(rows: &mut rusqlite::Rows<'_>) -> Result<FilteredEmailsResult> {
         let thread_ts_idx = EMAIL_COLUMNS.split(',').count();
@@ -280,6 +313,30 @@ impl Database {
             emails,
             total_count: -1,
             thread_latest_at,
+            match_ranks: std::collections::HashMap::new(),
+        })
+    }
+
+    /// Read the rows [`Self::ranked_thread_tail`] returns.
+    pub(super) fn read_ranked_representatives(rows: &mut rusqlite::Rows<'_>) -> Result<FilteredEmailsResult> {
+        let thread_ts_idx = EMAIL_COLUMNS.split(',').count();
+        let rank_idx = thread_ts_idx + 1;
+        let mut emails = Vec::new();
+        let mut thread_latest_at = std::collections::HashMap::new();
+        let mut match_ranks = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            let email = row_to_email(row)?;
+            let thread_ts: i64 = row.get(thread_ts_idx)?;
+            let rank: i32 = row.get(rank_idx)?;
+            thread_latest_at.insert(email.id.clone(), thread_ts);
+            match_ranks.insert(email.id.clone(), rank);
+            emails.push(email);
+        }
+        Ok(FilteredEmailsResult {
+            emails,
+            total_count: -1,
+            thread_latest_at,
+            match_ranks,
         })
     }
 

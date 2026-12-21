@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Quoted thread history collapsed in conversations.** In multi-message threads,
+  the quoted earlier correspondence included inside a reply is collapsed behind
+  a compact `···` button by default, like Gmail. Click `···` to expand or fold
+  it back; searching inside the thread automatically opens a collapsed quote if
+  the active match sits inside it. Standalone messages, forwarded messages and
+  interleaved inline replies stay expanded.
 - **Lens charts.** **Chart** in a Lens's header draws a bar chart above the
   table: one bar per week, month or year, counting the rows or adding up a
   number or currency column, optionally only the rows where a text or choice
@@ -26,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Dark mode could show dark-grey text over a dark canvas on some newsletters.**
+  Light emails without an explicit page background (or with dark buttons/badges
+  that outnumbered white backgrounds, or `@media (prefers-color-scheme: dark)`
+  blocks that only load a tracking pixel or swap a logo) were mistakenly left
+  un-inverted on the dark theme. The scheme planner now inspects surface
+  backgrounds, canvas body-text luminance, and real dark-media colour rules while
+  leaving genuinely dark designs untouched.
 - **A Lens column filter could show an email a newer one had replaced.** With
   a unique key, the table keeps the most recent email of each value, but a
   filter used to pick among all of them first: filtering an invoice Lens on

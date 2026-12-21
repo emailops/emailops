@@ -5565,6 +5565,60 @@ whole defect classes.
 long sessions and cannot catch sibling-path omissions); relying solely on front-loaded plan-time
 review (misses implementation-level bugs in callers, concurrency, and provider quirks).
 
+## 2026-12-18 — Multi-word and phrase list searches rank by match quality, then conversation date
+
+**Decision:** Regular search (`list_threads`) ranks multi-word conjunctions and quoted phrases by
+match-quality tiers before conversation date (`rank DESC, thread_ts DESC, timestamp DESC, id DESC`):
+(4) exact phrase in subject/sender, (3) exact phrase in body, (2) all multi-character words in
+subject/sender, (1) all multi-character words within an FTS5 `NEAR` window, and (0) scattered
+matches. Which emails match is unchanged — every word side by side stays required as a prefix
+wildcard, preserving live typing and boolean-query parity across all languages. Within each tier,
+conversations stay ordered by latest activity, and each thread picks its highest-ranking matching
+message as its row. `ThreadCursor` and `ThreadPage` carry the tier so infinite scroll and
+background refresh merges stay total. Pure filters, single-word queries, and explicit boolean `OR`
+/ standalone `NOT` queries remain strictly chronological. This partially supersedes the "Relevance
+ordering" rejection in the 2026-11-10 "Search text is a boolean query with uppercase operators"
+entry.
+**Context:** Searching a multi-word phrase sorted strictly by date surfaced recent emails whose
+words were scattered across unrelated parts of a long body ahead of older emails matching the exact
+phrase in the subject or body.
+**Rejected:**
+- *Dropping connector/stopword terms from the base `AND` filter*: silently changes which emails
+  match (`vitamina a` returning all vitamins, `on call` returning all `call`), breaks the
+  documented "words side by side must all match" contract, and creates cross-language collisions.
+- *Dropping prefix wildcards on single-character words*: breaks live search while typing the first
+  letter of a trailing word (`viaje a t`, `factura 2`) and single-character CJK prefixes.
+- *Pure BM25 ordering*: buries recent invoices behind old dense emails and makes cursor pagination
+  fragile under floating-point scores.
+- *Ranking single-word queries by subject/exactness*: buries today's body match behind years of old
+  subject matches, and penalises Spanish plurals where the English `porter` stemmer does not fold
+  singular/plural.
+- *Falling back to single-word `OR` matches*: floods multi-word searches with unrelated one-word
+  hits and breaks implicit-`AND` semantics.
+
+## 2026-12-19 — Collapse quoted thread history in the UI with reversible DOM folding, only on multi-message threads
+
+**Decision:** In the reading pane (`EmailView`), trailing quoted correspondence inside a reply is
+folded behind a closed `<details class="eo-quoted-thread">` (`···` toggle) by default, **only on
+multi-message conversations** (`threadEmails.length > 1`). Single-message conversations and
+single-email previews (`EmailPreviewById` in Tasks and Memory) stay expanded, and forwarded
+messages, interleaved inline replies, and quote-only bodies are never collapsed.
+**Context:** Replies in a thread repeat the entire earlier conversation already rendered above them
+in `EmailView`. The 2026-09-25 decision ("Email text reaches the AI minus only what its thread
+already contains") rejected marker-based stripping for the AI pipeline because AI stripping is
+destructive and converts HTML to plain text. In the reading pane, however, folding is reversible
+with one click, must preserve original HTML formatting and styles inside the sandboxed iframe, and
+only runs when the earlier messages are already visible in the same thread view.
+**Rejected:**
+- *Collapsing on single-message views and `EmailPreviewById`*: when earlier correspondence was not
+  synced or only one originating email is shown (Tasks/Memory), the quoted block may be the only
+  copy of the context the user needs.
+- *Using `thread_clean::History` to strip HTML in the UI*: `thread_clean` operates on flattened
+  plain text and cannot round-trip rich HTML tables, links, and inline formatting back into the
+  iframe.
+- *Splitting the quoted block into a second iframe*: breaks `<style>` scoping, doubles iframe
+  overhead, and splits in-thread `Cmd+F` search highlighting across frames.
+
 ## 2026-12-19 — Inbox virtual categories (split-inbox tabs) + collapsible secondary tag-chip filter
 
 **Decision:** Enhance the Inbox category strip with two complementary mechanisms backed by SQL
@@ -5576,14 +5630,14 @@ with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a 
 IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; and
 (2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
 active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
-one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from legacy `inbox_categories` when
-`inbox_active_tab` is absent): users on the default **All** view, multi-category selections, or
-IMAP stay on **All** with no mail hidden on upgrade, while users who previously picked only
-**Primary** stay on **Primary** with `intent=newsletter` split into the adjacent **Newsletters**
-tab (which can be toggled off or set view-only in one click). Sidebar Smart Filters remain
-untouched as global search across Inbox, Archive, Sent, and folders. Virtual categories are
-persisted via validated backend commands in `user_preferences` (`virtual_categories`) without a
-schema migration.
+one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from
+legacy `inbox_categories` when `inbox_active_tab` is absent): users on the default **All** view,
+multi-category selections, or IMAP stay on **All** with no mail hidden on upgrade, while users who
+previously picked only **Primary** stay on **Primary** with `intent=newsletter` split into the
+adjacent **Newsletters** tab (which can be toggled off or set view-only in one click). Sidebar
+Smart Filters remain untouched as global search across Inbox, Archive, Sent, and folders. Virtual
+categories are persisted via validated backend commands in `user_preferences` (`virtual_categories`)
+without a schema migration.
 **Context:** Inbox noise (such as newsletters landing in Primary) could not be separated without
 clicking sidebar filters that hijacked the search box, disabled category tabs, pulled in Archive/Sent,
 and only supported `AND`. Pushing category and tag predicates into SQL (driving `include_groups`

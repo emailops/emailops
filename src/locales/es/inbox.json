@@ -168,7 +168,8 @@
     "messageCount_other": "{{count}} mensajes",
     "messageCount_many": "{{count}} mensajes",
     "replyAllThreadTitle": "Responder a todos: todos los de la conversación",
-    "forwardThreadTitle": "Reenviar la conversación entera"
+    "forwardThreadTitle": "Reenviar la conversación entera",
+    "toggleQuotedThread": "Mostrar contenido citado"
   },
   "compose": {
     "open": "Redactar",
