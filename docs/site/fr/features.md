@@ -481,6 +481,18 @@ mots proches les uns des autres, puis correspondances dispersées — avec les c
 plus récentes en premier dans chaque niveau. Les filtres, les recherches d'un seul mot et les
 requêtes avec `OR` restent classés par date.
 
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` sous Windows et Linux) ouvre aussi des emplacements. Pendant la saisie, ceux
+que vos mots nomment s'affichent au-dessus de la ligne **Rechercher « … » dans les e-mails** :
+les vues de la barre latérale, les onglets de catégorie et de catégorie virtuelle de la boîte
+de réception, les comptes, les dossiers du compte actif, les filtres intelligents, les filtres dynamiques
+et les onglets des Paramètres. Entrée ouvre la ligne en surbrillance et les flèches la déplacent ;
+tout le reste, et toute syntaxe de recherche, cherche dans les e-mails. Chaque mot doit
+commencer un mot du nom de l'emplacement, dans votre langue ou en anglais : un mot qui ne nomme
+qu'un type d'emplacement (« paramètres », « compte ») cherche donc toujours dans les e-mails.
+Les comptes affichent leur couleur, et chaque e-mail trouvé porte à gauche la couleur de son
+compte.
+
 ## Indésirables et courrier de masse {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->

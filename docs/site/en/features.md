@@ -437,6 +437,15 @@ subject or sender, then words close together, then scattered matches — with ne
 conversations first inside each tier. Filters, single-word searches and `OR` queries stay in
 date order.
 
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` on Windows and Linux) also opens places. As you type, the ones your words name
+list above a **Search mail for "…"** row: sidebar views, inbox category and virtual category
+tabs, accounts, the active account's folders, smart filters, lenses and Settings tabs. Enter
+opens the highlighted row and the arrow keys move it; anything else, and any search syntax,
+searches mail. Each word must start a word of the place's name, in your language or in
+English, so a word that only names a kind of place ("settings", "account") still searches
+mail. Accounts show their colour, and each mail hit carries its account's colour on the left.
+
 ## Junk and bulk mail {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->

@@ -462,6 +462,17 @@ el cuerpo, todas las palabras en el asunto o remitente, palabras cercanas entre 
 cada nivel. Los filtros, las búsquedas de una sola palabra y las consultas con `OR` mantienen
 el orden por fecha.
 
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` en Windows y Linux) también abre sitios. Según escribes, los que nombran tus
+palabras aparecen encima de la fila **Buscar «…» en el correo**: las vistas de la barra
+lateral, las pestañas de categoría y de categoría virtual de la bandeja de entrada, las cuentas, las carpetas
+de la cuenta activa, los filtros inteligentes, las lentes y las pestañas de Ajustes. Enter abre
+la fila resaltada y las flechas la mueven; cualquier otra cosa, y cualquier sintaxis de
+búsqueda, busca en el correo. Cada palabra debe empezar una palabra del nombre del sitio, en tu
+idioma o en inglés, así que una palabra que solo nombra un tipo de sitio («ajustes», «cuenta»)
+sigue buscando correo. Las cuentas muestran su color, y cada correo encontrado lleva a la
+izquierda el color de su cuenta.
+
 ## Correo basura y masivo {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
