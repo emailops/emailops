@@ -28,26 +28,45 @@ pub fn default_virtual_categories() -> Vec<VirtualCategory> {
     }]
 }
 
-fn normalize_account_ids(raw: &[String]) -> Result<Vec<String>> {
-    if raw.len() > MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValidationMode {
+    Strict,
+    Lenient,
+}
+
+fn process_account_ids(raw: &[String], mode: ValidationMode) -> Result<(Vec<String>, usize)> {
+    if mode == ValidationMode::Strict && raw.len() > MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY {
         return Err(AppError::InvalidInput(format!(
             "At most {MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY} accounts per virtual category are allowed"
         )));
     }
     let mut seen = HashSet::new();
-    let mut out = Vec::with_capacity(raw.len());
+    let mut out = Vec::with_capacity(raw.len().min(MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY));
+    let mut issues = 0usize;
     for raw_id in raw {
+        if out.len() >= MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY {
+            issues += 1;
+            break;
+        }
         let id = raw_id.trim().to_string();
         if id.is_empty() || id.chars().count() > 128 {
-            return Err(AppError::InvalidInput(
-                "Account id in virtual category must be between 1 and 128 characters".to_string(),
-            ));
+            if mode == ValidationMode::Strict {
+                return Err(AppError::InvalidInput(
+                    "Account id in virtual category must be between 1 and 128 characters".to_string(),
+                ));
+            }
+            issues += 1;
+            continue;
         }
         if seen.insert(id.clone()) {
             out.push(id);
         }
     }
-    Ok(out)
+    Ok((out, issues))
+}
+
+fn normalize_account_ids(raw: &[String]) -> Result<Vec<String>> {
+    process_account_ids(raw, ValidationMode::Strict).map(|(ids, _)| ids)
 }
 
 /// Validate and normalize a single `TagCriterion`.
@@ -210,9 +229,13 @@ pub fn validate_inbox_list_filters(
     Ok((clean_category, clean_tag_filter))
 }
 
-/// Pure planner: validate and normalize a list of virtual categories before persistence.
-pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<VirtualCategory>> {
-    if raw.len() > MAX_VIRTUAL_CATEGORIES {
+/// Shared normalization core for both strict save-time validation
+/// ([`validate_virtual_categories`]) and lenient load-time recovery
+/// ([`sanitize_stored_virtual_categories`]), ensuring every invariant (caps,
+/// tag normalization, account scoping, Primary exclusion budget) lives in one
+/// place.
+fn process_virtual_categories(raw: &[VirtualCategory], mode: ValidationMode) -> Result<(Vec<VirtualCategory>, usize)> {
+    if mode == ValidationMode::Strict && raw.len() > MAX_VIRTUAL_CATEGORIES {
         return Err(AppError::InvalidInput(format!(
             "At most {MAX_VIRTUAL_CATEGORIES} virtual categories are allowed"
         )));
@@ -221,95 +244,7 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
     let mut seen_ids = HashSet::new();
     let mut global_primary_exclusions = HashSet::new();
     let mut scoped_primary_exclusion_count = 0usize;
-    let mut normalized = Vec::with_capacity(raw.len());
-
-    for item in raw {
-        let id = item.id.trim().to_string();
-        if id.is_empty() || id.chars().count() > 64 {
-            return Err(AppError::InvalidInput(
-                "Virtual category id must be between 1 and 64 characters".to_string(),
-            ));
-        }
-        if !seen_ids.insert(id.clone()) {
-            return Err(AppError::InvalidInput(format!("Duplicate virtual category id '{id}'")));
-        }
-
-        let name = item.name.trim().to_string();
-        if name.is_empty() || name.chars().count() > 40 {
-            return Err(AppError::InvalidInput(
-                "Virtual category name must be between 1 and 40 characters".to_string(),
-            ));
-        }
-
-        if item.tags.is_empty() {
-            return Err(AppError::InvalidInput(format!(
-                "Virtual category '{name}' must include at least one tag"
-            )));
-        }
-        if item.tags.len() > MAX_TAGS_PER_GROUP {
-            return Err(AppError::InvalidInput(format!(
-                "Virtual category '{name}' can have at most {MAX_TAGS_PER_GROUP} tags"
-            )));
-        }
-
-        let account_ids = normalize_account_ids(&item.account_ids)?;
-
-        let mut seen_tags = HashSet::new();
-        let mut tags = Vec::with_capacity(item.tags.len());
-        for tag in &item.tags {
-            let clean = normalize_tag_criterion(tag)?;
-            let key = (clean.tag_type.clone(), clean.tag_value.to_lowercase());
-            if seen_tags.insert(key.clone()) {
-                if item.enabled && item.hide_from_primary && account_ids.is_empty() {
-                    global_primary_exclusions.insert(key);
-                }
-                tags.push(clean);
-            }
-        }
-        if item.enabled && item.hide_from_primary && !account_ids.is_empty() {
-            scoped_primary_exclusion_count += tags.len();
-        }
-
-        let color_lower = item.color.trim().to_ascii_lowercase();
-        let color = if ALLOWED_VIRTUAL_CATEGORY_COLORS.contains(&color_lower.as_str()) {
-            color_lower
-        } else {
-            "cyan".to_string()
-        };
-
-        normalized.push(VirtualCategory {
-            id,
-            name,
-            tags,
-            hide_from_primary: item.hide_from_primary,
-            color,
-            enabled: item.enabled,
-            account_ids,
-            show_in_all_accounts: item.show_in_all_accounts,
-        });
-    }
-
-    if global_primary_exclusions.len() + scoped_primary_exclusion_count > MAX_EXCLUDE_TAGS {
-        return Err(AppError::InvalidInput(format!(
-            "At most {MAX_EXCLUDE_TAGS} unique tags can be hidden from Primary across enabled virtual categories"
-        )));
-    }
-
-    Ok(normalized)
-}
-
-/// Pure sanitizer for stored virtual categories read from SQLite.
-///
-/// Unlike [`validate_virtual_categories`] (which rejects invalid input at save
-/// time), reading stored data from disk or a restored backup drops invalid
-/// entries/tags and clears `hide_from_primary` on excess categories if the
-/// exclusion cap would be exceeded — returning `(sanitized, issues_repaired)` so
-/// the caller can log a warning without locking the user out of their inbox.
-pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<VirtualCategory>, usize) {
-    let mut seen_ids = HashSet::new();
-    let mut global_primary_exclusions = HashSet::new();
-    let mut scoped_primary_exclusion_count = 0usize;
-    let mut clean_list = Vec::new();
+    let mut clean_list = Vec::with_capacity(raw.len().min(MAX_VIRTUAL_CATEGORIES));
     let mut issues = 0usize;
 
     for item in raw {
@@ -317,19 +252,51 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
             issues += 1;
             continue;
         }
+
         let id = item.id.trim().to_string();
-        if id.is_empty() || id.chars().count() > 64 || !seen_ids.insert(id.clone()) {
+        if id.is_empty() || id.chars().count() > 64 {
+            if mode == ValidationMode::Strict {
+                return Err(AppError::InvalidInput(
+                    "Virtual category id must be between 1 and 64 characters".to_string(),
+                ));
+            }
             issues += 1;
             continue;
         }
-        let name = item.name.trim().to_string();
-        if name.is_empty() || name.chars().count() > 40 {
+        if !seen_ids.insert(id.clone()) {
+            if mode == ValidationMode::Strict {
+                return Err(AppError::InvalidInput(format!("Duplicate virtual category id '{id}'")));
+            }
             issues += 1;
             continue;
         }
 
+        let name = item.name.trim().to_string();
+        if name.is_empty() || name.chars().count() > 40 {
+            if mode == ValidationMode::Strict {
+                return Err(AppError::InvalidInput(
+                    "Virtual category name must be between 1 and 40 characters".to_string(),
+                ));
+            }
+            issues += 1;
+            continue;
+        }
+
+        if mode == ValidationMode::Strict {
+            if item.tags.is_empty() {
+                return Err(AppError::InvalidInput(format!(
+                    "Virtual category '{name}' must include at least one tag"
+                )));
+            }
+            if item.tags.len() > MAX_TAGS_PER_GROUP {
+                return Err(AppError::InvalidInput(format!(
+                    "Virtual category '{name}' can have at most {MAX_TAGS_PER_GROUP} tags"
+                )));
+            }
+        }
+
         let mut seen_tags = HashSet::new();
-        let mut tags = Vec::new();
+        let mut tags = Vec::with_capacity(item.tags.len().min(MAX_TAGS_PER_GROUP));
         for tag in &item.tags {
             if tags.len() >= MAX_TAGS_PER_GROUP {
                 issues += 1;
@@ -342,32 +309,26 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
                         tags.push(clean);
                     }
                 }
-                Err(_) => {
+                Err(err) => {
+                    if mode == ValidationMode::Strict {
+                        return Err(err);
+                    }
                     issues += 1;
                 }
             }
         }
         if tags.is_empty() {
+            if mode == ValidationMode::Strict {
+                return Err(AppError::InvalidInput(format!(
+                    "Virtual category '{name}' must include at least one tag"
+                )));
+            }
             issues += 1;
             continue;
         }
 
-        let mut seen_accounts = HashSet::new();
-        let mut account_ids = Vec::new();
-        for raw_acc in &item.account_ids {
-            if account_ids.len() >= MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY {
-                issues += 1;
-                break;
-            }
-            let acc = raw_acc.trim().to_string();
-            if acc.is_empty() || acc.chars().count() > 128 {
-                issues += 1;
-                continue;
-            }
-            if seen_accounts.insert(acc.clone()) {
-                account_ids.push(acc);
-            }
-        }
+        let (account_ids, acct_issues) = process_account_ids(&item.account_ids, mode)?;
+        issues += acct_issues;
 
         let mut hide_from_primary = item.hide_from_primary;
         if item.enabled && hide_from_primary {
@@ -379,12 +340,22 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
                     .collect();
                 if global_primary_exclusions.len() + scoped_primary_exclusion_count + new_keys.len() > MAX_EXCLUDE_TAGS
                 {
+                    if mode == ValidationMode::Strict {
+                        return Err(AppError::InvalidInput(format!(
+                            "At most {MAX_EXCLUDE_TAGS} unique tags can be hidden from Primary across enabled virtual categories"
+                        )));
+                    }
                     hide_from_primary = false;
                     issues += 1;
                 } else {
                     global_primary_exclusions.extend(new_keys);
                 }
             } else if global_primary_exclusions.len() + scoped_primary_exclusion_count + tags.len() > MAX_EXCLUDE_TAGS {
+                if mode == ValidationMode::Strict {
+                    return Err(AppError::InvalidInput(format!(
+                        "At most {MAX_EXCLUDE_TAGS} unique tags can be hidden from Primary across enabled virtual categories"
+                    )));
+                }
                 hide_from_primary = false;
                 issues += 1;
             } else {
@@ -396,7 +367,9 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
         let color = if ALLOWED_VIRTUAL_CATEGORY_COLORS.contains(&color_lower.as_str()) {
             color_lower
         } else {
-            issues += 1;
+            if mode == ValidationMode::Lenient {
+                issues += 1;
+            }
             "cyan".to_string()
         };
 
@@ -412,7 +385,23 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
         });
     }
 
-    (clean_list, issues)
+    Ok((clean_list, issues))
+}
+
+/// Pure planner: validate and normalize a list of virtual categories before persistence.
+pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<VirtualCategory>> {
+    process_virtual_categories(raw, ValidationMode::Strict).map(|(list, _)| list)
+}
+
+/// Pure sanitizer for stored virtual categories read from SQLite.
+///
+/// Unlike [`validate_virtual_categories`] (which rejects invalid input at save
+/// time), reading stored data from disk or a restored backup drops invalid
+/// entries/tags and clears `hide_from_primary` on excess categories if the
+/// exclusion cap would be exceeded — returning `(sanitized, issues_repaired)` so
+/// the caller can log a warning without locking the user out of their inbox.
+pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<VirtualCategory>, usize) {
+    process_virtual_categories(&raw, ValidationMode::Lenient).unwrap_or_else(|_| (Vec::new(), raw.len()))
 }
 
 /// Load the user's virtual categories, returning the built-in defaults when none have been saved yet.

@@ -10,6 +10,7 @@ import {
   resolveActiveInboxTab,
   resolveVisibleProviderCategories,
   serializeInboxTabKey,
+  shouldRefetchOnClassificationComplete,
   toggleTagCriterion,
   VIRTUAL_CATEGORY_PRESETS,
   virtualCategoriesForScope,
@@ -337,5 +338,33 @@ describe('virtualCategoriesForScope', () => {
         scopedExcludes: [{ accountIds: ['acc-1'], tags: onlyAcc1Shown.tags }],
       },
     });
+  });
+});
+
+describe('shouldRefetchOnClassificationComplete', () => {
+  const virtualFilter = buildInboxQueryFilter({ kind: 'virtual', id: newsletters.id }, [newsletters], []);
+  const primaryHiddenFilter = buildInboxQueryFilter({ kind: 'category', category: 'primary' }, [newsletters], []);
+  const allUnfiltered = buildInboxQueryFilter({ kind: 'all' }, [newsletters], []);
+  const allWithChip = buildInboxQueryFilter({ kind: 'all' }, [newsletters], [tag('intent', 'bug')]);
+
+  it('refetches only on completed non-empty batches when viewing a tag-filtered inbox', () => {
+    expect(shouldRefetchOnClassificationComplete('inbox', virtualFilter, { status: 'complete', total: 5 })).toBe(true);
+    expect(shouldRefetchOnClassificationComplete('inbox', primaryHiddenFilter, { status: 'complete', total: 5 })).toBe(
+      true,
+    );
+    expect(shouldRefetchOnClassificationComplete('inbox', allWithChip, { status: 'complete', total: 1 })).toBe(true);
+  });
+
+  it('skips refetching on unfiltered tabs, non-inbox views, in-progress events, or empty batches', () => {
+    expect(shouldRefetchOnClassificationComplete('inbox', allUnfiltered, { status: 'complete', total: 5 })).toBe(false);
+    expect(shouldRefetchOnClassificationComplete('sent', virtualFilter, { status: 'complete', total: 5 })).toBe(false);
+    expect(shouldRefetchOnClassificationComplete('archive', virtualFilter, { status: 'complete', total: 5 })).toBe(
+      false,
+    );
+    expect(shouldRefetchOnClassificationComplete('inbox', virtualFilter, { status: 'classifying', total: 5 })).toBe(
+      false,
+    );
+    expect(shouldRefetchOnClassificationComplete('inbox', virtualFilter, { status: 'complete', total: 0 })).toBe(false);
+    expect(shouldRefetchOnClassificationComplete('inbox', null, { status: 'complete', total: 5 })).toBe(false);
   });
 });

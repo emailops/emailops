@@ -277,66 +277,84 @@ describe('VirtualCategoriesModal', () => {
     expect(saved[1].showInAllAccounts).toBe(false);
   });
 
-  it('autocompletes company tags when Company type is selected and supports keyboard/click selection', async () => {
-    vi.mocked(api.autocompleteTagValues).mockResolvedValue(['github', 'gitlab', 'mygithub']);
+  it('autocompletes company tags with debounce when Company type is selected and supports keyboard/click selection', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.autocompleteTagValues).mockResolvedValue(['github', 'gitlab', 'mygithub']);
 
-    await act(async () => {
-      root.render(<VirtualCategoriesModal open onClose={vi.fn()} tagSuggestions={[]} />);
-    });
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="vc-new-btn"]')?.click();
-    });
+      await act(async () => {
+        root.render(<VirtualCategoriesModal open onClose={vi.fn()} tagSuggestions={[]} />);
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="vc-new-btn"]')?.click();
+      });
 
-    // Pick Company in the tag type Select (native <select> on macOS).
-    const typeSelect = container.querySelector<HTMLSelectElement>('[data-testid="vc-tag-type-select"]');
-    expect(typeSelect).not.toBeNull();
-    await act(async () => {
-      if (typeSelect) {
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
-        setter?.call(typeSelect, 'company');
-        typeSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-    });
+      // Pick Company in the tag type Select (native <select> on macOS).
+      const typeSelect = container.querySelector<HTMLSelectElement>('[data-testid="vc-tag-type-select"]');
+      expect(typeSelect).not.toBeNull();
+      await act(async () => {
+        if (typeSelect) {
+          const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+          setter?.call(typeSelect, 'company');
+          typeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
 
-    const tagInput = container.querySelector<HTMLInputElement>('[data-testid="vc-tag-value-input"]');
-    expect(tagInput?.placeholder).toBe('inbox:virtualCategories.companyValuePlaceholder');
+      const tagInput = container.querySelector<HTMLInputElement>('[data-testid="vc-tag-value-input"]');
+      expect(tagInput?.placeholder).toBe('inbox:virtualCategories.companyValuePlaceholder');
 
-    // Type "git" -> queries backend and renders autocomplete listbox portal.
-    await act(async () => {
-      tagInput?.focus();
-      if (tagInput) setInputValue(tagInput, 'git');
-    });
+      // Rapid keystrokes coalesce into a single debounced backend call.
+      await act(async () => {
+        tagInput?.focus();
+        if (tagInput) setInputValue(tagInput, 'g');
+      });
+      await act(async () => {
+        if (tagInput) setInputValue(tagInput, 'gi');
+      });
+      await act(async () => {
+        if (tagInput) setInputValue(tagInput, 'git');
+      });
+      expect(api.autocompleteTagValues).not.toHaveBeenCalled();
 
-    expect(api.autocompleteTagValues).toHaveBeenCalledWith('company', 'git', [], 12);
-    const listbox = document.querySelector('[data-testid="vc-company-autocomplete"]');
-    expect(listbox).not.toBeNull();
-    expect(document.querySelector('[data-testid="vc-company-option-github"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid="vc-company-option-gitlab"]')).not.toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(160);
+      });
 
-    // ArrowDown -> highlights second item ("gitlab") -> Enter picks it and closes dropdown.
-    await act(async () => {
-      tagInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
-    });
-    await act(async () => {
-      tagInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
+      expect(api.autocompleteTagValues).toHaveBeenCalledTimes(1);
+      expect(api.autocompleteTagValues).toHaveBeenCalledWith('company', 'git', [], 12);
+      const listbox = document.querySelector('[data-testid="vc-company-autocomplete"]');
+      expect(listbox).not.toBeNull();
+      expect(document.querySelector('[data-testid="vc-company-option-github"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="vc-company-option-gitlab"]')).not.toBeNull();
 
-    expect(container.querySelector('[data-testid="vc-selected-tags"]')?.textContent).toContain('gitlab');
-    expect(document.querySelector('[data-testid="vc-company-autocomplete"]')).toBeNull();
+      // ArrowDown -> highlights second item ("gitlab") -> Enter picks it and closes dropdown.
+      await act(async () => {
+        tagInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      });
+      await act(async () => {
+        tagInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      });
 
-    // Typing again excludes already-selected "gitlab" from the autocomplete options.
-    await act(async () => {
-      if (tagInput) setInputValue(tagInput, 'git');
-    });
-    expect(document.querySelector('[data-testid="vc-company-option-gitlab"]')).toBeNull();
-    expect(document.querySelector('[data-testid="vc-company-option-github"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="vc-selected-tags"]')?.textContent).toContain('gitlab');
+      expect(document.querySelector('[data-testid="vc-company-autocomplete"]')).toBeNull();
 
-    // MouseDown on "github" adds it cleanly.
-    await act(async () => {
-      document
-        .querySelector<HTMLButtonElement>('[data-testid="vc-company-option-github"]')
-        ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-    });
-    expect(container.querySelector('[data-testid="vc-selected-tags"]')?.textContent).toContain('github');
+      // Typing again excludes already-selected "gitlab" from the autocomplete options.
+      await act(async () => {
+        if (tagInput) setInputValue(tagInput, 'git');
+        await vi.advanceTimersByTimeAsync(160);
+      });
+      expect(document.querySelector('[data-testid="vc-company-option-gitlab"]')).toBeNull();
+      expect(document.querySelector('[data-testid="vc-company-option-github"]')).not.toBeNull();
+
+      // MouseDown on "github" adds it cleanly.
+      await act(async () => {
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="vc-company-option-github"]')
+          ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      });
+      expect(container.querySelector('[data-testid="vc-selected-tags"]')?.textContent).toContain('github');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

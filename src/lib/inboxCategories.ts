@@ -255,6 +255,23 @@ export interface InboxQueryFilter {
 }
 
 /**
+ * Whether a completed background classification batch should trigger a silent
+ * inbox refetch: only when the user is currently looking at a tag-filtered
+ * inbox view (virtual category tab, Primary with hideFromPrimary exclusions,
+ * or checked secondary tag chips), avoiding pointless reloads on Sent,
+ * Archive, or unfiltered tabs.
+ */
+export function shouldRefetchOnClassificationComplete(
+  viewMode: string,
+  inboxQueryFilter: InboxQueryFilter | null,
+  payload: { status: string; total: number },
+): boolean {
+  if (payload.status !== 'complete' || payload.total <= 0) return false;
+  if (viewMode !== 'inbox') return false;
+  return inboxQueryFilter?.tagFilter !== null && inboxQueryFilter?.tagFilter !== undefined;
+}
+
+/**
  * Pure planner translating the active Inbox tab, enabled virtual categories,
  * and checked secondary tag chips into the backend `get_emails` filter arguments.
  */

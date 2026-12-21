@@ -142,6 +142,8 @@ export function VirtualCategoriesModal({
   }, [open, initialTags]);
 
   // Live company autocomplete against `email_tags` while Company type is active.
+  // Debounce typed queries by 150ms so rapid keystrokes coalesce into a single DB query;
+  // initial focus on an empty field fetches immediately.
   const hasDraft = Boolean(draft);
   const companyScopeKey = draft?.scopeMode === 'selected' ? draft.accountIds.join(',') : '';
   useEffect(() => {
@@ -150,18 +152,22 @@ export function VirtualCategoriesModal({
     }
     updateDropdownPos();
     const scopedIds = companyScopeKey ? companyScopeKey.split(',') : [];
-    const reqId = companyReqRef.current + 1;
-    companyReqRef.current = reqId;
-    api
-      .autocompleteTagValues('company', customTagValue, scopedIds, 12)
-      .then((results) => {
-        if (companyReqRef.current !== reqId) return;
-        setCompanySuggestions(results);
-        setCompanySelectedIndex(0);
-      })
-      .catch(() => {
-        if (companyReqRef.current === reqId) setCompanySuggestions([]);
-      });
+    const delayMs = customTagValue.trim().length > 0 ? 150 : 0;
+    const timer = window.setTimeout(() => {
+      const reqId = companyReqRef.current + 1;
+      companyReqRef.current = reqId;
+      api
+        .autocompleteTagValues('company', customTagValue, scopedIds, 12)
+        .then((results) => {
+          if (companyReqRef.current !== reqId) return;
+          setCompanySuggestions(results);
+          setCompanySelectedIndex(0);
+        })
+        .catch(() => {
+          if (companyReqRef.current === reqId) setCompanySuggestions([]);
+        });
+    }, delayMs);
+    return () => window.clearTimeout(timer);
   }, [open, hasDraft, selectedTagType, companyDropdownOpen, customTagValue, companyScopeKey, updateDropdownPos]);
 
   // Keep autocomplete popover anchored if the modal body scrolls or window resizes.

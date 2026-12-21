@@ -78,6 +78,7 @@ import {
   buildInboxQueryFilter,
   resolveActiveInboxTab,
   resolveVisibleProviderCategories,
+  shouldRefetchOnClassificationComplete,
   virtualCategoriesForScope,
 } from '@/lib/inboxCategories';
 import { mailboxTitle } from '@/lib/mailboxTitle';
@@ -635,6 +636,10 @@ function AppInner() {
   refetchEmailsRef.current = refetchEmails;
   const silentRefetchEmailsRef = useRef(silentRefetchEmails);
   silentRefetchEmailsRef.current = silentRefetchEmails;
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  const inboxQueryFilterRef = useRef(inboxQueryFilter);
+  inboxQueryFilterRef.current = inboxQueryFilter;
   // Sync batches arrive back to back — from every account at once in the
   // All-accounts view — and each refetch re-runs the list and count queries.
   const [syncBatchRefetch] = useState(() =>
@@ -1215,7 +1220,7 @@ function AppInner() {
     // hideFromPrimary, secondary tag chips) once a classification/reclassify batch completes.
     unlisteners.push(
       listen<{ status: string; total: number }>('classification-progress', (event) => {
-        if (event.payload.status === 'complete' && event.payload.total > 0) {
+        if (shouldRefetchOnClassificationComplete(viewModeRef.current, inboxQueryFilterRef.current, event.payload)) {
           silentRefetchEmailsRef.current();
         }
       }),

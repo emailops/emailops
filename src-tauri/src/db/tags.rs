@@ -169,12 +169,18 @@ impl Database {
         Ok(values)
     }
 
-    /// Autocomplete tag values (e.g. `company`) matching `prefix` (case-insensitive substring,
-    /// prefix matches ranked ahead of mid-string matches, then by frequency and alphabetically).
+    /// Autocomplete tag values (e.g. `company`) matching `prefix` (full Unicode
+    /// case-insensitive substring, prefix matches ranked ahead of mid-string
+    /// matches, then by frequency and alphabetically).
     ///
-    /// Scoped to enabled accounts, optionally intersected with `account_ids`, excluding deleted,
-    /// spam, and trash emails. Drives from `email_tags` via `idx_email_tags_type_value` +
-    /// `CROSS JOIN emails e` so SQLite never scans `emails` first.
+    /// Scoped to enabled accounts, optionally intersected with `account_ids`,
+    /// excluding deleted, spam, and trash emails.
+    ///
+    /// When `prefix` is non-empty, candidate values are first narrowed via the
+    /// covering index `idx_email_tags_type_value` (`distinct_tag_values`) and
+    /// Unicode-folded in Rust so non-ASCII letters (`Ñ`/`ñ`, `É`/`é`, …) match
+    /// regardless of SQLite's ASCII-only `LOWER()`, then counted via exact
+    /// indexed seeks on `idx_email_tags_type_value` + `CROSS JOIN emails`.
     pub fn autocomplete_tag_values(
         &self,
         tag_type: &str,
@@ -183,10 +189,6 @@ impl Database {
         limit: i32,
     ) -> Result<Vec<String>> {
         let query = prefix.trim().to_lowercase();
-        let escape_like = |s: &str| s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        let escaped = escape_like(&query);
-        let contains_pattern = format!("%{escaped}%");
-        let prefix_pattern = format!("{escaped}%");
 
         // Company tags store TLD-stripped stems (`acme.vc` -> `acme`) for corporate domains and
         // full addresses for personal providers (`alice@gmail.com`). If a user types a domain or
@@ -206,63 +208,131 @@ impl Database {
             None
         };
 
-        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = vec![
-            Box::new(tag_type.to_string()),
-            Box::new(query),
-            Box::new(contains_pattern),
-            Box::new(prefix_pattern),
-            Box::new(limit),
-        ];
+        let mut merged: std::collections::HashMap<String, (String, i64)> = std::collections::HashMap::new();
 
-        let (alt_match_clause, alt_prefix_clause) = if let Some(stem) = alt_stem {
-            let esc_stem = escape_like(&stem);
-            let p_alt_contains = params_vec.len() + 1;
-            let p_alt_prefix = params_vec.len() + 2;
-            params_vec.push(Box::new(format!("%{esc_stem}%")));
-            params_vec.push(Box::new(format!("{esc_stem}%")));
-            (
-                format!(" OR LOWER(t.tag_value) LIKE ?{p_alt_contains} ESCAPE '\\'"),
-                format!(" OR LOWER(t.tag_value) LIKE ?{p_alt_prefix} ESCAPE '\\'"),
-            )
-        } else {
-            (String::new(), String::new())
-        };
-
-        let account_filter = if account_ids.is_empty() {
-            String::new()
-        } else {
-            let start = params_vec.len() + 1;
-            let placeholders: Vec<String> = (start..start + account_ids.len()).map(|i| format!("?{i}")).collect();
-            for id in account_ids {
-                params_vec.push(Box::new(id.clone()));
+        if query.is_empty() {
+            let conn = self.reader();
+            let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(tag_type.to_string())];
+            let account_filter = if account_ids.is_empty() {
+                String::new()
+            } else {
+                let start = params_vec.len() + 1;
+                let placeholders: Vec<String> = (start..start + account_ids.len()).map(|i| format!("?{i}")).collect();
+                for id in account_ids {
+                    params_vec.push(Box::new(id.clone()));
+                }
+                format!(" AND e.account_id IN ({})", placeholders.join(", "))
+            };
+            let sql = format!(
+                "SELECT t.tag_value, COUNT(*) AS cnt
+                 FROM email_tags t INDEXED BY idx_email_tags_type_value
+                 CROSS JOIN emails e ON e.id = t.email_id
+                 WHERE t.tag_type = ?1
+                   AND e.is_deleted = 0
+                   AND e.mailbox NOT IN ('spam', 'trash')
+                   AND e.account_id IN (SELECT id FROM accounts WHERE enabled = 1){account_filter}
+                 GROUP BY t.tag_value"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+            let rows = stmt.query_map(refs.as_slice(), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (val, cnt) = row?;
+                let key = val.to_lowercase();
+                merged
+                    .entry(key)
+                    .and_modify(|(_, total)| *total += cnt)
+                    .or_insert((val, cnt));
             }
-            format!(" AND e.account_id IN ({})", placeholders.join(", "))
-        };
+        } else {
+            // Query distinct values before acquiring `self.reader()` below: on an
+            // in-memory SQLite DB both share the same non-reentrant connection mutex.
+            let candidates: Vec<String> = self
+                .distinct_tag_values(tag_type)?
+                .into_iter()
+                .filter(|v| {
+                    let lower = v.to_lowercase();
+                    lower.contains(&query) || alt_stem.as_deref().is_some_and(|s| lower.contains(s))
+                })
+                .collect();
+            if candidates.is_empty() {
+                return Ok(Vec::new());
+            }
 
-        let sql = format!(
-            "SELECT t.tag_value
-             FROM email_tags t INDEXED BY idx_email_tags_type_value
-             CROSS JOIN emails e ON e.id = t.email_id
-             WHERE t.tag_type = ?1
-               AND (?2 = '' OR LOWER(t.tag_value) LIKE ?3 ESCAPE '\\'{alt_match_clause})
-               AND e.is_deleted = 0
-               AND e.mailbox NOT IN ('spam', 'trash')
-               AND e.account_id IN (SELECT id FROM accounts WHERE enabled = 1){account_filter}
-             GROUP BY t.tag_value COLLATE NOCASE
-             ORDER BY
-               CASE WHEN ?2 != '' AND (LOWER(t.tag_value) LIKE ?4 ESCAPE '\\'{alt_prefix_clause}) THEN 0 ELSE 1 END,
-               COUNT(*) DESC,
-               t.tag_value COLLATE NOCASE ASC
-             LIMIT ?5"
-        );
+            let conn = self.reader();
+            // Chunk candidate IN-lists to stay well below SQLITE_MAX_VARIABLE_NUMBER (999).
+            let chunk_size = 500usize.saturating_sub(account_ids.len()).max(1);
+            for chunk in candidates.chunks(chunk_size) {
+                let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(tag_type.to_string())];
+                let val_start = params_vec.len() + 1;
+                let val_placeholders: Vec<String> =
+                    (val_start..val_start + chunk.len()).map(|i| format!("?{i}")).collect();
+                for v in chunk {
+                    params_vec.push(Box::new(v.clone()));
+                }
+                let account_filter = if account_ids.is_empty() {
+                    String::new()
+                } else {
+                    let acct_start = params_vec.len() + 1;
+                    let acct_placeholders: Vec<String> = (acct_start..acct_start + account_ids.len())
+                        .map(|i| format!("?{i}"))
+                        .collect();
+                    for id in account_ids {
+                        params_vec.push(Box::new(id.clone()));
+                    }
+                    format!(" AND e.account_id IN ({})", acct_placeholders.join(", "))
+                };
 
-        let conn = self.reader();
-        let mut stmt = conn.prepare(&sql)?;
-        let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
-        let values = stmt
-            .query_map(refs.as_slice(), |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(values)
+                let sql = format!(
+                    "SELECT t.tag_value, COUNT(*) AS cnt
+                     FROM email_tags t INDEXED BY idx_email_tags_type_value
+                     CROSS JOIN emails e ON e.id = t.email_id
+                     WHERE t.tag_type = ?1
+                       AND t.tag_value IN ({})
+                       AND e.is_deleted = 0
+                       AND e.mailbox NOT IN ('spam', 'trash')
+                       AND e.account_id IN (SELECT id FROM accounts WHERE enabled = 1){account_filter}
+                     GROUP BY t.tag_value",
+                    val_placeholders.join(", ")
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+                let rows = stmt.query_map(refs.as_slice(), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?;
+                for row in rows {
+                    let (val, cnt) = row?;
+                    let key = val.to_lowercase();
+                    merged
+                        .entry(key)
+                        .and_modify(|(_, total)| *total += cnt)
+                        .or_insert((val, cnt));
+                }
+            }
+        }
+
+        let mut ranked: Vec<(String, String, i64)> = merged
+            .into_iter()
+            .map(|(lower, (display, cnt))| (lower, display, cnt))
+            .collect();
+        ranked.sort_by(|(a_low, _, a_cnt), (b_low, _, b_cnt)| {
+            let a_prefix = !query.is_empty()
+                && (a_low.starts_with(&query) || alt_stem.as_deref().is_some_and(|s| a_low.starts_with(s)));
+            let b_prefix = !query.is_empty()
+                && (b_low.starts_with(&query) || alt_stem.as_deref().is_some_and(|s| b_low.starts_with(s)));
+            b_prefix
+                .cmp(&a_prefix)
+                .then_with(|| b_cnt.cmp(a_cnt))
+                .then_with(|| a_low.cmp(b_low))
+        });
+
+        Ok(ranked
+            .into_iter()
+            .take(limit.max(0) as usize)
+            .map(|(_, display, _)| display)
+            .collect())
     }
 
     /// Get tags for multiple emails as a flat list (batch load for email lists).
@@ -1160,6 +1230,18 @@ mod tests {
         assert_eq!(
             db.autocomplete_tag_values("company", "dev@gitlab.io", &[], 10).unwrap(),
             vec!["gitlab"]
+        );
+
+        // Full Unicode case-folding (SQLite's LOWER() is ASCII-only, so `Ñ` vs `ñ` must still match).
+        insert_email(&db, "a5", "acc1", "t8", 800);
+        tag_email(&db, "a5", "company", "Ñandú");
+        assert_eq!(
+            db.autocomplete_tag_values("company", "ñand", &[], 10).unwrap(),
+            vec!["Ñandú"]
+        );
+        assert_eq!(
+            db.autocomplete_tag_values("company", "ÑAND", &[], 10).unwrap(),
+            vec!["Ñandú"]
         );
     }
 }
