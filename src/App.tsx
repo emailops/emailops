@@ -1211,6 +1211,16 @@ function AppInner() {
       }),
     );
 
+    // Refresh tag-filtered inbox views (virtual categories, Primary with
+    // hideFromPrimary, secondary tag chips) once a classification/reclassify batch completes.
+    unlisteners.push(
+      listen<{ status: string; total: number }>('classification-progress', (event) => {
+        if (event.payload.status === 'complete' && event.payload.total > 0) {
+          silentRefetchEmailsRef.current();
+        }
+      }),
+    );
+
     // Chat streaming — tokens and source citations from the backend chat service.
     // Coalesce rapid token deltas to at most one store update per animation
     // frame; done/error/replace events flush synchronously in exact order.
