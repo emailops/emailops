@@ -137,8 +137,17 @@ export function SettingsDialog({
     visibleTabs.some((t) => t.id === initialTab) ? initialTab : 'appearance',
   );
 
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(activeAccountId);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(
+    () => classificationPrefill?.accountId ?? activeAccountId,
+  );
   const [pendingAccountId, setPendingAccountId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (classificationPrefill?.accountId) {
+      setSelectedAccountId(classificationPrefill.accountId);
+      setPendingAccountId(null);
+    }
+  }, [classificationPrefill?.accountId]);
 
   // Escape closes, like every dialog built on the shared Modal: only when
   // nothing is open on top of it (a password or confirmation dialog). On the

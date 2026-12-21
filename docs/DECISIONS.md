@@ -5618,3 +5618,41 @@ only runs when the earlier messages are already visible in the same thread view.
   iframe.
 - *Splitting the quoted block into a second iframe*: breaks `<style>` scoping, doubles iframe
   overhead, and splits in-thread `Cmd+F` search highlighting across frames.
+
+## 2026-12-19 — Inbox virtual categories (split-inbox tabs) + collapsible secondary tag-chip filter
+
+**Decision:** Enhance the Inbox category strip with two complementary mechanisms backed by SQL
+thread-level filtering (`Database::get_emails_filtered`): (1) **Virtual categories** — user-defined
+OR-groups of classified tags (`priority`, `intent`, `topic`, `company`) rendered as top-level tabs
+alongside provider categories, with a per-tab **"Hide from Primary"** option (default ON) that
+splits matching threads out of `Primary` while `All` still shows everything; ships pre-populated
+with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a `Primary` tab for
+IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; each
+virtual category can target **All accounts** (`accountIds: []`) or one/more specific accounts —
+account-scoped virtual categories appear only inside their selected accounts unless
+`showInAllAccounts` is enabled (default ON), in which case they also appear in the unified
+**All accounts** view with a top banner naming the accounts they apply to, SQL-scoping their tab
+and `hideFromPrimary` exclusions (`accountIds` / `scopedExcludes`) strictly to those accounts; and
+(2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
+active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
+one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from
+legacy `inbox_categories` when `inbox_active_tab` is absent): users on the default **All** view,
+multi-category selections, or IMAP stay on **All** with no mail hidden on upgrade, while users who
+previously picked only **Primary** stay on **Primary** with `intent=newsletter` split into the
+adjacent **Newsletters** tab (which can be toggled off or set view-only in one click). Sidebar
+Smart Filters remain untouched as global search across Inbox, Archive, Sent, and folders. Virtual
+categories are persisted via validated backend commands in `user_preferences` (`virtual_categories`)
+without a schema migration.
+**Context:** Inbox noise (such as newsletters landing in Primary) could not be separated without
+clicking sidebar filters that hijacked the search box, disabled category tabs, pulled in Archive/Sent,
+and only supported `AND`. Pushing category and tag predicates into SQL (driving `include_groups`
+from `idx_email_tags_type_value` via a `UNION` CTE with `COLLATE NOCASE` — matching `list_threads`
+and `exclude_tags` so virtual tabs and Primary exclusions always agree on mixed-case tags — and
+requesting `limit + 1` to avoid a separate `COUNT(*)`) keeps pagination accurate without adding a
+schema migration.
+**Rejected:** Tag-chip bar only (does not calm Primary by default without manual clicks); virtual
+categories only (lacks quick ad-hoc slicing inside a category); switching the default tab from All
+to Primary on upgrade (silently hides other categories and newsletters for existing users); removing
+tag groups from the sidebar Smart Filters (sidebar filters still serve cross-mailbox search including
+Archive/Sent); client-side tag filtering over loaded pages (rare tags would appear empty until
+scrolling through hundreds of messages).

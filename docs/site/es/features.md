@@ -166,6 +166,25 @@ correo enviado y las carpetas, solo los mensajes sin leer — en todas las vista
 inteligente y mientras buscas. Una conversación que abres sigue en la lista
 hasta que esta se recarga, y la elección dura hasta que cierras EmailOps.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Categorías virtuales** añade pestañas personalizadas junto a la barra de categorías de la
+bandeja de entrada; cada una agrupa conversaciones en las que algún mensaje tenga al menos una
+etiqueta de su grupo (`priority`, `intent`, `topic` o `company`, con autocompletado de empresas).
+**Newsletters** viene incluida por defecto y **Ocultar hilos coincidentes de Principal** saca
+las conversaciones coincidentes de **Principal** mientras **Todos** sigue mostrando todo; las
+cuentas IMAP obtienen una pestaña **Principal** cuando hay alguna categoría virtual activa. Cada
+categoría virtual puede aplicarse a **Todas las cuentas** o a **Cuentas seleccionadas**, y
+**Mostrar también en Todas las cuentas** (activada por defecto) la mantiene visible en la vista
+unificada filtrando solo esas cuentas y mostrando una banda superior que las indica. Cada
+pestaña de categoría y categoría virtual muestra su contador de conversaciones sin leer, con
+tope en `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+Una barra plegable de etiquetas debajo de las pestañas permite marcar chips para acotar la
+pestaña activa sobre la marcha — coincidiendo con cualquiera de las etiquetas marcadas del mismo
+tipo y combinando los distintos tipos entre sí —, y **Guardar como pestaña** convierte los chips
+marcados en una categoría virtual permanente.
+
 ## Posponer {#snooze}
 
 <!-- claim:feat-snooze-1 -->

@@ -156,6 +156,23 @@ and folders, only the unread messages — in every view, with a smart filter on 
 search. A conversation you open stays in the list until the list reloads, and the
 choice lasts until you quit EmailOps.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Virtual categories** add custom tabs alongside the inbox category strip, each matching
+conversations where any message carries at least one tag in its group (`priority`, `intent`,
+`topic` or `company`, with company autocomplete). **Newsletters** is included by default, and
+**Hide matching threads from Primary** splits matching conversations out of **Primary** while
+**All** still shows everything; IMAP accounts gain a **Primary** tab whenever a virtual
+category is enabled. Each virtual category can apply to **All accounts** or **Selected
+accounts**, and **Also show in All accounts** (on by default) keeps it visible in the unified
+view filtered strictly to those accounts with a banner above the list naming them. Every
+category and virtual category tab displays its unread conversation count, capped at `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+A collapsible tag-filter bar below the inbox tabs lets you check tag chips to narrow the active
+tab on the fly — matching any checked tag within the same tag type and requiring every active
+tag type together — and **Save as tab** turns the checked chips into a permanent virtual
+category.
+
 ## Snooze {#snooze}
 
 <!-- claim:feat-snooze-1 -->

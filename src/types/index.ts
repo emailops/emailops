@@ -402,6 +402,54 @@ export interface ActiveFilter {
   value: string;
 }
 
+export type TagFilterType = 'priority' | 'intent' | 'topic' | 'company';
+
+export interface TagCriterion {
+  tagType: TagFilterType;
+  tagValue: string;
+}
+
+export type VirtualCategoryColor = 'blue' | 'emerald' | 'amber' | 'purple' | 'rose' | 'cyan' | 'indigo' | 'orange';
+
+export interface VirtualCategory {
+  id: string;
+  name: string;
+  tags: TagCriterion[];
+  hideFromPrimary: boolean;
+  color: VirtualCategoryColor;
+  enabled: boolean;
+  /** Account IDs this virtual category applies to. Empty (`[]`) means All accounts;
+   *  non-empty means exclusive to those accounts. */
+  accountIds: string[];
+  /** When `accountIds` is non-empty, whether this virtual category also appears in the
+   *  unified "All accounts" view (scoped to `accountIds`, with a top banner naming them).
+   *  Defaults to `true`. */
+  showInAllAccounts: boolean;
+}
+
+export interface ScopedTagExclude {
+  accountIds: string[];
+  tags: TagCriterion[];
+}
+
+export interface InboxTagFilter {
+  includeGroups: TagCriterion[][];
+  excludeTags: TagCriterion[];
+  accountIds?: string[];
+  scopedExcludes?: ScopedTagExclude[];
+}
+
+export interface InboxTabCountQuery {
+  key: string;
+  category: EmailCategory | null;
+  tagFilter: InboxTagFilter | null;
+}
+
+export type InboxTabKey =
+  | { kind: 'all' }
+  | { kind: 'category'; category: EmailCategory }
+  | { kind: 'virtual'; id: string };
+
 /** Where a page of a list with a query continues. Opaque to the UI: it comes
  *  from one page and goes back with the next. */
 export interface ThreadCursor {

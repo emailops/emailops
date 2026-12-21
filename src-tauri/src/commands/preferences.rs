@@ -2,6 +2,47 @@ use crate::{AppError, AppState};
 use tauri::{AppHandle, Emitter, State};
 
 #[tauri::command]
+pub async fn get_virtual_categories(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::models::VirtualCategory>, AppError> {
+    let db = state.db.clone();
+    super::run_blocking(move || crate::services::virtual_categories::get_virtual_categories(&db)).await
+}
+
+#[tauri::command]
+pub async fn save_virtual_categories(
+    state: State<'_, AppState>,
+    categories: Vec<crate::models::VirtualCategory>,
+) -> Result<Vec<crate::models::VirtualCategory>, AppError> {
+    let db = state.db.clone();
+    super::run_blocking(move || crate::services::virtual_categories::save_virtual_categories(&db, &categories)).await
+}
+
+#[tauri::command]
+pub async fn reset_virtual_categories(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::models::VirtualCategory>, AppError> {
+    let db = state.db.clone();
+    super::run_blocking(move || crate::services::virtual_categories::reset_virtual_categories(&db)).await
+}
+
+#[tauri::command]
+pub async fn autocomplete_tag_values(
+    state: State<'_, AppState>,
+    tag_type: String,
+    prefix: String,
+    account_ids: Option<Vec<String>>,
+    limit: Option<i32>,
+) -> Result<Vec<String>, AppError> {
+    let db = state.db.clone();
+    let ids = account_ids.unwrap_or_default();
+    super::run_blocking(move || {
+        crate::services::virtual_categories::autocomplete_tag_values(&db, &tag_type, &prefix, &ids, limit)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn get_pref(state: State<'_, AppState>, key: String) -> Result<Option<String>, AppError> {
     ensure_pref_key_readable(&key)?;
     if crate::services::password::is_app_locked(&state.db)?
@@ -30,6 +71,7 @@ const WRITABLE_PREF_KEYS: &[&str] = &[
     "ui_density",
     "inbox_layout",
     "inbox_categories",
+    "inbox_active_tab",
     "layout.sidebar_width",
     "layout.list_width",
     "list_columns",
