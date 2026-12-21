@@ -643,6 +643,7 @@ function AppInner() {
   inboxQueryFilterRef.current = inboxQueryFilter;
 
   const [tabUnreadRefreshNonce, setTabUnreadRefreshNonce] = useState(0);
+  const threadActionTick = useEmailStore((s) => s.threadActionTick);
   const inboxUnreadActivityKey = useMemo(() => emails.map((e) => `${e.id}:${e.isRead ? 1 : 0}`).join(','), [emails]);
   const inboxTabUnreadCounts = useInboxTabUnreadCounts({
     accountId: queryAccountId,
@@ -652,7 +653,7 @@ function AppInner() {
     scopedVirtualCategories,
     enabled: viewMode === 'inbox' && inboxReady,
     activityKey: inboxUnreadActivityKey,
-    refreshNonce: tabUnreadRefreshNonce,
+    refreshNonce: tabUnreadRefreshNonce + threadActionTick,
   });
   // Sync batches arrive back to back — from every account at once in the
   // All-accounts view — and each refetch re-runs the list and count queries.

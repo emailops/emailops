@@ -560,6 +560,9 @@ interface EmailStore {
    */
   sentRefreshTick: number;
   bumpSentRefresh: () => void;
+  /** Monotonic counter bumped after backend thread/flag/move/snooze actions settle
+   *  so tab unread counters re-sync with SQLite even if the action outlived debounce. */
+  threadActionTick: number;
   navigateToEmail: (accountId: string, emailId: string) => Promise<void>;
   markAsRead: (accountId: string, emailId: string) => Promise<void>;
   /** What the list on screen shows, recorded by `fetchEmails` — decides
@@ -723,6 +726,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
   pendingRemovals: new Set<string>(),
   pendingMessageRemovals: new Set<string>(),
   snoozes: new Map<string, ThreadSnooze>(),
+  threadActionTick: 0,
 
   setPendingChatDraft: (draft) => set({ pendingChatDraft: draft }),
 
@@ -1259,6 +1263,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
             ? { ...t, threadEmails: t.threadEmails.map((e) => (e.id === emailId ? { ...e, isRead: true } : e)) }
             : t,
         ),
+        threadActionTick: state.threadActionTick + 1,
       }));
     } catch (error) {
       console.error('Failed to mark as read:', error);
@@ -1311,9 +1316,12 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
       failed = emailIds;
       detail = errorText(error);
     }
-    if (failed.length === 0) return;
+    if (failed.length === 0) {
+      set((state) => ({ threadActionTick: state.threadActionTick + 1 }));
+      return;
+    }
     const back = new Set(failed);
-    set((current) => restoreEmails(current, before, back));
+    set((current) => ({ ...restoreEmails(current, before, back), threadActionTick: current.threadActionTick + 1 }));
     const message = i18n.t('inbox:bulk.moveFailed', { count: back.size, detail });
     useLogStore.getState().addLog('error', 'sync', message);
     useToastStore.getState().addToast({ message });
@@ -1678,9 +1686,15 @@ async function commitThreadAction(
     failed = keys;
     detail = errorText(error);
   }
-  if (failed.size === 0) return failed;
+  if (failed.size === 0) {
+    useEmailStore.setState((state) => ({ threadActionTick: state.threadActionTick + 1 }));
+    return failed;
+  }
 
-  useEmailStore.setState((current) => restoreThreads(current, before, failed));
+  useEmailStore.setState((current) => ({
+    ...restoreThreads(current, before, failed),
+    threadActionTick: current.threadActionTick + 1,
+  }));
   const message = i18n.t(`inbox:threadActions.failed.${action}`, { count: failed.size, detail });
   useLogStore.getState().addLog('error', 'sync', message);
   useToastStore.getState().addToast({ message });
