@@ -58,10 +58,23 @@ const PreservedAttributes = Extension.create({
           'table',
           'tableRow',
           'horizontalRule',
+          'codeBlock',
+          'bold',
+          'italic',
+          'underline',
+          'strike',
+          'subscript',
+          'superscript',
+          'small',
         ],
         attributes: verbatim('style'),
       },
+      {
+        types: ['paragraph', 'heading', 'blockquote', 'bulletList', 'orderedList', 'listItem', 'table', 'tableRow'],
+        attributes: verbatim('dir'),
+      },
       { types: ['paragraph', 'heading'], attributes: verbatim('align') },
+      { types: ['horizontalRule'], attributes: verbatim('width', 'size', 'color', 'align') },
       {
         types: ['table'],
         attributes: verbatim('width', 'height', 'align', 'bgcolor', 'border', 'cellpadding', 'cellspacing'),
@@ -639,12 +652,7 @@ function applyLocalImageAttrs(img: HTMLImageElement, node: ProseMirrorNode): voi
   for (const [prop, val] of styleEntries) {
     img.style.setProperty(prop, val);
   }
-  const hasExplicitHeight = img.hasAttribute('height') || styleEntries.some(([prop]) => prop === 'height');
-  const hasExplicitWidth = img.hasAttribute('width') || styleEntries.some(([prop]) => prop === 'width');
-  img.className =
-    hasExplicitHeight && !hasExplicitWidth
-      ? 'inline-block align-middle max-w-full my-0'
-      : 'inline-block align-middle max-w-full h-auto my-0';
+  img.className = 'inline-block align-middle max-w-full h-auto my-0';
 }
 
 function applyRemotePlaceholderAttrs(placeholder: HTMLSpanElement, node: ProseMirrorNode): void {
@@ -719,7 +727,7 @@ export const composeEditorExtensions: Extensions = [
     addAttributes() {
       return {
         ...this.parent?.(),
-        ...verbatim('width', 'height', 'style'),
+        ...verbatim('width', 'height', 'style', 'border', 'align'),
       };
     },
     addNodeView() {

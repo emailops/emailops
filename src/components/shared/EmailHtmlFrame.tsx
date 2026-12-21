@@ -312,8 +312,7 @@ export const FRAME_BASE_CSS = `
     word-wrap: break-word;
     overflow-wrap: anywhere;
   }
-  img { max-width: 100%; }
-  img:not([height]), img[width] { height: auto; }
+  img { max-width: 100%; height: auto; }
   a { color: #2563eb; text-decoration: underline; cursor: pointer; }
   table { max-width: 100%; }
   blockquote {

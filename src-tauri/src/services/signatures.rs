@@ -277,6 +277,28 @@ pub fn extract_remote_image_urls(sanitized_html: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Pure: true when `sanitized_html` contains `<img src="cid:...">`, which has
+/// no accompanying MIME part in a standalone saved signature.
+fn has_cid_img_element(sanitized_html: &str) -> bool {
+    let found = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sink = std::sync::Arc::clone(&found);
+    ammonia::Builder::empty()
+        .add_tags(["img"])
+        .add_tag_attributes("img", ["src"])
+        .add_url_schemes(["cid"])
+        .attribute_filter(move |element, attribute, value| {
+            if element == "img"
+                && attribute == "src"
+                && value.trim().get(..4).is_some_and(|p| p.eq_ignore_ascii_case("cid:"))
+            {
+                sink.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            Some(std::borrow::Cow::Borrowed(value))
+        })
+        .clean(sanitized_html);
+    found.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Pure: inspect candidate signature HTML without saving it. Reuses the exact
 /// size cap, outgoing sanitizer, and embedded-image validator of
 /// [`save_signature`].
@@ -293,6 +315,8 @@ pub fn inspect_signature_html(html: &str) -> SignatureInspection {
             stripped_tags: Vec::new(),
             stripped_attributes: Vec::new(),
             stripped_styles: Vec::new(),
+            stripped_urls: Vec::new(),
+            unresolved_cid_images: false,
             remote_image_urls: Vec::new(),
             image_issue: None,
         };
@@ -303,6 +327,7 @@ pub fn inspect_signature_html(html: &str) -> SignatureInspection {
     let sanitized_html = finalize_sanitized_signature(report.html);
     let emptied_by_sanitizer = !trimmed.is_empty() && sanitized_html.is_empty();
     let remote_image_urls = extract_remote_image_urls(&sanitized_html);
+    let unresolved_cid_images = has_cid_img_element(&sanitized_html);
     let image_issue = signature_image_problem(&sanitized_html).map(|problem| problem.to_issue());
 
     SignatureInspection {
@@ -314,6 +339,8 @@ pub fn inspect_signature_html(html: &str) -> SignatureInspection {
         stripped_tags: report.stripped_tags,
         stripped_attributes: report.stripped_attributes,
         stripped_styles: report.stripped_styles,
+        stripped_urls: report.stripped_urls,
+        unresolved_cid_images,
         remote_image_urls,
         image_issue,
     }
@@ -893,5 +920,15 @@ mod tests {
         }
         .to_string();
         assert!(msg.contains("201 KB"), "{msg}");
+    }
+
+    #[test]
+    fn inspect_warns_about_unresolved_cid_images_and_stripped_relative_img_src() {
+        let cid = inspect_signature_html(r#"<p><img src="cid:logo" alt="Logo"></p>"#);
+        assert!(cid.unresolved_cid_images);
+
+        let rel = inspect_signature_html(r#"<p><img src="logo.png" alt="Logo"></p>"#);
+        assert!(!rel.unresolved_cid_images);
+        assert!(rel.stripped_urls.contains(&"src".to_string()), "{rel:?}");
     }
 }

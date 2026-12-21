@@ -23,8 +23,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Indent in the editor.** The compose and reply toolbars have Increase and
   Decrease indent buttons (⌘] / ⌘[, Ctrl+] / Ctrl+[ elsewhere): a paragraph
   moves one step from the margin, and a list item nests under the one above.
+- **HTML signature editor and preview.** **Settings → Signatures** now lets you
+  switch between **Visual** and **HTML** source views, preview the cleaned
+  signature before saving, and see upfront notices for stripped tags, styles,
+  unsafe or relative URLs, unresolved `cid:` images, and remote images (blocked
+  in the preview by default with a per-session button to load them). **Add
+  image** inserts inline `<img>` markup with explicit dimensions at the cursor
+  in HTML mode.
 
 ### Fixed
+
+- **Pasted HTML signatures dropped hyperlinks on images.** Images in the shared
+  compose and signature editor are now inline nodes that keep surrounding links,
+  explicit dimensions, alternative text, inline styles, and side-by-side table
+  layout through paste, save, compose insertion, and plain-text fallback. You
+  can also edit or remove an image's link from the toolbar when the image is
+  selected.
 
 - **A Lens column filter could show an email a newer one had replaced.** With
   a unique key, the table keeps the most recent email of each value, but a

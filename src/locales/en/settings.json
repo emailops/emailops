@@ -834,6 +834,8 @@
       "strippedTags": "Tags: {{items}}",
       "strippedAttributes": "Attributes: {{items}}",
       "strippedStyles": "Styles: {{items}}",
+      "strippedUrls": "Unsafe or relative URLs ({{items}}): use full https://, http://, mailto:, or tel: links, or embed images with \"Add image\".",
+      "unresolvedCidImages": "This signature references cid: images that are not attached to a saved signature. Use \"Add image\" to embed logos directly.",
       "composerNormalized": "Some container styles or table section attributes are simplified when edited visually or inserted into a message; the preview shows what recipients will receive."
     },
     "importGmail": "Import from Gmail",

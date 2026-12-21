@@ -5556,25 +5556,32 @@ shared Tiptap schema and outgoing sanitizer so HTML signatures round-trip betwee
 HTML source mode, and composers:
 - **Inline linked images (`composeEditorExtensions.ts`, `RichTextEditor.tsx`, `composeHtml.ts`):**
   switch `Image` to `inline: true` with `HTMLAttributes: {}` and verbatim `width`, `height`,
-  `style` so `Link` marks survive around `<img>` (`<a href="..."><img ...></a>`) and multiple
-  icons sit side by side; preserve `style` on `Link` and `horizontalRule`; handle `NodeSelection`
-  on `image` in the link popover without `extendMarkRange`; keep `isLocalInline` raster-only
-  (excluding SVG) with filtered live `NodeView` styles; serialize editor HTML and tables over an
-  inert document (`createHTMLDocument('')`) so WebKit never triggers remote image fetches; walk
-  anchor children in `htmlToPlainText` so linked images keep their alt text and URL.
+  `style`, `border`, `align` so `Link` marks survive around `<img>` (`<a href="..."><img ...></a>`)
+  and multiple icons sit side by side; preserve `style` on `Link`, `horizontalRule`, `codeBlock`,
+  and inline formatting marks (`bold`, `italic`, `underline`, `strike`, `sub`, `sup`, `small`),
+  plus `dir` on block/table nodes and `width`/`size`/`color`/`align` on `horizontalRule`; handle
+  `NodeSelection` on `image` in the link popover without `extendMarkRange` (normalizing emails to
+  `mailto:`, `host:port`, and `tel:`, with inline validation errors); keep `isLocalInline`
+  raster-only (excluding SVG) with filtered live `NodeView` styles; serialize editor HTML and
+  tables over an inert document (`createHTMLDocument('')`) so WebKit never triggers remote image
+  fetches; walk anchor children in `htmlToPlainText` while keeping leading/trailing spaces so
+  linked images keep their alt text and URL.
 - **Backend inspection (`html_sanitizer.rs`, `signatures.rs`, `inspect_signature_html`):** add
   safe signature CSS properties (`border-radius`, `min-width`, `min-height`, `max-height`,
-  `text-transform`, and `display` restricted to `block | inline | inline-block | table |
-  table-row | table-cell` — never `none`), enforce `UrlRelative::Deny`, and expose a read-only
-  `inspect_signature_html` command sharing the exact sanitizer, 512 KB cap, and embedded-image
-  checks of `save_signature`.
+  `text-transform`, and `display` restricted to layout values `block | inline | inline-block |
+  table | table-row | table-cell`, excluding `display: none`), allow `tel:` links, enforce
+  `UrlRelative::Deny`, and expose a read-only `inspect_signature_html` command sharing the exact
+  sanitizer, 512 KB cap, embedded-image checks, stripped URL diagnostics, and unresolved `cid:`
+  detection of `save_signature`.
 - **Settings → Signatures (`SignaturesSettings.tsx`, `signaturePreview.ts`):** add a Visual / HTML
   mode toggle with a sandboxed light-scheme `EmailHtmlFrame` preview of the sanitized,
-  composer-normalized HTML, pre-save diagnostics, remote images blocked by default (defense in
-  depth via `neutralizeRemotePreviewImages` plus iframe CSP) with an explicit per-session preview
-  toggle reset on account switch or new remote URLs, and cursor-position `<img>` insertion in HTML
-  mode. Switching HTML → Visual feeds sanitized HTML into the Visual editor so untrusted CSS/HTML
-  never enters the main WebView DOM.
+  composer-normalized HTML, before-vs-after composer-normalization detection, pre-save
+  diagnostics, remote images blocked by default (defense in depth via
+  `neutralizeRemotePreviewImages` plus iframe CSP) with an explicit per-session preview toggle
+  reset on account switch or new remote URLs, and cursor-position `<img>` insertion in HTML mode.
+  Switching HTML → Visual awaits inspection (locking edits during the switch) and syncs both
+  `draft.html` and the Visual editor to `sanitizedHtml` so untrusted CSS/HTML never enters the
+  main WebView DOM.
 **Context:** Issues #405 (HTML source editor, preview, and feedback for signatures) and #406
 (pasting HTML signatures dropped hyperlinks from images).
 **Rejected:**
@@ -5583,5 +5590,7 @@ HTML source mode, and composers:
 - *Duplicating the outgoing allowlist in TypeScript for preview diagnostics:* drifts from Rust
   `ammonia` and embedded-image header validation.
 - *Allowing unconstrained `display` or `opacity` in `STYLE_PROPERTIES`:* applies to all outgoing
-  mail and would let `display: none` or `opacity: 0` hide content inside messages and Visual mode.
+  mail and would let `display: none` blocks from imported drafts or templates become invisible and
+  uneditable in the visual editor (while keeping standard sizing properties like `max-height` and
+  `font-size` for layout fidelity).
 

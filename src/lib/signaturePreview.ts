@@ -46,19 +46,83 @@ export function neutralizeRemotePreviewImages(html: string): string {
   return root.innerHTML;
 }
 
+const LAYOUT_ATTRIBUTES = [
+  'align',
+  'valign',
+  'width',
+  'height',
+  'bgcolor',
+  'border',
+  'cellpadding',
+  'cellspacing',
+  'colspan',
+  'rowspan',
+  'span',
+  'dir',
+  'size',
+  'color',
+] as const;
+
+function collectStyleDeclarations(root: HTMLElement): Set<string> {
+  const declarations = new Set<string>();
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>('[style]'))) {
+    for (let i = 0; i < el.style.length; i += 1) {
+      const prop = el.style[i].toLowerCase();
+      const value = el.style.getPropertyValue(prop).trim().toLowerCase();
+      if (prop && value) {
+        declarations.add(`${prop}:${value}`);
+      }
+    }
+  }
+  return declarations;
+}
+
+function collectLayoutAttributes(root: HTMLElement): Set<string> {
+  const attrs = new Set<string>();
+  for (const el of Array.from(root.querySelectorAll('*'))) {
+    // `<font color/size/face>` is converted into equivalent inline `style` by ProseMirror.
+    if (el.tagName === 'FONT') continue;
+    for (const name of LAYOUT_ATTRIBUTES) {
+      const val = el.getAttribute(name);
+      if (val !== null && val.trim() !== '') {
+        attrs.add(`${name}=${val.trim().toLowerCase()}`);
+      }
+    }
+  }
+  return attrs;
+}
+
 /**
- * Whether ProseMirror normalization (`normalizeComposeHtml`) dropped structure
- * or styling that the backend sanitizer allowed (for example a styled `<div>`
- * wrapping multiple blocks, attributes on `<thead>`/`<tbody>`/`<tfoot>`, or
- * `<h4>`–`<h6>` headings). Ignores harmless normalizations such as `<p>` inside
- * `<td>`, attribute order, or CSSOM color formatting.
+ * Compares the backend-sanitized HTML against the ProseMirror-normalized HTML
+ * to detect any real style, attribute, or structure loss when edited visually
+ * or inserted into a composer. Ignores harmless normalizations such as `<p>`
+ * wrapping in cells, attribute order, or CSSOM color formatting.
  */
 export function detectComposerNormalization(sanitizedHtml: string, normalizedHtml: string): boolean {
   if (!sanitizedHtml.trim()) return false;
   const before = parseInertBody(sanitizedHtml);
   const after = parseInertBody(normalizedHtml);
 
-  // Styled wrapper <div> around block elements loses its wrapper style in ProseMirror.
+  // Any CSS declaration present in sanitizedHtml that vanished after ProseMirror normalization.
+  const beforeStyles = collectStyleDeclarations(before);
+  const afterStyles = collectStyleDeclarations(after);
+  for (const decl of beforeStyles) {
+    if (!afterStyles.has(decl)) {
+      return true;
+    }
+  }
+
+  // Any HTML layout attribute present in sanitizedHtml that vanished after normalization.
+  const beforeAttrs = collectLayoutAttributes(before);
+  const afterAttrs = collectLayoutAttributes(after);
+  for (const attr of beforeAttrs) {
+    if (!afterAttrs.has(attr)) {
+      return true;
+    }
+  }
+
+  // Styled wrapper <div> around block elements loses its wrapper box even if a
+  // descendant happened to share the same CSS property:value pair.
   for (const div of Array.from(before.querySelectorAll('div[style]'))) {
     if (div.querySelector(BLOCK_CHILD_SELECTOR)) {
       return true;
@@ -77,11 +141,13 @@ export function detectComposerNormalization(sanitizedHtml: string, normalizedHtm
     return true;
   }
 
-  // Any structural loss of links, images, or tables.
+  // Any structural loss of links, images, tables, rules, or preformatted blocks.
   if (
     before.querySelectorAll('a[href]').length > after.querySelectorAll('a[href]').length ||
     before.querySelectorAll('img').length > after.querySelectorAll('img').length ||
-    before.querySelectorAll('table').length > after.querySelectorAll('table').length
+    before.querySelectorAll('table').length > after.querySelectorAll('table').length ||
+    before.querySelectorAll('hr').length > after.querySelectorAll('hr').length ||
+    before.querySelectorAll('pre').length > after.querySelectorAll('pre').length
   ) {
     return true;
   }

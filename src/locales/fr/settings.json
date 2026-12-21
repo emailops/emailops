@@ -834,6 +834,8 @@
       "strippedTags": "Balises : {{items}}",
       "strippedAttributes": "Attributs : {{items}}",
       "strippedStyles": "Styles : {{items}}",
+      "strippedUrls": "URL non sécurisées ou relatives ({{items}}) : utilisez des liens complets https://, http://, mailto: ou tel:, ou intégrez des images avec « Ajouter une image ».",
+      "unresolvedCidImages": "Cette signature référence des images cid: absentes d’une signature enregistrée. Utilisez « Ajouter une image » pour intégrer vos logos.",
       "composerNormalized": "Certains styles de conteneurs ou attributs de sections de tableau sont simplifiés en édition visuelle ou dans un message ; l’aperçu reflète le résultat envoyé."
     },
     "importGmail": "Importer depuis Gmail",

@@ -115,14 +115,18 @@ export function htmlToPlainText(html: string, options: PlainTextOptions = {}): s
     if (tag === 'a') {
       const href = el.getAttribute('href')?.trim() ?? '';
       // Walk children in isolation so nested <img> or <br> never mutates the
-      // outer `lines` array while keeping image alt text next to the URL.
+      // outer `lines` array while keeping image alt text next to the URL and
+      // preserving leading/trailing whitespace around inline text links.
+      const rawText = el.textContent ?? '';
       const label = htmlToPlainText(el.innerHTML)
         .replace(/\s*\n\s*/g, ' ')
         .trim();
+      const leadingSpace = label && /^\s/.test(rawText) ? ' ' : '';
+      const trailingSpace = label && /\s$/.test(rawText) ? ' ' : '';
       if (href && label && href !== label) {
-        current += `${label} (${href})`;
+        current += `${leadingSpace}${label} (${href})${trailingSpace}`;
       } else if (label) {
-        current += label;
+        current += `${leadingSpace}${label}${trailingSpace}`;
       } else if (href) {
         current += href;
       }

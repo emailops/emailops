@@ -120,6 +120,7 @@ describe('htmlToPlainText', () => {
     );
     expect(htmlToPlainText('<a href="https://example.com/d"></a>')).toBe('https://example.com/d');
     expect(htmlToPlainText('<a><img src="cid:4" alt="Only"></a>')).toBe('[image: Only]');
+    expect(htmlToPlainText('see<a href="https://example.com"> foo</a>')).toBe('see foo (https://example.com)');
   });
 
   it('flattens nested formatting cleanly', () => {

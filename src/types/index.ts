@@ -66,6 +66,8 @@ export interface SignatureInspection {
   strippedTags: string[];
   strippedAttributes: string[];
   strippedStyles: string[];
+  strippedUrls: string[];
+  unresolvedCidImages: boolean;
   remoteImageUrls: string[];
   imageIssue: SignatureImageIssue | null;
 }

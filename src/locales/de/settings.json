@@ -834,6 +834,8 @@
       "strippedTags": "Tags: {{items}}",
       "strippedAttributes": "Attribute: {{items}}",
       "strippedStyles": "Stile: {{items}}",
+      "strippedUrls": "Unsichere oder relative URLs ({{items}}): Verwenden Sie vollständige https://-, http://-, mailto:- oder tel:-Links oder betten Sie Bilder mit „Bild hinzufügen“ ein.",
+      "unresolvedCidImages": "Diese Signatur verweist auf cid:-Bilder, die nicht an eine gespeicherte Signatur angehängt sind. Verwenden Sie „Bild hinzufügen“, um Logos direkt einzubetten.",
       "composerNormalized": "Einige Container-Stile oder Tabellenabschnitts-Attribute werden bei der visuellen Bearbeitung oder beim Einfügen in eine Nachricht vereinfacht; die Vorschau zeigt das Endergebnis."
     },
     "importGmail": "Aus Gmail importieren",

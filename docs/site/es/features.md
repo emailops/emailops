@@ -229,6 +229,13 @@ Debajo de la firma, **Añadir «Enviado con EmailOps» al final de los mensajes 
 si los mensajes que envías terminan con esa línea. Viene activado y se aplica a todas las
 cuentas; los mensajes ya enviados conservan su pie.
 
+<!-- claim:feat-signatures-5 -->
+Puedes alternar entre las vistas **Visual** y **HTML** para pegar o editar código de firma
+directamente, con una **Vista previa** en vivo del resultado limpio y avisos previos por
+etiquetas, estilos, URLs inseguras o imágenes `cid:` sin adjuntar. Las imágenes conservan sus
+propios enlaces, dimensiones y disposición en tabla; las imágenes remotas quedan bloqueadas en la
+vista previa hasta que pulsas **Cargar imágenes remotas en la vista previa**.
+
 ## Filtros inteligentes
 
 <!-- claim:feat-smart-filters-1 -->

@@ -11,7 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 vi.mock('@/lib/api', () => ({ currentPlatform: () => 'macos' }));
 
 import { initI18n } from '@/i18n';
-import { RichTextEditor } from './RichTextEditor';
+import { normalizePopoverLinkUrl, RichTextEditor } from './RichTextEditor';
 
 const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
 Range.prototype.getClientRects ??= () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
@@ -146,5 +146,16 @@ describe('RichTextEditor — image links (#406)', () => {
 
     expect(latestHtml).toBe('');
     expect(getEditor().getHTML()).not.toContain('javascript:');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('https://');
+  });
+
+  it('normalizes email addresses, host:port, and tel: links while rejecting fragments and unsafe schemes', () => {
+    expect(normalizePopoverLinkUrl('ana@example.com')).toBe('mailto:ana@example.com');
+    expect(normalizePopoverLinkUrl('example.com:8080/x')).toBe('https://example.com:8080/x');
+    expect(normalizePopoverLinkUrl('localhost:3000')).toBe('http://localhost:3000');
+    expect(normalizePopoverLinkUrl('tel:+34600000000')).toBe('tel:+34600000000');
+    expect(normalizePopoverLinkUrl('https://example.com')).toBe('https://example.com');
+    expect(normalizePopoverLinkUrl('#top')).toBeNull();
+    expect(normalizePopoverLinkUrl('javascript:alert(1)')).toBeNull();
   });
 });

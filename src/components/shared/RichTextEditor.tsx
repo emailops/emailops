@@ -217,20 +217,23 @@ function selectedImageLinkAttrs(editor: Editor): Record<string, unknown> | null 
   return linkMark ? { ...linkMark.attrs } : null;
 }
 
-/** Normalize a URL entered in the link popover; reject unsafe schemes. */
-function normalizePopoverLinkUrl(raw: string): string | null {
+/** Normalize a URL entered in the link popover; return null for disallowed or relative inputs. */
+export function normalizePopoverLinkUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (trimmed === '') return '';
-  const colon = trimmed.indexOf(':');
-  if (colon !== -1) {
-    const scheme = trimmed.slice(0, colon).toLowerCase();
-    if (/^[a-z][a-z0-9+.-]*$/.test(scheme)) {
-      return scheme === 'http' || scheme === 'https' || scheme === 'mailto' ? trimmed : null;
-    }
-  }
-  // Reject protocol-relative (`//...`) or path-relative (`/foo`) URLs that the
-  // outgoing sanitizer (`UrlRelative::Deny`) would drop on send.
+  // Reject relative paths, protocol-relative URLs, and in-document fragments
+  // (`UrlRelative::Deny` strips them on save/send).
   if (trimmed.startsWith('/') || trimmed.startsWith('#') || trimmed.startsWith('?')) return null;
+  // Bare email address -> `mailto:` (must run before scheme detection).
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return `mailto:${trimmed}`;
+  // Host with explicit port (e.g. `localhost:3000`, `example.com:8080/x`) -> not a URL scheme.
+  if (/^localhost:\d+(?:[/?#]|$)/i.test(trimmed)) return `http://${trimmed}`;
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+:\d+(?:[/?#]|$)/i.test(trimmed)) return `https://${trimmed}`;
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    return scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel' ? trimmed : null;
+  }
   return `https://${trimmed}`;
 }
 
@@ -271,6 +274,7 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
   // case), so the Link button toggles an inline popover instead.
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   // When opening the link popover on an inline image `NodeSelection`, capture
   // its exact position so focusing the URL input never collapses or bleeds the
@@ -289,10 +293,12 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
 
   const closeLinkPopover = () => {
     selectedImageRangeRef.current = null;
+    setLinkError(null);
     setLinkPopoverOpen(false);
   };
 
   const openLinkPopover = () => {
+    setLinkError(null);
     const { selection } = editor.state;
     if (selection instanceof NodeSelection && selection.node.type.name === 'image') {
       selectedImageRangeRef.current = { from: selection.from, to: selection.to };
@@ -327,7 +333,10 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
 
   const applyLink = () => {
     const normalized = normalizePopoverLinkUrl(linkUrl);
-    if (normalized === null) return;
+    if (normalized === null) {
+      setLinkError(t('compose:invalidLinkUrl'));
+      return;
+    }
     if (setOrUnsetLinkOnSelectedImage(normalized)) {
       closeLinkPopover();
       return;
@@ -436,48 +445,58 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
       )}
 
       {linkPopoverOpen && (
-        <div className="absolute top-full left-2 z-20 mt-1 flex items-center gap-1 rounded-lg border border-gray-200 bg-white p-1.5 shadow-lg">
-          <input
-            type="url"
-            ref={linkInputRef}
-            value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                applyLink();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                closeLinkPopover();
-              }
-            }}
-            placeholder="https://example.com" // i18n-ignore: example URL the user replaces with their own link
-            className="w-64 rounded border border-gray-300 px-2 py-1 text-xs outline-none focus:border-primary-500"
-          />
-          <button
-            type="button"
-            onClick={applyLink}
-            className="rounded bg-primary-600 px-2 py-1 text-xs font-medium text-white hover:bg-primary-700"
-          >
-            Apply
-          </button>
-          {format.link && (
+        <div className="absolute top-full left-2 z-20 mt-1 flex flex-col gap-1 rounded-lg border border-gray-200 bg-white p-1.5 shadow-lg">
+          <div className="flex items-center gap-1">
+            <input
+              type="url"
+              ref={linkInputRef}
+              value={linkUrl}
+              onChange={(e) => {
+                setLinkUrl(e.target.value);
+                if (linkError) setLinkError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  applyLink();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  closeLinkPopover();
+                }
+              }}
+              placeholder="https://example.com" // i18n-ignore: example URL the user replaces with their own link
+              className="w-64 rounded border border-gray-300 px-2 py-1 text-xs outline-none focus:border-primary-500"
+            />
             <button
               type="button"
-              onClick={removeLink}
-              className="rounded border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100"
+              onClick={applyLink}
+              className="rounded bg-primary-600 px-2 py-1 text-xs font-medium text-white hover:bg-primary-700"
             >
-              Remove
+              Apply
             </button>
+            {format.link && (
+              <button
+                type="button"
+                onClick={removeLink}
+                className="rounded border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100"
+              >
+                Remove
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={closeLinkPopover}
+              className="rounded px-1.5 py-1 text-xs text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+              title={t('common:actions.close')}
+            >
+              ×
+            </button>
+          </div>
+          {linkError && (
+            <p role="alert" className="text-xs text-red-600 px-0.5">
+              {linkError}
+            </p>
           )}
-          <button
-            type="button"
-            onClick={closeLinkPopover}
-            className="rounded px-1.5 py-1 text-xs text-gray-400 hover:bg-gray-100 hover:text-gray-700"
-            title={t('common:actions.close')}
-          >
-            ×
-          </button>
         </div>
       )}
     </div>

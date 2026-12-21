@@ -834,6 +834,8 @@
       "strippedTags": "标签：{{items}}",
       "strippedAttributes": "属性：{{items}}",
       "strippedStyles": "样式：{{items}}",
+      "strippedUrls": "不安全或相对 URL（{{items}}）：请使用完整的 https://、http://、mailto: 或 tel: 链接，或通过「添加图片」内嵌图片。",
+      "unresolvedCidImages": "此签名引用了 cid: 图片，但已保存的签名不会附带这些资源。请使用「添加图片」直接内嵌徽标。",
       "composerNormalized": "部分容器样式或表格区块属性在可视化编辑或插入邮件时会被简化；预览显示的是最终效果。"
     },
     "importGmail": "从 Gmail 导入",

@@ -51,6 +51,8 @@ function oversizedInspection(byteLength: number): SignatureInspection {
     strippedTags: [],
     strippedAttributes: [],
     strippedStyles: [],
+    strippedUrls: [],
+    unresolvedCidImages: false,
     remoteImageUrls: [],
     imageIssue: null,
   };
@@ -81,7 +83,8 @@ function hasSanitizerRemovals(inspection: SignatureInspection): boolean {
   return (
     inspection.strippedTags.length > 0 ||
     inspection.strippedAttributes.length > 0 ||
-    inspection.strippedStyles.length > 0
+    inspection.strippedStyles.length > 0 ||
+    inspection.strippedUrls.length > 0
   );
 }
 
@@ -100,6 +103,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
   const [draft, setDraft] = useState<SignatureInput | null>(null);
   const [visualSeedHtml, setVisualSeedHtml] = useState('');
   const [mode, setMode] = useState<EditorMode>('visual');
+  const [switchingMode, setSwitchingMode] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [error, setError] = useState<string | null>(null);
   const [inspectionEntry, setInspectionEntry] = useState<InspectionEntry | null>(null);
@@ -109,6 +113,8 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
   const htmlTextareaRef = useRef<HTMLTextAreaElement>(null);
   const accountIdRef = useRef(accountId);
   accountIdRef.current = accountId;
+  const draftHtmlRef = useRef(draft?.html ?? '');
+  draftHtmlRef.current = draft?.html ?? '';
   const inspectSeqRef = useRef(0);
   const immediateInspectRef = useRef(true);
 
@@ -234,7 +240,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
     (draft.html !== savedInput.html ||
       draft.useForNew !== savedInput.useForNew ||
       draft.useForReplies !== savedInput.useForReplies);
-  const busy = status.kind === 'busy';
+  const busy = status.kind === 'busy' || switchingMode;
 
   const blockingInspectionError = currentInspection?.oversized
     ? t('settings:signatures.warnings.oversized', {
@@ -270,11 +276,19 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
       return;
     }
     const targetAccount = accountId;
-    const inspected =
-      inspectionEntry?.sourceHtml === draft.html
-        ? inspectionEntry.result
-        : await runInspection(draft.html, targetAccount);
-    if (accountIdRef.current !== targetAccount) return;
+    const sourceAtStart = draft.html;
+    let inspected: SignatureInspection | null;
+    if (inspectionEntry?.sourceHtml === sourceAtStart) {
+      inspected = inspectionEntry.result;
+    } else {
+      setSwitchingMode(true);
+      try {
+        inspected = await runInspection(sourceAtStart, targetAccount);
+      } finally {
+        setSwitchingMode(false);
+      }
+    }
+    if (accountIdRef.current !== targetAccount || draftHtmlRef.current !== sourceAtStart) return;
     if (!inspected) {
       setError(t('settings:signatures.inspectFailed'));
       return;
@@ -288,7 +302,11 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
       );
       return;
     }
-    setVisualSeedHtml(inspected.sanitizedHtml);
+    // Sync draft.html alongside visualSeedHtml so subsequent Visual actions
+    // (such as "Add image") never re-introduce unsanitized HTML into the DOM.
+    const sanitized = inspected.sanitizedHtml;
+    setDraft((current) => (current ? { ...current, html: sanitized } : current));
+    setVisualSeedHtml(sanitized);
     setMode('visual');
   };
 
@@ -416,7 +434,10 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
   const showSanitizerNotice =
     currentInspection !== null &&
     !blockingInspectionError &&
-    (currentInspection.emptiedBySanitizer || hasSanitizerRemovals(currentInspection) || composerModified);
+    (currentInspection.emptiedBySanitizer ||
+      currentInspection.unresolvedCidImages ||
+      hasSanitizerRemovals(currentInspection) ||
+      composerModified);
 
   return (
     <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4" data-testid="signatures-settings">
@@ -602,10 +623,18 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
                           })}
                         </li>
                       )}
+                      {currentInspection.strippedUrls.length > 0 && (
+                        <li>
+                          {t('settings:signatures.warnings.strippedUrls', {
+                            items: currentInspection.strippedUrls.join(', '),
+                          })}
+                        </li>
+                      )}
                     </ul>
                   </details>
                 </div>
               )}
+              {currentInspection.unresolvedCidImages && <p>{t('settings:signatures.warnings.unresolvedCidImages')}</p>}
               {composerModified && <p>{t('settings:signatures.warnings.composerNormalized')}</p>}
             </div>
           )}

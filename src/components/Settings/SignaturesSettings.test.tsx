@@ -76,6 +76,8 @@ const cleanInspection = (html: string, over: Partial<SignatureInspection> = {}):
   strippedTags: [],
   strippedAttributes: [],
   strippedStyles: [],
+  strippedUrls: [],
+  unresolvedCidImages: false,
   remoteImageUrls: [],
   imageIssue: null,
   ...over,
@@ -345,5 +347,83 @@ describe('SignaturesSettings — HTML source mode, preview and feedback (#405)',
     expect(htmlSource()?.value).toBe(
       '<td><img src="data:image/png;base64,iVBORw0KGgo=" alt="icon.png" width="300" height="80"></td>',
     );
+  });
+
+  it('does not re-introduce unsanitized HTML when adding an image after switching HTML to Visual (H1)', async () => {
+    const raw =
+      '<table><tbody><tr><td style="background-image:url(https://tracker.example/p.png)">Hi</td></tr></tbody></table>';
+    const sanitized = '<table><tbody><tr><td>Hi</td></tr></tbody></table>';
+    vi.mocked(api.inspectSignatureHtml).mockImplementation(async (html) =>
+      html === raw ? cleanInspection(sanitized, { strippedStyles: ['background-image'] }) : cleanInspection(html),
+    );
+
+    await render([gmail]);
+    await act(async () => modeButton('html')?.click());
+    await editHtmlSource(raw);
+    await act(async () => modeButton('visual')?.click());
+    expect(editor()?.value).toBe(sanitized);
+
+    const input = container.querySelector<HTMLInputElement>('[data-testid="signature-image-input"]');
+    if (!input) throw new Error('file input not rendered');
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['x'], 'logo.png', { type: 'image/png' })],
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(editor()?.value).not.toContain('tracker.example');
+    expect(editor()?.value).toContain('data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  it('prevents a stale inspection from switching to Visual if the HTML changed in flight (H4)', async () => {
+    let resolveDelayed: ((value: SignatureInspection) => void) | null = null;
+    vi.mocked(api.inspectSignatureHtml).mockImplementation((html) => {
+      if (html === '<p>one</p>') {
+        return new Promise<SignatureInspection>((resolve) => {
+          resolveDelayed = resolve;
+        });
+      }
+      return Promise.resolve(cleanInspection(html));
+    });
+
+    await render([gmail]);
+    await act(async () => modeButton('html')?.click());
+
+    const el = htmlSource();
+    if (!el) throw new Error('HTML source textarea not rendered');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(el, '<p>one</p>');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // Trigger switch to Visual before the debounced inspect finishes.
+    await act(async () => {
+      modeButton('visual')?.click();
+    });
+    expect(el.disabled).toBe(true);
+
+    // Resolve the delayed inspection and confirm Visual opens cleanly with `<p>one</p>`.
+    await act(async () => {
+      resolveDelayed?.(cleanInspection('<p>one</p>'));
+      await Promise.resolve();
+    });
+    expect(editor()?.value).toBe('<p>one</p>');
+  });
+
+  it('shows clear warnings for unresolved cid: images and stripped relative/unsafe URLs (H6)', async () => {
+    vi.mocked(api.inspectSignatureHtml).mockImplementation(async (html) =>
+      html.includes('cid:logo')
+        ? cleanInspection(html, { unresolvedCidImages: true, strippedUrls: ['src'] })
+        : cleanInspection(html),
+    );
+
+    await render([gmail]);
+    await act(async () => modeButton('html')?.click());
+    await editHtmlSource('<p><img src="cid:logo"><img src="logo.png"></p>');
+
+    expect(container.textContent).toContain('cid:');
+    expect(container.textContent).toContain('Unsafe or relative URLs (src)');
   });
 });

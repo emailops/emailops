@@ -256,6 +256,8 @@ pub struct SignatureInspection {
     pub stripped_tags: Vec<String>,
     pub stripped_attributes: Vec<String>,
     pub stripped_styles: Vec<String>,
+    pub stripped_urls: Vec<String>,
+    pub unresolved_cid_images: bool,
     pub remote_image_urls: Vec<String>,
     pub image_issue: Option<SignatureImageIssue>,
 }

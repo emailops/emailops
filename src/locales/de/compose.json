@@ -217,5 +217,6 @@
     "forwardThread_other": "Unterhaltung weiterleiten ({{count}} Nachrichten)",
     "draft": "Antwortentwurf an {{sender}} · {{date}}",
     "targetGone": "Die Nachricht, auf die du geantwortet hast, ist nicht mehr da; Antwort auf die neueste."
-  }
+  },
+  "invalidLinkUrl": "Gib eine gültige Webadresse (https://…), E-Mail-Adresse (mailto:…) oder Telefonnummer (tel:…) ein."
 }

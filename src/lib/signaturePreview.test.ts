@@ -46,12 +46,21 @@ describe('detectComposerNormalization', () => {
     expect(detectComposerNormalization(html, normalizeComposeHtml(html))).toBe(false);
   });
 
-  it('returns true when a styled container div around blocks or thead attributes will be flattened', () => {
+  it('returns false when inline formatting tag styles survive normalization', () => {
+    const styledName = '<p><strong style="font-size: 16px; color: #0a4b8c;">Ana Example</strong></p>';
+    expect(detectComposerNormalization(styledName, normalizeComposeHtml(styledName))).toBe(false);
+  });
+
+  it('returns true whenever normalization drops any CSS declaration or layout attribute', () => {
     const styledWrapper = '<div style="border-left: 2px solid #ccc; padding-left: 8px;"><p>Ana</p><p>CTO</p></div>';
     expect(detectComposerNormalization(styledWrapper, normalizeComposeHtml(styledWrapper))).toBe(true);
 
     const styledThead = '<table><thead style="color: red;"><tr><th>H</th></tr></thead></table>';
     expect(detectComposerNormalization(styledThead, normalizeComposeHtml(styledThead))).toBe(true);
+
+    // Direct before-vs-after detection catches any dropped CSS declaration or layout attribute generically.
+    expect(detectComposerNormalization('<p style="letter-spacing: 1px;">Ana</p>', '<p>Ana</p>')).toBe(true);
+    expect(detectComposerNormalization('<p dir="rtl">Ana</p>', '<p>Ana</p>')).toBe(true);
   });
 });
 

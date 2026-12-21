@@ -723,11 +723,19 @@ describe('composeEditorExtensions — linked images and HTML signatures (#405, #
 
   it('keeps link inline styles and horizontal rule styles through a round trip', () => {
     const html =
-      '<p><a href="https://example.com" style="color: rgb(37, 99, 235); text-decoration: none;">Site</a></p>' +
-      '<hr style="border-top: 1px solid rgb(204, 204, 204);">';
+      '<p dir="rtl"><a href="https://example.com" style="color: rgb(37, 99, 235); text-decoration: none;">Site</a></p>' +
+      '<p><strong style="font-size: 16px; color: #0a4b8c;">Ana Example</strong></p>' +
+      '<hr width="50%" size="1" color="#cccccc" align="left" style="border-top: 1px solid rgb(204, 204, 204);">' +
+      '<pre style="background-color: rgb(243, 244, 246);">code</pre>';
     const body = parse(roundTrip(html));
+    expect(body.querySelector('p')?.getAttribute('dir')).toBe('rtl');
     expect(body.querySelector('a')?.getAttribute('style')).toBe('color: rgb(37, 99, 235); text-decoration: none;');
+    const styledStrong = body.querySelector<HTMLElement>('strong');
+    expect(styledStrong?.getAttribute('style')).toContain('font-size: 16px');
+    expect(styledStrong?.getAttribute('style')).toContain('rgb(10, 75, 140)');
     expect(body.querySelector('hr')?.getAttribute('style')).toBe('border-top: 1px solid rgb(204, 204, 204);');
+    expect(body.querySelector('hr')?.getAttribute('width')).toBe('50%');
+    expect(body.querySelector('pre')?.getAttribute('style')).toBe('background-color: rgb(243, 244, 246);');
   });
 
   it('blocks SVG data URLs and unsafe live styles inside the live Image NodeView', () => {
@@ -745,7 +753,7 @@ describe('composeEditorExtensions — linked images and HTML signatures (#405, #
     expect(domImgs[0].style.borderRadius).toBe('4px');
     expect(domImgs[0].style.backgroundImage).toBe('');
     expect(domImgs[0].style.position).toBe('');
-    expect(domImgs[0].className).not.toContain('h-auto');
+    expect(domImgs[0].className).toContain('h-auto');
     expect(domImgs[0].className).toContain('inline-block');
     const placeholder = mount.querySelector('[data-remote-image-placeholder="true"]');
     expect(placeholder).not.toBeNull();

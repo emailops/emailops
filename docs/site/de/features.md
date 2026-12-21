@@ -242,6 +242,14 @@ hinzufügen** fest, ob Ihre gesendeten Nachrichten mit dieser Zeile enden. Die O
 standardmäßig aktiv und gilt für alle Konten; bereits gesendete Nachrichten behalten ihre
 Fußzeile.
 
+<!-- claim:feat-signatures-5 -->
+Sie können zwischen den Ansichten **Visuell** und **HTML** wechseln, um Signatur-Code direkt
+einzufügen oder zu bearbeiten, mit einer Live-**Vorschau** des bereinigten Ergebnisses und
+Hinweisen vor dem Speichern auf nicht unterstützte Tags, Stile, unsichere URLs oder unaufgelöste
+`cid:`-Bilder. Bilder behalten ihre eigenen Links, Abmessungen und das Tabellenlayout; externe
+Bilder bleiben in der Vorschau blockiert, bis Sie auf **Externe Bilder in der Vorschau laden**
+klicken.
+
 ## Intelligente Filter
 
 <!-- claim:feat-smart-filters-1 -->

@@ -91,7 +91,7 @@ pub const ALLOWED_ATTRIBUTES: &[&str] = &[
 ];
 
 /// Absolute URL schemes allowed in `href` / `src`.
-pub const ALLOWED_URL_SCHEMES: &[&str] = &["http", "https", "mailto", "cid", "data"];
+pub const ALLOWED_URL_SCHEMES: &[&str] = &["http", "https", "mailto", "tel", "cid", "data"];
 
 /// Inline-style properties that survive. None of them can take a `url()`, so
 /// a kept declaration cannot load or run anything.
@@ -141,8 +141,9 @@ const STYLE_PROPERTIES: &[&str] = &[
     "list-style-type",
 ];
 
-/// Safe values for the CSS `display` property in outgoing mail. Excludes
-/// `none` so neither signatures nor imported webmail drafts can hide text.
+/// Safe layout values for the CSS `display` property in outgoing mail.
+/// Excludes `display: none` so imported drafts and signatures do not introduce
+/// invisible `display: none` blocks into the visual editor.
 const ALLOWED_DISPLAY_VALUES: &[&str] = &["block", "inline", "inline-block", "table", "table-row", "table-cell"];
 
 /// Elements whose body is raw text / RCDATA in HTML5 (quotes do not prevent
@@ -163,6 +164,9 @@ pub struct SanitizedHtmlReport {
     pub stripped_tags: Vec<String>,
     pub stripped_attributes: Vec<String>,
     pub stripped_styles: Vec<String>,
+    /// Allowed URL-bearing attributes (`href`, `src`) whose values were dropped
+    /// because their scheme is disallowed or the URL is relative.
+    pub stripped_urls: Vec<String>,
 }
 
 /// Remove CSS `/* ... */` comments. Handles `/*/` (not self-closing) and
@@ -294,9 +298,58 @@ fn sanitize_style_attribute(style: &str) -> (String, Vec<String>) {
     (kept.join("; "), stripped.into_iter().collect())
 }
 
+/// Decode numeric (`&#58;`, `&#x3a;`) and common named character references in
+/// an attribute value so diagnostic URL checks match how HTML5 parsers decode
+/// `href` / `src` before checking the scheme.
+fn decode_html_entities(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_string();
+    }
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            if let Some(semi_rel) = bytes[i + 1..].iter().position(|&b| b == b';') {
+                let entity = &raw[i + 1..i + 1 + semi_rel];
+                let decoded = if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+                    u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+                } else if let Some(dec) = entity.strip_prefix('#') {
+                    dec.parse::<u32>().ok().and_then(char::from_u32)
+                } else {
+                    match entity.to_ascii_lowercase().as_str() {
+                        "colon" => Some(':'),
+                        "amp" => Some('&'),
+                        "sol" => Some('/'),
+                        "tab" => Some('\t'),
+                        "newline" => Some('\n'),
+                        "lt" => Some('<'),
+                        "gt" => Some('>'),
+                        "quot" => Some('"'),
+                        _ => None,
+                    }
+                };
+                if let Some(ch) = decoded {
+                    out.push(ch);
+                    i += semi_rel + 2;
+                    continue;
+                }
+            }
+        }
+        if let Some(ch) = raw[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 /// Whether `raw` is an absolute URL whose scheme is on [`ALLOWED_URL_SCHEMES`].
 fn is_allowed_url(raw: &str) -> bool {
-    let trimmed = raw.trim();
+    let decoded = decode_html_entities(raw);
+    let trimmed = decoded.trim();
     if trimmed.is_empty() {
         return true;
     }
@@ -337,13 +390,14 @@ fn find_ascii_case_insensitive_end_tag(bytes: &[u8], start: usize, tag: &str) ->
     bytes.len()
 }
 
-/// Linear read-only HTML5-aware scanner used ONLY to report stripped tags and
-/// attributes for user feedback. Sanitization itself is always performed by
-/// `ammonia`.
-fn scan_disallowed_markup(html: &str) -> (Vec<String>, Vec<String>) {
+/// Linear read-only HTML5-aware scanner used ONLY to report stripped tags,
+/// disallowed attributes, and disallowed/relative URLs for user feedback.
+/// Sanitization itself is always performed by `ammonia`.
+fn scan_disallowed_markup(html: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
     let bytes = html.as_bytes();
     let mut stripped_tags = BTreeSet::new();
     let mut stripped_attributes = BTreeSet::new();
+    let mut stripped_urls = BTreeSet::new();
     let mut i = 0;
 
     while i < bytes.len() {
@@ -486,11 +540,14 @@ fn scan_disallowed_markup(html: &str) -> (Vec<String>, Vec<String>) {
 
             if tag_allowed && !attr_name.is_empty() {
                 let ignored = (tag == "a" && attr_name == "rel") || attr_name == "data-emailops-signature";
-                let disallowed_attr = !ALLOWED_ATTRIBUTES.contains(&attr_name.as_str());
-                let disallowed_url =
-                    (attr_name == "href" || attr_name == "src") && attr_value.is_some_and(|v| !is_allowed_url(v));
-                if !ignored && (disallowed_attr || disallowed_url) {
-                    stripped_attributes.insert(attr_name);
+                if !ignored {
+                    if !ALLOWED_ATTRIBUTES.contains(&attr_name.as_str()) {
+                        stripped_attributes.insert(attr_name);
+                    } else if (attr_name == "href" || attr_name == "src")
+                        && attr_value.is_some_and(|v| !is_allowed_url(v))
+                    {
+                        stripped_urls.insert(attr_name);
+                    }
                 }
             }
         }
@@ -505,6 +562,7 @@ fn scan_disallowed_markup(html: &str) -> (Vec<String>, Vec<String>) {
     (
         stripped_tags.into_iter().take(MAX_DIAGNOSTIC_ITEMS).collect(),
         stripped_attributes.into_iter().take(MAX_DIAGNOSTIC_ITEMS).collect(),
+        stripped_urls.into_iter().take(MAX_DIAGNOSTIC_ITEMS).collect(),
     )
 }
 
@@ -536,7 +594,7 @@ pub fn sanitize_outgoing_html(html: &str) -> String {
 pub fn sanitize_outgoing_html_with_diagnostics(html: &str) -> SanitizedHtmlReport {
     let stripped_styles_sink = Arc::new(Mutex::new(BTreeSet::new()));
     let clean = run_outgoing_sanitizer(html, Some(Arc::clone(&stripped_styles_sink)));
-    let (stripped_tags, stripped_attributes) = scan_disallowed_markup(html);
+    let (stripped_tags, stripped_attributes, stripped_urls) = scan_disallowed_markup(html);
     let stripped_styles = stripped_styles_sink
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -549,6 +607,7 @@ pub fn sanitize_outgoing_html_with_diagnostics(html: &str) -> SanitizedHtmlRepor
         stripped_tags,
         stripped_attributes,
         stripped_styles,
+        stripped_urls,
     }
 }
 
@@ -824,7 +883,7 @@ mod tests {
             report.stripped_attributes.contains(&"onclick".to_string()),
             "{report:?}"
         );
-        assert!(report.stripped_attributes.contains(&"href".to_string()), "{report:?}");
+        assert!(report.stripped_urls.contains(&"href".to_string()), "{report:?}");
         assert!(
             !report.stripped_attributes.contains(&"rel".to_string()),
             "rel on <a> must not be reported as stripped: {report:?}"
@@ -833,5 +892,15 @@ mod tests {
         assert!(report.stripped_styles.contains(&"display".to_string()), "{report:?}");
         assert!(!report.stripped_styles.contains(&"color".to_string()), "{report:?}");
         assert!(report.html.contains("https://example.com/ok.png"), "{report:?}");
+    }
+
+    #[test]
+    fn allows_tel_links_and_decodes_html_entities_in_url_diagnostics() {
+        let html = r#"<p><a href="tel:+34600000000">Call</a> <a href="https&#58;//example.com/">Site</a> <img src="logo.png" alt="L"></p>"#;
+        let report = sanitize_outgoing_html_with_diagnostics(html);
+        assert!(report.html.contains("tel:+34600000000"), "{report:?}");
+        assert!(report.html.contains("https://example.com/"), "{report:?}");
+        assert!(!report.stripped_urls.contains(&"href".to_string()), "{report:?}");
+        assert!(report.stripped_urls.contains(&"src".to_string()), "{report:?}");
     }
 }

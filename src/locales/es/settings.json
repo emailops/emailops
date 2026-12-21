@@ -834,6 +834,8 @@
       "strippedTags": "Etiquetas: {{items}}",
       "strippedAttributes": "Atributos: {{items}}",
       "strippedStyles": "Estilos: {{items}}",
+      "strippedUrls": "URLs no seguras o relativas ({{items}}): usa enlaces completos https://, http://, mailto: o tel:, o incrusta imágenes con «Añadir imagen».",
+      "unresolvedCidImages": "Esta firma referencia imágenes cid: que no acompañan a una firma guardada. Usa «Añadir imagen» para incrustar logotipos directamente.",
       "composerNormalized": "Algunos estilos de contenedores o secciones de tabla se simplifican al editar visualmente o insertar la firma en un mensaje; la vista previa muestra el resultado final."
     },
     "importGmail": "Importar de Gmail",
