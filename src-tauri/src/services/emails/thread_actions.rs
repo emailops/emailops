@@ -296,7 +296,7 @@ fn group_by_account(threads: &[ThreadRef]) -> Vec<(&str, Vec<&ThreadRef>)> {
 /// Conservative concurrency cap for flag-push HTTP calls on REST providers
 /// (Gmail / Outlook) during a bulk mark-read / star operation. Keeps bulk
 /// actions responsive without tripping rate limits; individual requests still
-/// back off through `send_post_json_with_retry`. IMAP runs strictly serially
+/// back off through `send_request_with_retry`. IMAP runs strictly serially
 /// (`1`) because a single mailbox connection cannot pipeline flag mutations.
 const BULK_HTTP_FLAG_CONCURRENCY: usize = 4;
 

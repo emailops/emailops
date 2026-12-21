@@ -2044,25 +2044,40 @@ impl EmailProvider for FakeEmailProvider {
     }
 
     async fn set_starred(&self, message_id: &str, starred: bool) -> Result<()> {
-        self.record_call("set_starred");
-        self.mailbox_write_gate()?;
-        if let Some(stored) = self
-            .messages
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter_mut()
-            .find(|m| m.email.id == message_id)
-        {
-            stored.email.is_starred = starred;
+        let active = self
+            .in_flight_flag_writes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        self.max_concurrent_flag_writes
+            .fetch_max(active, std::sync::atomic::Ordering::SeqCst);
+        let delay = self.latency().flag_write;
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
         }
-        self.mailbox_ops
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(FakeMailboxOp::SetStarred {
-                message_id: message_id.to_string(),
-                starred,
-            });
-        Ok(())
+        let result = (|| {
+            self.record_call("set_starred");
+            self.mailbox_write_gate()?;
+            if let Some(stored) = self
+                .messages
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter_mut()
+                .find(|m| m.email.id == message_id)
+            {
+                stored.email.is_starred = starred;
+            }
+            self.mailbox_ops
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(FakeMailboxOp::SetStarred {
+                    message_id: message_id.to_string(),
+                    starred,
+                });
+            Ok(())
+        })();
+        self.in_flight_flag_writes
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        result
     }
 
     async fn archive_message(&self, message_id: &str, _message_id_header: Option<&str>) -> Result<MessageLocation> {
