@@ -7,8 +7,8 @@
 
 use crate::db::Database;
 use crate::models::error::{AppError, Result};
-use crate::models::{Account, AccountSignature, SignatureInput};
-use crate::services::emails::sanitize_outgoing_html;
+use crate::models::{Account, AccountSignature, SignatureImageIssue, SignatureInput, SignatureInspection};
+use crate::services::emails::{sanitize_outgoing_html, sanitize_outgoing_html_with_diagnostics};
 use crate::sync::provider::EmailProvider;
 
 /// Largest signature accepted, in bytes of HTML. Room for a pasted logo as a
@@ -16,17 +16,34 @@ use crate::sync::provider::EmailProvider;
 /// for a photo album travelling with every message.
 pub const MAX_SIGNATURE_BYTES: usize = 512 * 1024;
 
-/// Pure: the HTML to store for what the editor produced. Sanitized with the
-/// outgoing allowlist; a signature with no text and no image is no signature.
-pub fn clean_signature_html(html: &str) -> String {
-    let sanitized = sanitize_outgoing_html(html.trim());
+/// Maximum number of distinct remote image URLs reported by inspection.
+const MAX_REMOTE_IMAGE_URLS: usize = 50;
+
+/// True when `sanitized` contains an actual `<img>` element (not just the text
+/// `"<img"` inside an attribute value).
+fn has_img_element(sanitized: &str) -> bool {
+    let without_img = ammonia::Builder::empty().clean(sanitized).to_string();
+    let with_img = ammonia::Builder::empty().add_tags(["img"]).clean(sanitized).to_string();
+    with_img != without_img
+}
+
+/// Apply the empty-signature rule to already-sanitized HTML: a signature with
+/// no visible text and no `<img>` element is stored as empty.
+fn finalize_sanitized_signature(sanitized: String) -> String {
     let text = ammonia::Builder::empty().clean(&sanitized).to_string();
     let has_text = !text.replace("&nbsp;", " ").trim().is_empty();
-    if has_text || sanitized.contains("<img") {
+    if has_text || has_img_element(&sanitized) {
         sanitized
     } else {
         String::new()
     }
+}
+
+/// Pure: the HTML to store for what the editor produced. Sanitized with the
+/// outgoing allowlist; a signature with no text and no image is no signature.
+pub fn clean_signature_html(html: &str) -> String {
+    let sanitized = sanitize_outgoing_html(html.trim());
+    finalize_sanitized_signature(sanitized)
 }
 
 /// Largest image a signature may carry, decoded. A logo or a scanned
@@ -58,6 +75,25 @@ pub enum SignatureImageProblem {
     Unreadable,
 }
 
+impl SignatureImageProblem {
+    /// Structured DTO for frontend i18n and validation UI.
+    pub fn to_issue(&self) -> SignatureImageIssue {
+        match self {
+            Self::UnsupportedType(mime) => SignatureImageIssue::UnsupportedType { mime: mime.clone() },
+            Self::BadEncoding => SignatureImageIssue::BadEncoding,
+            Self::TooLarge { bytes } => SignatureImageIssue::TooLarge {
+                bytes: u32::try_from(*bytes).unwrap_or(u32::MAX),
+                max_bytes: MAX_SIGNATURE_IMAGE_BYTES as u32,
+            },
+            Self::TooWide { width } => SignatureImageIssue::TooWide {
+                width: *width,
+                max_width: MAX_SIGNATURE_IMAGE_WIDTH,
+            },
+            Self::Unreadable => SignatureImageIssue::Unreadable,
+        }
+    }
+}
+
 impl std::fmt::Display for SignatureImageProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -69,7 +105,7 @@ impl std::fmt::Display for SignatureImageProblem {
             Self::TooLarge { bytes } => write!(
                 f,
                 "A signature image is too large ({} KB, at most {} KB). Use a smaller image.",
-                bytes / 1024,
+                bytes.div_ceil(1024),
                 MAX_SIGNATURE_IMAGE_BYTES / 1024
             ),
             Self::TooWide { width } => write!(
@@ -211,6 +247,78 @@ pub fn signature_image_problem(html: &str) -> Option<SignatureImageProblem> {
         .find_map(|url| check_signature_image(url).err())
 }
 
+/// Pure: remote `http://` or `https://` image URLs referenced by `<img src>`
+/// in already-sanitized HTML, deduplicated in order of appearance. Links
+/// (`<a href>`) are ignored.
+pub fn extract_remote_image_urls(sanitized_html: &str) -> Vec<String> {
+    let found = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = std::sync::Arc::clone(&found);
+    ammonia::Builder::empty()
+        .add_tags(["img"])
+        .add_tag_attributes("img", ["src"])
+        .add_url_schemes(["http", "https"])
+        .attribute_filter(move |element, attribute, value| {
+            if element == "img" && attribute == "src" {
+                let trimmed = value.trim();
+                let lower = trimmed.to_ascii_lowercase();
+                if lower.starts_with("http://") || lower.starts_with("https://") {
+                    let mut urls = sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if urls.len() < MAX_REMOTE_IMAGE_URLS && !urls.iter().any(|u| u == trimmed) {
+                        urls.push(trimmed.to_string());
+                    }
+                }
+            }
+            Some(std::borrow::Cow::Borrowed(value))
+        })
+        .clean(sanitized_html);
+    std::sync::Arc::try_unwrap(found)
+        .ok()
+        .and_then(|urls| urls.into_inner().ok())
+        .unwrap_or_default()
+}
+
+/// Pure: inspect candidate signature HTML without saving it. Reuses the exact
+/// size cap, outgoing sanitizer, and embedded-image validator of
+/// [`save_signature`].
+pub fn inspect_signature_html(html: &str) -> SignatureInspection {
+    let byte_length = u32::try_from(html.len()).unwrap_or(u32::MAX);
+    let max_bytes = MAX_SIGNATURE_BYTES as u32;
+    if html.len() > MAX_SIGNATURE_BYTES {
+        return SignatureInspection {
+            sanitized_html: String::new(),
+            byte_length,
+            max_bytes,
+            oversized: true,
+            emptied_by_sanitizer: false,
+            stripped_tags: Vec::new(),
+            stripped_attributes: Vec::new(),
+            stripped_styles: Vec::new(),
+            remote_image_urls: Vec::new(),
+            image_issue: None,
+        };
+    }
+
+    let trimmed = html.trim();
+    let report = sanitize_outgoing_html_with_diagnostics(trimmed);
+    let sanitized_html = finalize_sanitized_signature(report.html);
+    let emptied_by_sanitizer = !trimmed.is_empty() && sanitized_html.is_empty();
+    let remote_image_urls = extract_remote_image_urls(&sanitized_html);
+    let image_issue = signature_image_problem(&sanitized_html).map(|problem| problem.to_issue());
+
+    SignatureInspection {
+        sanitized_html,
+        byte_length,
+        max_bytes,
+        oversized: false,
+        emptied_by_sanitizer,
+        stripped_tags: report.stripped_tags,
+        stripped_attributes: report.stripped_attributes,
+        stripped_styles: report.stripped_styles,
+        remote_image_urls,
+        image_issue,
+    }
+}
+
 fn require_account(db: &Database, account_id: &str) -> Result<Account> {
     db.get_account(account_id)?
         .ok_or_else(|| AppError::NotFound(format!("Account {account_id} not found")))
@@ -237,7 +345,7 @@ pub fn save_signature(db: &Database, account_id: &str, input: SignatureInput, no
     if input.html.len() > MAX_SIGNATURE_BYTES {
         return Err(AppError::InvalidInput(format!(
             "The signature is too large ({} KB, at most {} KB). Use a smaller image.",
-            input.html.len() / 1024,
+            input.html.len().div_ceil(1024),
             MAX_SIGNATURE_BYTES / 1024
         )));
     }
@@ -710,5 +818,80 @@ mod tests {
         assert_eq!(import_provider_signature(&db, "acc1", &provider).await.unwrap(), None);
         provider.set_signature(Some("<p> </p>"));
         assert_eq!(import_provider_signature(&db, "acc1", &provider).await.unwrap(), None);
+    }
+
+    #[test]
+    fn clean_signature_does_not_mistake_img_text_in_an_attribute_for_an_image() {
+        assert_eq!(clean_signature_html(r#"<p title="<img">   </p>"#), "");
+    }
+
+    #[test]
+    fn inspect_reports_clean_linked_image_table_with_no_warnings() {
+        let src = data_url("image/png", &png(24, 24, 60));
+        let html = format!(
+            r#"<table><tbody><tr><td><a href="https://example.com/a"><img src="{src}" width="24" height="24" alt="A"></a></td></tr></tbody></table>"#
+        );
+        let inspection = inspect_signature_html(&html);
+        assert!(!inspection.oversized);
+        assert!(!inspection.emptied_by_sanitizer);
+        assert!(inspection.stripped_tags.is_empty(), "{inspection:?}");
+        assert!(inspection.stripped_attributes.is_empty(), "{inspection:?}");
+        assert!(inspection.stripped_styles.is_empty(), "{inspection:?}");
+        assert!(inspection.remote_image_urls.is_empty(), "{inspection:?}");
+        assert!(inspection.image_issue.is_none(), "{inspection:?}");
+        assert!(inspection.sanitized_html.contains("https://example.com/a"));
+        assert!(inspection.sanitized_html.contains(&src));
+    }
+
+    #[test]
+    fn inspect_collects_only_remote_img_srcs_and_not_anchor_hrefs() {
+        let html = r#"<p><a href="https://example.com/profile">Profile</a><img src="https://cdn.example/a.png" alt="A"><img src="https://cdn.example/a.png" alt="dup"><img src="http://cdn.example/b.png" alt="B"></p>"#;
+        let inspection = inspect_signature_html(html);
+        assert_eq!(
+            inspection.remote_image_urls,
+            vec![
+                "https://cdn.example/a.png".to_string(),
+                "http://cdn.example/b.png".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn inspect_short_circuits_when_oversized() {
+        let huge = format!("<p>{}</p>", "a".repeat(MAX_SIGNATURE_BYTES));
+        let inspection = inspect_signature_html(&huge);
+        assert!(inspection.oversized);
+        assert_eq!(inspection.sanitized_html, "");
+        assert!(inspection.byte_length as usize > MAX_SIGNATURE_BYTES);
+        assert!(inspection.image_issue.is_none());
+    }
+
+    #[test]
+    fn inspect_flags_emptied_by_sanitizer_and_structured_image_issue_camel_case() {
+        let emptied = inspect_signature_html("<script>alert(1)</script>");
+        assert!(emptied.emptied_by_sanitizer);
+        assert_eq!(emptied.sanitized_html, "");
+        assert!(emptied.stripped_tags.contains(&"script".to_string()));
+
+        let big = data_url("image/png", &png(300, 80, MAX_SIGNATURE_IMAGE_BYTES + 1));
+        let with_big = inspect_signature_html(&img(&big));
+        let issue = with_big.image_issue.expect("expected tooLarge issue");
+        assert_eq!(
+            issue,
+            SignatureImageIssue::TooLarge {
+                bytes: (MAX_SIGNATURE_IMAGE_BYTES + 1) as u32,
+                max_bytes: MAX_SIGNATURE_IMAGE_BYTES as u32,
+            }
+        );
+        // Verify JSON serialization uses camelCase for both tag and fields.
+        let json = serde_json::to_value(&issue).unwrap();
+        assert_eq!(json["code"], "tooLarge");
+        assert_eq!(json["maxBytes"], MAX_SIGNATURE_IMAGE_BYTES as u32);
+        // Display rounds up so 200 KB + 1 byte reports 201 KB, not "200 KB, at most 200 KB".
+        let msg = SignatureImageProblem::TooLarge {
+            bytes: MAX_SIGNATURE_IMAGE_BYTES + 1,
+        }
+        .to_string();
+        assert!(msg.contains("201 KB"), "{msg}");
     }
 }

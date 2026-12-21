@@ -47,6 +47,29 @@ export interface SignatureInput {
   useForReplies: boolean;
 }
 
+/** Structured reason an embedded (`data:`) image in a signature is refused
+ *  (Rust `SignatureImageIssue`). */
+export type SignatureImageIssue =
+  | { code: 'unsupportedType'; mime: string }
+  | { code: 'badEncoding' }
+  | { code: 'tooLarge'; bytes: number; maxBytes: number }
+  | { code: 'tooWide'; width: number; maxWidth: number }
+  | { code: 'unreadable' };
+
+/** Read-only inspection of candidate signature HTML (Rust `SignatureInspection`). */
+export interface SignatureInspection {
+  sanitizedHtml: string;
+  byteLength: number;
+  maxBytes: number;
+  oversized: boolean;
+  emptiedBySanitizer: boolean;
+  strippedTags: string[];
+  strippedAttributes: string[];
+  strippedStyles: string[];
+  remoteImageUrls: string[];
+  imageIssue: SignatureImageIssue | null;
+}
+
 export interface EmailAttachmentMeta {
   id: string;
   emailId: string;

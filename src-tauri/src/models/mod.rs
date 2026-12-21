@@ -228,6 +228,38 @@ pub struct SignatureInput {
     pub use_for_replies: bool,
 }
 
+/// Structured reason an embedded (`data:`) image in a signature is refused,
+/// localized by the frontend via `settings:signatures.imageErrors.<code>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS), ts(export, export_to = "../src/types/generated/"))]
+#[serde(tag = "code", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum SignatureImageIssue {
+    UnsupportedType { mime: String },
+    BadEncoding,
+    TooLarge { bytes: u32, max_bytes: u32 },
+    TooWide { width: u32, max_width: u32 },
+    Unreadable,
+}
+
+/// Read-only inspection of candidate signature HTML before saving: the exact
+/// sanitized output `save_signature` would store, plus diagnostics about what
+/// was stripped, any remote images, and any blocking size/image problem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS), ts(export, export_to = "../src/types/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureInspection {
+    pub sanitized_html: String,
+    pub byte_length: u32,
+    pub max_bytes: u32,
+    pub oversized: bool,
+    pub emptied_by_sanitizer: bool,
+    pub stripped_tags: Vec<String>,
+    pub stripped_attributes: Vec<String>,
+    pub stripped_styles: Vec<String>,
+    pub remote_image_urls: Vec<String>,
+    pub image_issue: Option<SignatureImageIssue>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS), ts(export, export_to = "../src/types/generated/"))]
 #[serde(rename_all = "camelCase")]

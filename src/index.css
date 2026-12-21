@@ -137,6 +137,11 @@ body {
 .ProseMirror .selectedCell {
   background-color: #e0f2fe;
 }
+.ProseMirror img.ProseMirror-selectednode,
+.ProseMirror [data-remote-image-placeholder].ProseMirror-selectednode {
+  outline: 2px solid #0284c7;
+  outline-offset: 2px;
+}
 /* EO Docs text editor: a document, not an email, so headings get sizes and
  * tables real borders (the composer's dashed outlines are for email HTML). */
 .eo-doc h1 {

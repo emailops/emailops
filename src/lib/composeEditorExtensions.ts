@@ -17,13 +17,19 @@ import Paragraph from '@tiptap/extension-paragraph';
 import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/extension-table';
 import { TextStyle } from '@tiptap/extension-text-style';
 import Underline from '@tiptap/extension-underline';
-import { DOMSerializer, type Node as ProseMirrorNode } from '@tiptap/pm/model';
+import {
+  DOMSerializer,
+  DOMParser as ProseMirrorDOMParser,
+  type Node as ProseMirrorNode,
+  type Schema,
+} from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import {
   type Attributes,
   type CommandProps,
   Extension,
   type Extensions,
+  getSchema,
   Mark,
   mergeAttributes,
   Node,
@@ -42,7 +48,17 @@ const PreservedAttributes = Extension.create({
   addGlobalAttributes() {
     return [
       {
-        types: ['paragraph', 'heading', 'blockquote', 'bulletList', 'orderedList', 'listItem', 'table', 'tableRow'],
+        types: [
+          'paragraph',
+          'heading',
+          'blockquote',
+          'bulletList',
+          'orderedList',
+          'listItem',
+          'table',
+          'tableRow',
+          'horizontalRule',
+        ],
         attributes: verbatim('style'),
       },
       { types: ['paragraph', 'heading'], attributes: verbatim('align') },
@@ -144,8 +160,25 @@ function columnCount(table: ProseMirrorNode): number {
   return count;
 }
 
-function element(tag: string, attributes: Record<string, unknown> = {}): HTMLElement {
-  const el = document.createElement(tag);
+/**
+ * Inert HTML document with no browsing context, used for serialization so
+ * creating an `<img src="https://...">` outside the live view never triggers a
+ * network request in WebKit/WKWebView.
+ */
+let cachedInertDocument: Document | null = null;
+export function getInertDocument(): Document {
+  if (!cachedInertDocument) {
+    cachedInertDocument = document.implementation.createHTMLDocument('');
+  }
+  return cachedInertDocument;
+}
+
+function element(
+  tag: string,
+  attributes: Record<string, unknown> = {},
+  doc: Document = getInertDocument(),
+): HTMLElement {
+  const el = doc.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) {
     if (value !== null && value !== undefined) el.setAttribute(name, String(value));
   }
@@ -161,17 +194,18 @@ function element(tag: string, attributes: Record<string, unknown> = {}): HTMLEle
  * out rather than written wrong.
  */
 function renderTable(node: ProseMirrorNode, attributes: Record<string, unknown>): HTMLElement {
-  const table = element('table', attributes);
+  const doc = getInertDocument();
+  const table = element('table', attributes, doc);
 
   const caption = node.attrs.caption as TableCaption | null;
   if (caption) {
-    table.appendChild(element('caption', caption.attrs)).textContent = caption.text;
+    table.appendChild(element('caption', caption.attrs, doc)).textContent = caption.text;
   }
 
   const cols = node.attrs.cols as TableCols | null;
   if (cols && cols.reduce((sum, col) => sum + (Number(col.span) || 1), 0) === columnCount(node)) {
-    const colgroup = table.appendChild(element('colgroup'));
-    for (const col of cols) colgroup.appendChild(element('col', col));
+    const colgroup = table.appendChild(element('colgroup', {}, doc));
+    for (const col of cols) colgroup.appendChild(element('col', col, doc));
   }
 
   const serializer = DOMSerializer.fromSchema(node.type.schema);
@@ -186,8 +220,8 @@ function renderTable(node: ProseMirrorNode, attributes: Record<string, unknown>)
       if ((row.attrs.section as RowSection) === section) rows.push(row);
     });
     if (rows.length === 0) continue;
-    const group = table.appendChild(element(tag));
-    for (const row of rows) group.appendChild(serializer.serializeNode(row));
+    const group = table.appendChild(element(tag, {}, doc));
+    for (const row of rows) group.appendChild(serializer.serializeNode(row, { document: doc }));
   }
   return table;
 }
@@ -215,7 +249,7 @@ class ComposeTableView extends TableView {
     this.caption?.remove();
     this.caption = null;
     if (!caption) return;
-    this.caption = element('caption', { ...caption.attrs, contenteditable: 'false' });
+    this.caption = element('caption', { ...caption.attrs, contenteditable: 'false' }, this.table.ownerDocument);
     this.caption.textContent = caption.text;
     this.table.prepend(this.caption);
   }
@@ -325,15 +359,43 @@ function setStyleProperty(property: string, value: string | null) {
   };
 }
 
+/** Strip CSS declarations that can fetch remote URLs or execute expressions
+ *  from pasted HTML before ProseMirror parses it into the live DOM. */
+function stripUnsafePastedCss(html: string): string {
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  for (const el of Array.from(doc.body.querySelectorAll('[style]'))) {
+    const raw = el.getAttribute('style') ?? '';
+    const uncommented = raw.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
+    const kept = uncommented
+      .split(';')
+      .map((d) => d.trim())
+      .filter((decl) => {
+        if (!decl) return false;
+        const lower = decl.toLowerCase();
+        return !['url(', 'expression(', '\\', '@', 'javascript:'].some((needle) => lower.includes(needle));
+      });
+    if (kept.length > 0) el.setAttribute('style', kept.join('; '));
+    else el.removeAttribute('style');
+  }
+  return doc.body.innerHTML;
+}
+
 /**
- * Pasted HTML passes through `dropUnreadableColors` before it is parsed: the
- * schema keeps inline styles (for webmail drafts), so a colour the source app's
- * theme put on copied text would otherwise be sent as it is.
+ * Pasted HTML passes through `dropUnreadableColors` and `stripUnsafePastedCss`
+ * before it is parsed: the schema keeps inline styles (for webmail drafts), so
+ * a colour the source app's theme put on copied text would otherwise be sent as
+ * it is, and a remote `url(...)` on a pasted link/cell would fetch in the live
+ * WebView DOM.
  */
 const ReadablePaste = Extension.create({
   name: 'readablePaste',
   addProseMirrorPlugins() {
-    return [new Plugin({ key: new PluginKey('readablePaste'), props: { transformPastedHTML: dropUnreadableColors } })];
+    return [
+      new Plugin({
+        key: new PluginKey('readablePaste'),
+        props: { transformPastedHTML: (html) => stripUnsafePastedCss(dropUnreadableColors(html)) },
+      }),
+    ];
   },
 });
 
@@ -491,6 +553,121 @@ const FontControls = Extension.create({
   },
 });
 
+/** Safe inline raster image sources rendered directly in the live editor DOM.
+ *  SVG is intentionally excluded (`image/svg+xml` can carry script/references). */
+const LOCAL_INLINE_IMAGE_RE = /^data:image\/(?:png|jpeg|gif|webp);/i;
+
+function isLocalInlineImageSrc(src: string): boolean {
+  return src.startsWith('cid:') || LOCAL_INLINE_IMAGE_RE.test(src);
+}
+
+/** Safe CSS presentation properties applied to a live `<img>` inside the
+ *  ProseMirror NodeView (never `url()`, `position`, `z-index`, or `display`). */
+const SAFE_LIVE_IMAGE_STYLE_PROPS = new Set([
+  'width',
+  'height',
+  'max-width',
+  'max-height',
+  'min-width',
+  'min-height',
+  'border',
+  'border-top',
+  'border-right',
+  'border-bottom',
+  'border-left',
+  'border-color',
+  'border-style',
+  'border-width',
+  'border-radius',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'vertical-align',
+  'background-color',
+]);
+
+function safeLiveImageStyleEntries(style: string | null): [string, string][] {
+  if (!style) return [];
+  const uncommented = style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
+  const entries: [string, string][] = [];
+  for (const rawDecl of uncommented.split(';')) {
+    const colon = rawDecl.indexOf(':');
+    if (colon === -1) continue;
+    const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+    const val = rawDecl.slice(colon + 1).trim();
+    if (!prop || !val || !SAFE_LIVE_IMAGE_STYLE_PROPS.has(prop)) continue;
+    const lower = val.toLowerCase();
+    if (['url(', 'expression(', '\\', '@', 'javascript:'].some((needle) => lower.includes(needle))) continue;
+    entries.push([prop, val]);
+  }
+  return entries;
+}
+
+function numericDimension(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  const match = /^(\d+(?:\.\d+)?)\s*(?:px)?$/i.exec(raw.trim());
+  return match ? Number(match[1]) : null;
+}
+
+function applyLocalImageAttrs(img: HTMLImageElement, node: ProseMirrorNode): void {
+  const src = typeof node.attrs.src === 'string' ? node.attrs.src : '';
+  img.src = src;
+  if (typeof node.attrs.alt === 'string') img.alt = node.attrs.alt;
+  else img.removeAttribute('alt');
+  if (typeof node.attrs.title === 'string') img.title = node.attrs.title;
+  else img.removeAttribute('title');
+  if (node.attrs.width != null && String(node.attrs.width).trim() !== '') {
+    img.setAttribute('width', String(node.attrs.width));
+  } else {
+    img.removeAttribute('width');
+  }
+  if (node.attrs.height != null && String(node.attrs.height).trim() !== '') {
+    img.setAttribute('height', String(node.attrs.height));
+  } else {
+    img.removeAttribute('height');
+  }
+  img.removeAttribute('style');
+  const styleEntries = safeLiveImageStyleEntries(typeof node.attrs.style === 'string' ? node.attrs.style : null);
+  for (const [prop, val] of styleEntries) {
+    img.style.setProperty(prop, val);
+  }
+  const hasExplicitHeight = img.hasAttribute('height') || styleEntries.some(([prop]) => prop === 'height');
+  const hasExplicitWidth = img.hasAttribute('width') || styleEntries.some(([prop]) => prop === 'width');
+  img.className =
+    hasExplicitHeight && !hasExplicitWidth
+      ? 'inline-block align-middle max-w-full my-0'
+      : 'inline-block align-middle max-w-full h-auto my-0';
+}
+
+function applyRemotePlaceholderAttrs(placeholder: HTMLSpanElement, node: ProseMirrorNode): void {
+  const src = typeof node.attrs.src === 'string' ? node.attrs.src : '';
+  placeholder.setAttribute('data-remote-image-placeholder', 'true');
+  placeholder.setAttribute('contenteditable', 'false');
+  const w = numericDimension(node.attrs.width);
+  const h = numericDimension(node.attrs.height);
+  const compact = (w !== null && w <= 48) || (h !== null && h <= 48);
+  placeholder.className = compact
+    ? 'inline-flex items-center align-middle px-1 py-0 rounded border border-dashed border-gray-300 bg-gray-50 text-[10px] leading-tight text-gray-500 select-none'
+    : 'inline-flex items-center align-middle px-2 py-0.5 rounded border border-dashed border-gray-300 bg-gray-50 text-xs text-gray-500 select-none';
+  placeholder.title = src;
+  const alt = typeof node.attrs.alt === 'string' ? node.attrs.alt.trim() : '';
+  let hostLabel = '';
+  try {
+    hostLabel = new URL(src).hostname;
+  } catch {
+    hostLabel = '';
+  }
+  placeholder.textContent = alt || hostLabel || 'IMG';
+}
+
 export const composeEditorExtensions: Extensions = [
   StarterKit.configure({
     // We want StarterKit defaults but explicit about a few things.
@@ -518,54 +695,72 @@ export const composeEditorExtensions: Extensions = [
   Underline,
   Indentation,
   // Align with docSchema.ts: strip `target` so tauri-plugin-shell cannot open
-  // `<a target="_blank">` clicks directly without ExternalLinkDialog confirmation.
+  // `<a target="_blank">` clicks directly without ExternalLinkDialog confirmation,
+  // while preserving inline `style` (signature/CTA link styling).
   Link.extend({
     addAttributes() {
       const { target: _target, ...attributes } = this.parent?.() ?? {};
-      return attributes;
+      return {
+        ...attributes,
+        ...verbatim('style'),
+      };
     },
   }).configure({
     openOnClick: false,
     autolink: true,
     HTMLAttributes: { rel: 'noopener noreferrer', target: null },
   }),
-  // Inline images: keep `src` intact in the ProseMirror document so `getHTML()`
-  // never destroys hosted signature logos or synced provider drafts, while
-  // rendering remote URLs as a non-fetching placeholder in the live editor DOM.
+  // Inline images (`inline: true`) so `Link` marks can wrap `<img>` (#406) and
+  // multiple icons can sit side by side (#405). Keep `src` intact in the
+  // ProseMirror document so serialized HTML never destroys hosted signature
+  // logos or synced drafts, while rendering remote/SVG URLs as a non-fetching
+  // placeholder in the live editor DOM.
   Image.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        ...verbatim('width', 'height', 'style'),
+      };
+    },
     addNodeView() {
-      return ({ node }) => {
-        const src = typeof node.attrs.src === 'string' ? node.attrs.src : '';
-        const isLocalInline = src.startsWith('data:image/') || src.startsWith('cid:');
-        if (isLocalInline) {
+      return ({ node: initialNode }) => {
+        let currentNode = initialNode;
+        const initialSrc = typeof initialNode.attrs.src === 'string' ? initialNode.attrs.src : '';
+        const isLocal = isLocalInlineImageSrc(initialSrc);
+        if (isLocal) {
           const img = document.createElement('img');
-          img.className = 'max-w-full h-auto rounded';
-          img.src = src;
-          if (typeof node.attrs.alt === 'string') img.alt = node.attrs.alt;
-          if (typeof node.attrs.title === 'string') img.title = node.attrs.title;
-          if (node.attrs.width != null) img.setAttribute('width', String(node.attrs.width));
-          if (node.attrs.height != null) img.setAttribute('height', String(node.attrs.height));
-          return { dom: img };
+          applyLocalImageAttrs(img, initialNode);
+          return {
+            dom: img,
+            update(updatedNode) {
+              if (updatedNode.type !== currentNode.type) return false;
+              const nextSrc = typeof updatedNode.attrs.src === 'string' ? updatedNode.attrs.src : '';
+              if (!isLocalInlineImageSrc(nextSrc)) return false;
+              currentNode = updatedNode;
+              applyLocalImageAttrs(img, updatedNode);
+              return true;
+            },
+          };
         }
         const placeholder = document.createElement('span');
-        placeholder.setAttribute('data-remote-image-placeholder', 'true');
-        placeholder.className =
-          'inline-flex items-center px-2 py-0.5 rounded border border-dashed border-gray-300 bg-gray-50 text-xs text-gray-500';
-        placeholder.title = src;
-        const alt = typeof node.attrs.alt === 'string' ? node.attrs.alt.trim() : '';
-        let hostLabel = '';
-        try {
-          hostLabel = new URL(src).hostname;
-        } catch {
-          hostLabel = '';
-        }
-        placeholder.textContent = alt || hostLabel || 'IMG';
-        return { dom: placeholder };
+        applyRemotePlaceholderAttrs(placeholder, initialNode);
+        return {
+          dom: placeholder,
+          update(updatedNode) {
+            if (updatedNode.type !== currentNode.type) return false;
+            const nextSrc = typeof updatedNode.attrs.src === 'string' ? updatedNode.attrs.src : '';
+            if (isLocalInlineImageSrc(nextSrc)) return false;
+            currentNode = updatedNode;
+            applyRemotePlaceholderAttrs(placeholder, updatedNode);
+            return true;
+          },
+        };
       };
     },
   }).configure({
+    inline: true,
     allowBase64: true,
-    HTMLAttributes: { class: 'max-w-full h-auto rounded' },
+    HTMLAttributes: {},
   }),
   // Stock rendering adds a `<colgroup>` of `min-width` columns and a
   // `min-width` style for its resize UI; none of that belongs in an email.
@@ -633,3 +828,32 @@ export const composeEditorExtensions: Extensions = [
   Signature,
   PreservedAttributes,
 ];
+
+let cachedComposeSchema: Schema | null = null;
+function getComposeSchema(): Schema {
+  if (!cachedComposeSchema) {
+    cachedComposeSchema = getSchema(composeEditorExtensions);
+  }
+  return cachedComposeSchema;
+}
+
+/** Serialize a ProseMirror document to HTML over an inert document so WebKit
+ *  never fetches remote `<img src="https://...">` URLs during serialization. */
+export function serializeDocHtml(doc: ProseMirrorNode, schema: Schema): string {
+  const inert = getInertDocument();
+  const container = inert.createElement('div');
+  container.appendChild(DOMSerializer.fromSchema(schema).serializeFragment(doc.content, { document: inert }));
+  return container.innerHTML;
+}
+
+/** Parse and re-serialize `html` through the compose ProseMirror schema over
+ *  an inert document (no React mount, no live DOM, no remote image fetches). */
+export function normalizeComposeHtml(html: string): string {
+  if (!html.trim()) return '';
+  const schema = getComposeSchema();
+  const inert = getInertDocument();
+  const container = inert.createElement('div');
+  container.innerHTML = html;
+  const doc = ProseMirrorDOMParser.fromSchema(schema).parse(container);
+  return serializeDocHtml(doc, schema);
+}

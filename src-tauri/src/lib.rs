@@ -161,6 +161,7 @@ macro_rules! app_commands {
             commands::accounts::set_account_settings,
             commands::accounts::get_account_signature,
             commands::accounts::save_account_signature,
+            commands::accounts::inspect_signature_html,
             commands::accounts::import_provider_signature,
             commands::accounts::get_available_categories,
             commands::emails::get_emails,
