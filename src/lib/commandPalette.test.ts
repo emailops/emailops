@@ -196,8 +196,20 @@ describe('buildPaletteItems labels', () => {
         const value = path.split('.').reduce<unknown>((node, k) => (node as Record<string, unknown>)?.[k], tree);
         return typeof value === 'string' ? value : `MISSING ${key}`;
       };
-      const two = [account(), account({ id: 'acc-2', email: 'second@example.org' })];
-      const items = buildPaletteItems(ctx({ t: lookup, en: lookup, accounts: two, lenses: [{ id: 'l', name: 'L' }] }));
+      const two = [account(), account({ id: 'acc-2', email: 'second@example.org', enabled: false })];
+      const items = buildPaletteItems(
+        ctx({
+          t: lookup,
+          en: lookup,
+          accounts: two,
+          folders: [folder('Proyectos')],
+          smartFilters: [
+            { type: 'domain', value: 'acme.test', count: 1 },
+            { type: 'company', value: 'Acme', count: 1 },
+          ],
+          lenses: [{ id: 'l', name: 'L' }],
+        }),
+      );
       const missing = items.flatMap((i) => [i.label, i.hint, ...i.keywords]).filter((s) => s.includes('MISSING'));
       expect({ lng, missing }).toEqual({ lng, missing: [] });
     }
@@ -256,6 +268,28 @@ describe('rankPalette', () => {
     expect(rankPalette(items, 'cuenta')[0]).toEqual({ type: 'search' });
     expect(rankPalette(items, 'carpeta')[0]).toEqual({ type: 'search' });
     expect(rowIds(rankPalette(items, 'cuenta uli'))[0]).toBe('account:acc-1');
+  });
+
+  it('keeps a kind word below the search row when a label is made of it', () => {
+    // "Todas las cuentas" / "All accounts": only "todas" / "all" names it.
+    const two = [account(), account({ id: 'acc-2', email: 'second@example.org' })];
+    const multi = buildPaletteItems(ctx({ accounts: two }));
+    for (const q of ['cuenta', 'cuentas', 'account', 'acc']) {
+      expect(rankPalette(multi, q)[0]).toEqual({ type: 'search' });
+    }
+    expect(rowIds(rankPalette(multi, 'todas'))[0]).toBe(`account:${ALL_ACCOUNTS_ID}`);
+    expect(rowIds(rankPalette(multi, 'all accounts'))[0]).toBe(`account:${ALL_ACCOUNTS_ID}`);
+
+    const ZH: Record<string, string> = { 'sidebar:allAccounts': '全部账户', 'inbox:palette.kind.account': '账户' };
+    const zh = buildPaletteItems(ctx({ t: (key) => ZH[key] ?? lastSegment(key), accounts: two }));
+    expect(rankPalette(zh, '账户')[0]).toEqual({ type: 'search' });
+    expect(rowIds(rankPalette(zh, '全部'))[0]).toBe(`account:${ALL_ACCOUNTS_ID}`);
+  });
+
+  it('finds a dot-delimited IMAP subfolder by its last name', () => {
+    const dotted: Folder = { ...folder('INBOX.Clients.Acme'), delimiter: '.' };
+    const withFolder = buildPaletteItems(ctx({ folders: [dotted] }));
+    expect(rowIds(rankPalette(withFolder, 'acme'))[0]).toBe('folder:INBOX.Clients.Acme');
   });
 
   it('finds an account by the address the sidebar shows', () => {

@@ -28,8 +28,9 @@ export interface PaletteItem {
   id: string;
   kind: PaletteKind;
   label: string;
-  /** Shown beside the label (the kind, an account's name). Matched, but never
-   *  enough alone: "account" names no one place. */
+  /** Shown beside the label: the kind ("Account"), then any details after
+   *  " · " (an account's name). Matched, but never enough alone: "account"
+   *  names no one place. */
   hint: string;
   /** Matched like the label: the English name and id, so `sent` finds Sent in
    *  any language, and an account's name. */
@@ -253,12 +254,13 @@ function words(s: string): string[] {
     );
 }
 
-/** The words a label names its place by: an address or domain (an account,
- *  a sender, domain or company filter) without its top-level domain, since
- *  "com" or "es" names no one place. */
-function anchorLabelWords(label: string): string[] {
-  const ws = words(label);
-  return /^\S+\.\p{L}{2,}$/u.test(label) ? ws.slice(0, -1) : ws;
+/** Words of an account's or filter's label, without the top-level domain of
+ *  an address or domain: "com" or "es" names no one place. Folders keep
+ *  theirs, since "Clients.Acme" is a path. */
+function labelAnchorWords(item: PaletteItem): string[] {
+  const ws = words(item.label);
+  const addressLike = item.kind === 'account' || item.kind === 'filter';
+  return addressLike && /^\S+\.\p{L}{2,}$/u.test(item.label) ? ws.slice(0, -1) : ws;
 }
 
 // How well an item matches, lower is better; null for no match. 0–2 are strong:
@@ -270,7 +272,12 @@ function anchorLabelWords(label: string): string[] {
 function matchTier(item: PaletteItem, query: string, tokens: string[]): number | null {
   const labelWords = words(item.label);
   const keywordWords = item.keywords.flatMap(words);
-  const anchorWords = [...anchorLabelWords(item.label), ...keywordWords];
+  // The kind, in English and as shown, names no one place even inside a label
+  // ("Todas las cuentas" is named by "todas").
+  const kindWords = [item.kind, ...words(item.hint.split(' · ')[0])];
+  const anchorWords = [...labelAnchorWords(item), ...keywordWords].filter(
+    (w) => !kindWords.some((k) => w.startsWith(k)),
+  );
   const allWords = [...labelWords, ...keywordWords, ...words(item.hint), item.kind];
   const startsAny = (ws: string[], tok: string) => ws.some((w) => w.startsWith(tok));
   if (tokens.every((tok) => startsAny(allWords, tok)) && tokens.some((tok) => startsAny(anchorWords, tok))) {

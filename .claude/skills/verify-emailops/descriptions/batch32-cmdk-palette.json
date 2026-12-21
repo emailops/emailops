@@ -40,6 +40,8 @@
     "src/lib/commandPalette.test.ts::finds a word inside a Chinese label, which has no spaces": "En chino, una palabra dentro de la etiqueta («发送» en «已发送») abre el sitio, aunque no haya espacios.",
     "src/components/Search/SearchBar.palette.test.tsx::wraps the highlight at both ends": "Las flechas dan la vuelta: ArrowUp en la primera fila va a la última y ArrowDown en la última vuelve a la primera.",
     "src/components/Search/SearchBar.palette.test.tsx::opens a place on click, not on the press alone": "Una fila se abre con el clic completo, no al pulsar: arrastrar fuera la cancela y el clic derecho no navega.",
-    "src/components/Search/SearchBar.palette.test.tsx::keeps the places when a sender lookup answers after the query moved on": "Si la sugerencia de remitente de un «from:» llega tarde, no tapa las filas de ⌘K ni secuestra Enter."
+    "src/components/Search/SearchBar.palette.test.tsx::keeps the places when a sender lookup answers after the query moved on": "Si la sugerencia de remitente de un «from:» llega tarde, no tapa las filas de ⌘K ni secuestra Enter.",
+    "src/lib/commandPalette.test.ts::keeps a kind word below the search row when a label is made of it": "Con varias cuentas, «cuenta», «account» o «账户» solos siguen buscando correo; «todas» o «all accounts» abren Todas las cuentas.",
+    "src/lib/commandPalette.test.ts::finds a dot-delimited IMAP subfolder by its last name": "Una subcarpeta IMAP con punto como separador («Clients.Acme») se abre escribiendo su último nombre («acme»)."
   }
 }
