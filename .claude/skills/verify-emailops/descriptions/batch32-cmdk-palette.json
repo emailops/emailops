@@ -50,6 +50,8 @@
     "src/lib/commandPalette.test.ts::finds an inbox category, also by its English name, and a virtual one": "«promo», «updates» (en cualquier idioma) o una palabra del nombre de una categoría virtual la abren; «categoría» sola sigue buscando correo.",
     "src/lib/commandPalette.test.ts::carries each account colour, and none for All accounts": "Cada cuenta de ⌘K lleva el color que tiene en la lista de correos; Todas las cuentas y los demás sitios no llevan.",
     "src/components/Search/SearchBar.palette.test.tsx::shows an account in its colour, as the mail list does": "Una cuenta en ⌘K se pinta con un punto de su color, como en la lista de correos y la barra lateral.",
-    "src/components/Search/SearchBar.accountChip.test.tsx::marks each hit with its account colour on the left edge, as the mail list does": "Cada correo encontrado en ⌘K lleva a la izquierda una banda con el color de su cuenta, como las filas de la lista, también buscando en una sola cuenta."
+    "src/components/Search/SearchBar.accountChip.test.tsx::marks each hit with its account colour on the left edge, as the mail list does": "Cada correo encontrado en ⌘K lleva a la izquierda una banda con el color de su cuenta, como las filas de la lista, también buscando en una sola cuenta.",
+    "src/lib/inboxCategories.test.ts::shows provider tabs for a single non-IMAP account only": "Una cuenta que no es IMAP muestra las pestañas de categoría del proveedor; una cuenta IMAP sola no las muestra (regla compartida por el inbox y ⌘K).",
+    "src/lib/inboxCategories.test.ts::shows them in All accounts when any enabled account is not IMAP": "En Todas las cuentas, las pestañas de proveedor salen si alguna cuenta activa no es IMAP; las cuentas desactivadas no cuentan."
   }
 }

@@ -568,7 +568,7 @@ export function SearchBar({
                       onClick={() => handleResultClick(email)}
                       className="relative w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors border-b border-gray-100"
                     >
-                      {/* The account's colour on the left edge, as the mail list marks rows. */}
+                      {/* The account's colour on the left edge, like the mail list's band in All accounts, here in every scope. */}
                       <span
                         data-testid="account-bar"
                         className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r ${accountColorClass(accounts, email.accountId)}`}

@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such as `from:`, quotes or `-word`) searches mail as before. Matching works
   word by word, ignores accents, accepts the English names in every language,
   and leaves a lone kind word such as "settings" to the mail search. Accounts
-  show their colour, and every mail hit carries its account's colour band, as
-  in the mail list.
+  show their colour, and every mail hit carries its account's colour band on
+  the left, in every account scope.
 - **Virtual inbox categories and secondary tag-filter chips.** Create custom
   inbox tabs backed by OR-groups of tags (`priority`, `intent`, `topic`,
   `company`, with company autocomplete that resolves domain stems) alongside

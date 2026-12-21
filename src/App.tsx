@@ -78,6 +78,7 @@ import { appendFilterToken, filterToken } from '@/lib/filterQuery';
 import { showGpuRuntimeNotice } from '@/lib/gpuRuntimeNotice';
 import {
   buildInboxQueryFilter,
+  inboxShowsProviderTabs,
   resolveActiveInboxTab,
   resolveVisibleProviderCategories,
   shouldRefetchOnClassificationComplete,
@@ -588,9 +589,8 @@ function AppInner() {
     () => virtualCategoriesForScope(virtualCategories, activeAccountId, isUnified, enabledAccountIds),
     [virtualCategories, activeAccountId, isUnified, enabledAccountIds],
   );
-  const showInboxCategoryFilter =
-    (isUnified ? accounts.some((a) => a.enabled && a.provider !== 'imap') : activeAccount?.provider !== 'imap') &&
-    viewMode === 'inbox';
+  const providerTabsShown = inboxShowsProviderTabs(accounts, activeAccount, isUnified);
+  const showInboxCategoryFilter = providerTabsShown && viewMode === 'inbox';
   const visibleInboxProviderKeys = useMemo(
     () =>
       resolveVisibleProviderCategories(
@@ -1617,15 +1617,14 @@ function AppInner() {
   const paletteLenses = useLensStore((s) => s.lenses);
   // The category tabs the inbox shows, whichever view is open now (the inbox's
   // own list is only computed while it is the view).
-  const paletteInboxCategories = useMemo(() => {
-    const providerTabs = isUnified
-      ? accounts.some((a) => a.enabled && a.provider !== 'imap')
-      : activeAccount?.provider !== 'imap';
-    return resolveVisibleProviderCategories(
-      providerTabs ? (availableCategories ?? undefined) : undefined,
-      scopedVirtualCategories,
-    );
-  }, [isUnified, accounts, activeAccount, availableCategories, scopedVirtualCategories]);
+  const paletteInboxCategories = useMemo(
+    () =>
+      resolveVisibleProviderCategories(
+        providerTabsShown ? (availableCategories ?? undefined) : undefined,
+        scopedVirtualCategories,
+      ),
+    [providerTabsShown, availableCategories, scopedVirtualCategories],
+  );
   const paletteItems = useMemo(
     () =>
       isSearchOpen
