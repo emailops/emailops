@@ -56,6 +56,7 @@ import type {
   FilterSuggestion,
   IcsImportPreview,
   IcsImportSummary,
+  InboxTabCountQuery,
   InboxTagFilter,
   InviteResponseOutcome,
   JunkConfig,
@@ -379,6 +380,14 @@ export async function autocompleteTagValues(
     accountIds: accountIds && accountIds.length > 0 ? accountIds : undefined,
     limit,
   });
+}
+
+/** Compute capped (`99+` -> `100`) unread thread counts per visible inbox tab in one DB call. */
+export async function getInboxTabUnreadCounts(
+  accountId: string | null,
+  tabs: InboxTabCountQuery[],
+): Promise<Record<string, number>> {
+  return invoke('get_inbox_tab_unread_counts', { accountId, tabs });
 }
 
 /** Custom folders of one account, sorted by display name. Empty for

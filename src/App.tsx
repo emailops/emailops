@@ -56,6 +56,7 @@ import { useColumnSpace } from '@/hooks/useColumnSpace';
 import { useEmails } from '@/hooks/useEmails';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { useInboxActiveTab } from '@/hooks/useInboxActiveTab';
+import { useInboxTabUnreadCounts } from '@/hooks/useInboxTabUnreadCounts';
 import { usePersistedPref } from '@/hooks/usePersistedPref';
 import { useSmartFilters } from '@/hooks/useSmartFilters';
 import { i18n } from '@/i18n';
@@ -640,6 +641,19 @@ function AppInner() {
   viewModeRef.current = viewMode;
   const inboxQueryFilterRef = useRef(inboxQueryFilter);
   inboxQueryFilterRef.current = inboxQueryFilter;
+
+  const [tabUnreadRefreshNonce, setTabUnreadRefreshNonce] = useState(0);
+  const inboxUnreadActivityKey = useMemo(() => emails.map((e) => `${e.id}:${e.isRead ? 1 : 0}`).join(','), [emails]);
+  const inboxTabUnreadCounts = useInboxTabUnreadCounts({
+    accountId: queryAccountId,
+    hasAccount: Boolean(activeAccountId),
+    isUnified,
+    visibleProviderKeys: visibleInboxProviderKeys,
+    scopedVirtualCategories,
+    enabled: viewMode === 'inbox' && inboxReady,
+    activityKey: inboxUnreadActivityKey,
+    refreshNonce: tabUnreadRefreshNonce,
+  });
   // Sync batches arrive back to back — from every account at once in the
   // All-accounts view — and each refetch re-runs the list and count queries.
   const [syncBatchRefetch] = useState(() =>
@@ -1217,9 +1231,13 @@ function AppInner() {
     );
 
     // Refresh tag-filtered inbox views (virtual categories, Primary with
-    // hideFromPrimary, secondary tag chips) once a classification/reclassify batch completes.
+    // hideFromPrimary, secondary tag chips) and tab unread badges once a
+    // classification/reclassify batch completes.
     unlisteners.push(
       listen<{ status: string; total: number }>('classification-progress', (event) => {
+        if (event.payload.status === 'complete' && event.payload.total > 0) {
+          setTabUnreadRefreshNonce((n) => n + 1);
+        }
         if (shouldRefetchOnClassificationComplete(viewModeRef.current, inboxQueryFilterRef.current, event.payload)) {
           silentRefetchEmailsRef.current();
         }
@@ -2139,6 +2157,7 @@ function AppInner() {
                     activeTab={resolvedInboxTab}
                     onSelectTab={handleSelectInboxTab}
                     virtualCategories={scopedVirtualCategories}
+                    tabUnreadCounts={viewMode === 'inbox' ? inboxTabUnreadCounts : undefined}
                     onManageVirtualCategories={handleOpenVirtualCategoriesModal}
                     tagSuggestions={smartFilters}
                     selectedTagChips={selectedTagChips}

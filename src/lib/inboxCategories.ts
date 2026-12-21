@@ -1,5 +1,6 @@
 import type {
   EmailCategory,
+  InboxTabCountQuery,
   InboxTabKey,
   InboxTagFilter,
   ScopedTagExclude,
@@ -10,6 +11,9 @@ import type {
 } from '@/types';
 
 export const BUILTIN_NEWSLETTERS_ID = 'builtin-newsletters';
+
+/** Mirrors backend `TAB_UNREAD_CAP`: values above 99 render as `"99+"`. */
+export const TAB_UNREAD_CAP = 99;
 
 /** Mirrors backend `MAX_TAGS_PER_GROUP` so secondary chips never exceed IPC limits. */
 export const MAX_TAGS_PER_GROUP = 20;
@@ -269,6 +273,44 @@ export function shouldRefetchOnClassificationComplete(
   if (payload.status !== 'complete' || payload.total <= 0) return false;
   if (viewMode !== 'inbox') return false;
   return inboxQueryFilter?.tagFilter !== null && inboxQueryFilter?.tagFilter !== undefined;
+}
+
+/** Format an inbox tab unread count (`0` -> hidden, `1..99` -> `"N"`, `>= 100` -> `"99+"`). */
+export function formatUnreadBadge(count: number | undefined): string | null {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) return null;
+  return count > TAB_UNREAD_CAP ? `${TAB_UNREAD_CAP}+` : String(Math.floor(count));
+}
+
+/** Build the batch query descriptors for every visible inbox tab's unread counter. */
+export function buildInboxTabCountQueries(
+  visibleProviderKeys: readonly EmailCategory[],
+  scopedVirtualCategories: readonly VirtualCategory[],
+  isUnified: boolean,
+): InboxTabCountQuery[] {
+  const enabledVirtuals = scopedVirtualCategories.filter((vc) => vc.enabled);
+  const totalTabs = visibleProviderKeys.length + enabledVirtuals.length;
+  const queries: InboxTabCountQuery[] = [];
+
+  if (totalTabs > 1) {
+    queries.push({ key: 'all', category: null, tagFilter: null });
+  }
+  for (const cat of visibleProviderKeys) {
+    const filter = buildInboxQueryFilter({ kind: 'category', category: cat }, scopedVirtualCategories, [], isUnified);
+    queries.push({
+      key: serializeInboxTabKey({ kind: 'category', category: cat }),
+      category: filter.category,
+      tagFilter: filter.tagFilter,
+    });
+  }
+  for (const vc of enabledVirtuals) {
+    const filter = buildInboxQueryFilter({ kind: 'virtual', id: vc.id }, scopedVirtualCategories, [], isUnified);
+    queries.push({
+      key: serializeInboxTabKey({ kind: 'virtual', id: vc.id }),
+      category: filter.category,
+      tagFilter: filter.tagFilter,
+    });
+  }
+  return queries;
 }
 
 /**

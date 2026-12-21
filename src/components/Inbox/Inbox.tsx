@@ -6,6 +6,7 @@ import { accountColorClass } from '@/lib/colors';
 import { filterFromQuery } from '@/lib/filterQuery';
 import {
   BUILTIN_NEWSLETTERS_ID,
+  formatUnreadBadge,
   resolveActiveInboxTab,
   resolveVisibleProviderCategories,
   VIRTUAL_CATEGORY_DOT,
@@ -76,6 +77,8 @@ interface InboxProps {
   onSelectTab?: (tab: InboxTabKey) => void;
   /** User-configured virtual categories rendered alongside provider category tabs. */
   virtualCategories?: VirtualCategory[];
+  /** Capped unread thread counts (`100` -> `"99+"`) keyed by serialized `InboxTabKey`. */
+  tabUnreadCounts?: Record<string, number>;
   /** Open the virtual categories manager modal (optionally pre-filled with tag chips). */
   onManageVirtualCategories?: (prefillTags?: TagCriterion[]) => void;
   /** Ranked tag suggestions powering the collapsible tag-chip filter bar. */
@@ -220,6 +223,7 @@ export function Inbox({
   activeTab: controlledActiveTab,
   onSelectTab,
   virtualCategories = [],
+  tabUnreadCounts,
   onManageVirtualCategories,
   tagSuggestions = [],
   selectedTagChips = [],
@@ -718,6 +722,7 @@ export function Inbox({
                 textColor="text-primary-600"
                 activeColor="text-primary-600 border-primary-600"
                 label={t('inbox:allCategories')}
+                unreadCount={tabUnreadCounts?.all}
                 icon={
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -734,6 +739,7 @@ export function Inbox({
                 textColor={textColor}
                 activeColor={activeColor}
                 label={t(`inbox:categoryFilter.${key}` as const)}
+                unreadCount={tabUnreadCounts?.[`category:${key}`]}
                 icon={icon}
               />
             ))}
@@ -746,6 +752,7 @@ export function Inbox({
                 textColor={VIRTUAL_CATEGORY_TAB_TEXT[vc.color] ?? VIRTUAL_CATEGORY_TAB_TEXT.cyan}
                 activeColor={VIRTUAL_CATEGORY_TAB_ACTIVE[vc.color] ?? VIRTUAL_CATEGORY_TAB_ACTIVE.cyan}
                 label={virtualTabLabel(vc)}
+                unreadCount={tabUnreadCounts?.[`virtual:${vc.id}`]}
                 icon={
                   <span
                     className={`w-2 h-2 rounded-full ${VIRTUAL_CATEGORY_DOT[vc.color] ?? VIRTUAL_CATEGORY_DOT.cyan}`}
@@ -884,10 +891,21 @@ interface CategoryTabProps {
   /** Tailwind classes applied to text + border-bottom when active. */
   activeColor: string;
   label: string;
+  unreadCount?: number;
   icon: ReactNode;
 }
 
-function CategoryTab({ isActive, disabled, onClick, textColor, activeColor, label, icon }: CategoryTabProps) {
+function CategoryTab({
+  isActive,
+  disabled,
+  onClick,
+  textColor,
+  activeColor,
+  label,
+  unreadCount,
+  icon,
+}: CategoryTabProps) {
+  const unreadBadge = formatUnreadBadge(unreadCount);
   return (
     <button
       role="tab"
@@ -904,6 +922,16 @@ function CategoryTab({ isActive, disabled, onClick, textColor, activeColor, labe
     >
       <span>{icon}</span>
       <span>{label}</span>
+      {unreadBadge && (
+        <span
+          data-testid="category-tab-unread-badge"
+          className={`inline-flex items-center justify-center min-w-[1.125rem] h-4 px-1 rounded-full text-[10px] font-semibold tabular-nums ${
+            isActive ? 'bg-primary-100 text-primary-700' : 'bg-gray-100 text-gray-600'
+          }`}
+        >
+          {unreadBadge}
+        </span>
+      )}
     </button>
   );
 }

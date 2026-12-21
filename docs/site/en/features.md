@@ -164,7 +164,8 @@ conversations where any message carries at least one tag in its group (`priority
 **All** still shows everything; IMAP accounts gain a **Primary** tab whenever a virtual
 category is enabled. Each virtual category can apply to **All accounts** or **Selected
 accounts**, and **Also show in All accounts** (on by default) keeps it visible in the unified
-view filtered strictly to those accounts with a banner above the list naming them.
+view filtered strictly to those accounts with a banner above the list naming them. Every
+category and virtual category tab displays its unread conversation count, capped at `99+`.
 
 <!-- claim:feat-organize-tag-chips -->
 A collapsible tag-filter bar below the inbox tabs lets you check tag chips to narrow the active

@@ -261,4 +261,24 @@ describe('Inbox virtual category tabs & tag filter bar', () => {
     });
     expect(container.querySelector('[data-testid="virtual-category-accounts-banner"]')).toBeNull();
   });
+
+  it('renders capped unread badges (1..99 and 99+) on category and virtual tabs and omits zero counts', async () => {
+    await mount({
+      activeTab: { kind: 'category', category: 'primary' },
+      tabUnreadCounts: {
+        all: 100,
+        'category:primary': 7,
+        'category:updates': 0,
+        'virtual:builtin-newsletters': 100,
+        'virtual:vc-product': 3,
+      },
+    });
+
+    const renderedTabs = tabs();
+    expect(renderedTabs[0].querySelector('[data-testid="category-tab-unread-badge"]')?.textContent).toBe('99+');
+    expect(renderedTabs[1].querySelector('[data-testid="category-tab-unread-badge"]')?.textContent).toBe('7');
+    expect(renderedTabs[2].querySelector('[data-testid="category-tab-unread-badge"]')).toBeNull();
+    expect(renderedTabs[3].querySelector('[data-testid="category-tab-unread-badge"]')?.textContent).toBe('99+');
+    expect(renderedTabs[4].querySelector('[data-testid="category-tab-unread-badge"]')?.textContent).toBe('3');
+  });
 });

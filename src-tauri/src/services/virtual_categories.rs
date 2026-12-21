@@ -1,11 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::db::Database;
+use crate::db::{AccountScope, Database};
 use crate::models::error::{AppError, Result};
 use crate::models::{
-    InboxTagFilter, ScopedTagExclude, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES, ALLOWED_TAG_TYPES,
-    ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY, MAX_EXCLUDE_TAGS, MAX_INCLUDE_GROUPS,
-    MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES,
+    InboxTabCountQuery, InboxTagFilter, ScopedTagExclude, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES,
+    ALLOWED_TAG_TYPES, ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY, MAX_EXCLUDE_TAGS,
+    MAX_INCLUDE_GROUPS, MAX_TAB_COUNT_QUERIES, MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES, TAB_UNREAD_CAP,
 };
 
 pub const VIRTUAL_CATEGORIES_PREF_KEY: &str = "virtual_categories";
@@ -458,6 +458,39 @@ pub fn autocomplete_tag_values(
     db.autocomplete_tag_values(&clean_type, prefix, &clean_accounts, clamped_limit)
 }
 
+/// Compute capped (`TAB_UNREAD_CAP + 1` = 100 for `99+`) unread thread counts
+/// for each requested inbox tab in one batch call.
+pub fn get_inbox_tab_unread_counts(
+    db: &Database,
+    account_id: Option<&str>,
+    tabs: &[InboxTabCountQuery],
+) -> Result<HashMap<String, i32>> {
+    if tabs.len() > MAX_TAB_COUNT_QUERIES {
+        return Err(AppError::InvalidInput(format!(
+            "At most {MAX_TAB_COUNT_QUERIES} inbox tabs can be counted per request"
+        )));
+    }
+    let scope = match account_id {
+        Some(id) => AccountScope::Account(id),
+        None => AccountScope::AllEnabled,
+    };
+    let mut out = HashMap::with_capacity(tabs.len());
+    for tab in tabs {
+        let key = tab.key.trim();
+        if key.is_empty() || key.chars().count() > 128 {
+            return Err(AppError::InvalidInput(
+                "Inbox tab key must be between 1 and 128 characters".to_string(),
+            ));
+        }
+        let clean_cat = validate_inbox_category(tab.category.as_deref())?;
+        let clean_tf = validate_inbox_tag_filter(tab.tag_filter.as_ref())?;
+        let count =
+            db.count_unread_inbox_threads_capped(scope, clean_cat.as_deref(), clean_tf.as_ref(), TAB_UNREAD_CAP)?;
+        out.insert(key.to_string(), count);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,5 +773,47 @@ mod tests {
         assert!(autocomplete_tag_values(&db, "COMPANY", "ac", &[], Some(200))
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn get_inbox_tab_unread_counts_validates_inputs_and_returns_counts_per_tab() {
+        let db = Database::new_for_testing().unwrap();
+        let too_many: Vec<InboxTabCountQuery> = (0..=MAX_TAB_COUNT_QUERIES)
+            .map(|i| InboxTabCountQuery {
+                key: format!("virtual:vc-{i}"),
+                category: None,
+                tag_filter: None,
+            })
+            .collect();
+        assert!(matches!(
+            get_inbox_tab_unread_counts(&db, None, &too_many),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        let bad_cat = vec![InboxTabCountQuery {
+            key: "category:invalid".to_string(),
+            category: Some("invalid".to_string()),
+            tag_filter: None,
+        }];
+        assert!(matches!(
+            get_inbox_tab_unread_counts(&db, None, &bad_cat),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        let valid = vec![
+            InboxTabCountQuery {
+                key: "all".to_string(),
+                category: None,
+                tag_filter: None,
+            },
+            InboxTabCountQuery {
+                key: "category:primary".to_string(),
+                category: Some("primary".to_string()),
+                tag_filter: None,
+            },
+        ];
+        let counts = get_inbox_tab_unread_counts(&db, None, &valid).unwrap();
+        assert_eq!(counts.get("all"), Some(&0));
+        assert_eq!(counts.get("category:primary"), Some(&0));
     }
 }

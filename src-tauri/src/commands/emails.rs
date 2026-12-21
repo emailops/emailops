@@ -83,6 +83,21 @@ pub async fn get_emails(
     .await
 }
 
+/// Compute capped (`99+` -> `100`) unread thread counts for each visible inbox tab
+/// (All, provider categories, and virtual categories) in one background DB pass.
+#[tauri::command]
+pub async fn get_inbox_tab_unread_counts(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    tabs: Vec<crate::models::InboxTabCountQuery>,
+) -> Result<std::collections::HashMap<String, i32>, AppError> {
+    let db = state.db.clone();
+    super::run_blocking(move || {
+        services::virtual_categories::get_inbox_tab_unread_counts(&db, account_id.as_deref(), &tabs)
+    })
+    .await
+}
+
 /// List the custom folders of one account for the sidebar "Folders" section.
 #[tauri::command]
 pub async fn get_folders(

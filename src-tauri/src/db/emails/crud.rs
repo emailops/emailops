@@ -980,6 +980,201 @@ impl Database {
         (sql, params_vec)
     }
 
+    /// Count unread inbox threads for a single inbox tab (`All`, provider
+    /// category, or virtual category), capped at `cap + 1` (e.g. `100` when
+    /// `cap == 99`, rendered as `99+`).
+    ///
+    /// Mirrors `get_emails_filtered(..., unread_only = true)` semantics:
+    /// - Only non-deleted, non-snoozed inbox threads (latest inbox message decides
+    ///   provider category).
+    /// - A thread counts as unread when ANY live message in the thread is unread.
+    /// - Supports `include_groups`, `exclude_tags`, `account_ids`, and
+    ///   `scoped_excludes` from `InboxTagFilter`.
+    ///
+    /// Picks the narrowest indexed driver per tab shape so counting every tab
+    /// across a 100k+ mailbox finishes in tens of milliseconds.
+    pub fn count_unread_inbox_threads_capped(
+        &self,
+        scope: crate::db::AccountScope<'_>,
+        category: Option<&str>,
+        tag_filter: Option<&crate::models::InboxTagFilter>,
+        cap: i32,
+    ) -> Result<i32> {
+        let active_tag_filter = tag_filter.filter(|f| !f.is_empty());
+        let limit = cap.saturating_add(1).max(1);
+        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        let mut param_idx = 1usize;
+
+        let (e_scope, u_scope, e_tag_scope) = match scope {
+            crate::db::AccountScope::Account(account_id) => {
+                params_vec.push(Box::new(account_id.to_string()));
+                param_idx += 1;
+                ("e.account_id = ?1", "u.account_id = ?1", "e_tag.account_id = ?1")
+            }
+            crate::db::AccountScope::AllEnabled => (
+                "e.account_id IN (SELECT id FROM accounts WHERE enabled = 1)",
+                "u.account_id IN (SELECT id FROM accounts WHERE enabled = 1)",
+                "e_tag.account_id IN (SELECT id FROM accounts WHERE enabled = 1)",
+            ),
+        };
+
+        let mut conditions: Vec<String> = vec![
+            "e.is_deleted = 0".to_string(),
+            "e.mailbox = 'inbox'".to_string(),
+            format!("({})", latest_inbox_email_predicate("e")),
+            super::snoozes::not_snoozed_predicate("e."),
+        ];
+
+        let mut cte_prefix = String::new();
+        let mut has_driver_cte = false;
+        if let Some(tf) = active_tag_filter {
+            let e_tag_allowlist = if !tf.account_ids.is_empty() {
+                let mut placeholders = Vec::with_capacity(tf.account_ids.len());
+                for acc_id in &tf.account_ids {
+                    placeholders.push(format!("?{param_idx}"));
+                    params_vec.push(Box::new(acc_id.clone()));
+                    param_idx += 1;
+                }
+                let in_list = placeholders.join(", ");
+                conditions.push(format!("e.account_id IN ({in_list})"));
+                format!(" AND e_tag.account_id IN ({in_list})")
+            } else {
+                String::new()
+            };
+
+            let mut non_empty_groups = tf.include_groups.iter().filter(|g| !g.is_empty());
+            if let Some(driver_group) = non_empty_groups.next() {
+                let mut branches = Vec::with_capacity(driver_group.len());
+                for tag in driver_group {
+                    let p_type = param_idx;
+                    let p_val = param_idx + 1;
+                    params_vec.push(Box::new(tag.tag_type.clone()));
+                    params_vec.push(Box::new(tag.tag_value.clone()));
+                    param_idx += 2;
+                    branches.push(format!(
+                        "SELECT DISTINCT e_tag.account_id, e_tag.thread_id \
+                         FROM email_tags et INDEXED BY idx_email_tags_type_value \
+                         CROSS JOIN emails e_tag ON e_tag.id = et.email_id \
+                         WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE \
+                           AND e_tag.is_deleted = 0 \
+                           AND e_tag.mailbox NOT IN ('spam', 'trash') \
+                           AND {e_tag_scope}{e_tag_allowlist}"
+                    ));
+                }
+                cte_prefix = format!(
+                    "WITH tag_matched_threads AS MATERIALIZED ({}) ",
+                    branches.join(" UNION ")
+                );
+                has_driver_cte = true;
+            }
+            for extra_group in non_empty_groups {
+                let sub = Self::thread_tags_match_sql(extra_group, &mut params_vec, &mut param_idx);
+                conditions.push(format!("EXISTS ({sub})"));
+            }
+            if !tf.exclude_tags.is_empty() {
+                let sub = Self::thread_tags_match_sql(&tf.exclude_tags, &mut params_vec, &mut param_idx);
+                conditions.push(format!("NOT EXISTS ({sub})"));
+            }
+            for scoped in &tf.scoped_excludes {
+                if !scoped.account_ids.is_empty() && !scoped.tags.is_empty() {
+                    let mut placeholders = Vec::with_capacity(scoped.account_ids.len());
+                    for acc_id in &scoped.account_ids {
+                        placeholders.push(format!("?{param_idx}"));
+                        params_vec.push(Box::new(acc_id.clone()));
+                        param_idx += 1;
+                    }
+                    let sub = Self::thread_tags_match_sql(&scoped.tags, &mut params_vec, &mut param_idx);
+                    conditions.push(format!(
+                        "NOT (e.account_id IN ({}) AND EXISTS ({sub}))",
+                        placeholders.join(", ")
+                    ));
+                }
+            }
+        }
+
+        let thread_has_unread = "EXISTS (SELECT 1 FROM emails u INDEXED BY idx_emails_thread_latest \
+            WHERE u.account_id = e.account_id AND u.thread_id = e.thread_id \
+              AND u.is_read = 0 AND u.is_deleted = 0)";
+
+        let sql = if has_driver_cte {
+            if let Some(cat) = category {
+                conditions.push(format!("e.category = ?{param_idx}"));
+                params_vec.push(Box::new(cat.to_string()));
+                param_idx += 1;
+            }
+            conditions.push(e_scope.to_string());
+            conditions.push(thread_has_unread.to_string());
+            let p_lim = param_idx;
+            params_vec.push(Box::new(limit));
+            let where_clause = conditions.join(" AND ");
+            format!(
+                "{cte_prefix}SELECT COUNT(*) FROM (
+                   SELECT 1
+                   FROM tag_matched_threads tmt
+                   CROSS JOIN emails e INDEXED BY idx_emails_thread_latest
+                     ON e.account_id = tmt.account_id AND e.thread_id = tmt.thread_id
+                   WHERE {where_clause}
+                   LIMIT ?{p_lim}
+                 )"
+            )
+        } else if let Some(cat) = category.filter(|c| *c != "primary") {
+            let p_cat = param_idx;
+            params_vec.push(Box::new(cat.to_string()));
+            param_idx += 1;
+            let from_clause = match scope {
+                crate::db::AccountScope::Account(_) => {
+                    conditions.push(e_scope.to_string());
+                    conditions.push(format!("e.category = ?{p_cat} COLLATE NOCASE"));
+                    "emails e INDEXED BY idx_emails_account_category_nocase"
+                }
+                crate::db::AccountScope::AllEnabled => {
+                    conditions.push(format!("e.category = ?{p_cat}"));
+                    conditions.push(e_scope.to_string());
+                    "emails e INDEXED BY idx_emails_category"
+                }
+            };
+            conditions.push(thread_has_unread.to_string());
+            let p_lim = param_idx;
+            params_vec.push(Box::new(limit));
+            let where_clause = conditions.join(" AND ");
+            format!(
+                "SELECT COUNT(*) FROM (
+                   SELECT 1
+                   FROM {from_clause}
+                   WHERE {where_clause}
+                   LIMIT ?{p_lim}
+                 )"
+            )
+        } else {
+            if let Some(cat) = category {
+                conditions.push(format!("e.category = ?{param_idx}"));
+                params_vec.push(Box::new(cat.to_string()));
+                param_idx += 1;
+            }
+            let p_lim = param_idx;
+            params_vec.push(Box::new(limit));
+            let where_clause = conditions.join(" AND ");
+            format!(
+                "SELECT COUNT(*) FROM (
+                   SELECT DISTINCT e.account_id, e.thread_id
+                   FROM emails u INDEXED BY idx_emails_account_read
+                   CROSS JOIN emails e INDEXED BY idx_emails_thread_latest
+                     ON e.account_id = u.account_id AND e.thread_id = u.thread_id
+                   WHERE {u_scope}
+                     AND u.is_read = 0
+                     AND u.is_deleted = 0
+                     AND {where_clause}
+                   LIMIT ?{p_lim}
+                 )"
+            )
+        };
+
+        let conn = self.reader();
+        let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+        let count: i32 = conn.query_row(&sql, refs.as_slice(), |row| row.get(0))?;
+        Ok(count)
+    }
+
     pub fn get_thread(&self, account_id: &str, thread_id: &str) -> Result<Vec<Email>> {
         let conn = self.reader();
         let mut stmt = conn.prepare(&format!(
@@ -3206,5 +3401,91 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ids_of(primary_rows), vec!["a2-plain", "a2-news", "a1-plain"]);
+    }
+
+    #[test]
+    fn inbox_tag_filter_unread_counts_respect_categories_virtual_tabs_scoping_snoozes_and_cap() {
+        let db = Database::new_for_testing().unwrap();
+        insert_account(&db, "acc1", "a1@example.com");
+        insert_account(&db, "acc2", "a2@example.com");
+
+        // acc1 t1: older unread + newer read -> counts as 1 unread primary thread.
+        insert_email_with_category(&db, "a1-t1-old", "acc1", "t1", 100, "primary");
+        insert_email_with_category(&db, "a1-t1-new", "acc1", "t1", 200, "primary");
+        db.mark_as_read("a1-t1-new").unwrap();
+
+        // acc1 t2: unread newsletter in primary.
+        insert_email_with_category(&db, "a1-t2-news", "acc1", "t2", 300, "primary");
+        db.upsert_email_tag("a1-t2-news", "intent", "newsletter", None).unwrap();
+
+        // acc1 t3: read newsletter -> must not count as unread.
+        insert_email_with_category(&db, "a1-t3-read", "acc1", "t3", 350, "primary");
+        db.upsert_email_tag("a1-t3-read", "intent", "newsletter", None).unwrap();
+        db.mark_as_read("a1-t3-read").unwrap();
+
+        // acc1 t4: unread in updates.
+        insert_email_with_category(&db, "a1-t4-upd", "acc1", "t4", 400, "updates");
+
+        // acc1 t5: snoozed unread -> must not count.
+        insert_email_with_category(&db, "a1-t5-snz", "acc1", "t5", 500, "primary");
+        db.connection()
+            .execute(
+                "INSERT INTO thread_snoozes (account_id, thread_id, snoozed_until, created_at, woke_at) \
+                 VALUES ('acc1', 't5', 9999999999, 0, NULL)",
+                [],
+            )
+            .unwrap();
+
+        // acc2 t6: unread newsletter in primary.
+        insert_email_with_category(&db, "a2-t6-news", "acc2", "t6", 600, "primary");
+        db.upsert_email_tag("a2-t6-news", "intent", "newsletter", None).unwrap();
+
+        // AllEnabled All tab: t1, t2, t4, t6 = 4.
+        assert_eq!(
+            db.count_unread_inbox_threads_capped(AccountScope::AllEnabled, None, None, 99)
+                .unwrap(),
+            4
+        );
+        // Updates tab (sparse provider category driver): t4 = 1 in both scopes.
+        assert_eq!(
+            db.count_unread_inbox_threads_capped(AccountScope::AllEnabled, Some("updates"), None, 99)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.count_unread_inbox_threads_capped(AccountScope::Account("acc1"), Some("updates"), None, 99)
+                .unwrap(),
+            1
+        );
+        // Primary with scoped_excludes for acc1 newsletters only: hides t2, keeps t1 and acc2's t6 = 2.
+        let scoped_primary = crate::models::InboxTagFilter {
+            scoped_excludes: vec![crate::models::ScopedTagExclude {
+                account_ids: vec!["acc1".to_string()],
+                tags: vec![tag_crit("intent", "newsletter")],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            db.count_unread_inbox_threads_capped(AccountScope::AllEnabled, Some("primary"), Some(&scoped_primary), 99)
+                .unwrap(),
+            2
+        );
+        // Account-scoped virtual tab (newsletters for acc1 only): t2 = 1.
+        let scoped_news = crate::models::InboxTagFilter {
+            include_groups: vec![vec![tag_crit("intent", "newsletter")]],
+            account_ids: vec!["acc1".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            db.count_unread_inbox_threads_capped(AccountScope::AllEnabled, None, Some(&scoped_news), 99)
+                .unwrap(),
+            1
+        );
+        // Cap enforcement: cap=2 on 4 unread threads returns cap+1 = 3 ("2+").
+        assert_eq!(
+            db.count_unread_inbox_threads_capped(AccountScope::AllEnabled, None, None, 2)
+                .unwrap(),
+            3
+        );
     }
 }

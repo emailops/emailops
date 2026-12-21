@@ -175,7 +175,9 @@ las conversaciones coincidentes de **Principal** mientras **Todos** sigue mostra
 cuentas IMAP obtienen una pestaña **Principal** cuando hay alguna categoría virtual activa. Cada
 categoría virtual puede aplicarse a **Todas las cuentas** o a **Cuentas seleccionadas**, y
 **Mostrar también en Todas las cuentas** (activada por defecto) la mantiene visible en la vista
-unificada filtrando solo esas cuentas y mostrando una banda superior que las indica.
+unificada filtrando solo esas cuentas y mostrando una banda superior que las indica. Cada
+pestaña de categoría y categoría virtual muestra su contador de conversaciones sin leer, con
+tope en `99+`.
 
 <!-- claim:feat-organize-tag-chips -->
 Una barra plegable de etiquetas debajo de las pestañas permite marcar chips para acotar la

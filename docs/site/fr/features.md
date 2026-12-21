@@ -187,7 +187,8 @@ toujours tout ; les comptes IMAP disposent d'un onglet **Principal** dès qu'une
 virtuelle est active. Chaque catégorie virtuelle peut s'appliquer à **Tous les comptes** ou aux
 **Comptes sélectionnés**, et **Afficher aussi dans Tous les comptes** (activé par défaut) la
 garde visible dans la vue unifiée en filtrant uniquement ces comptes avec un bandeau au-dessus
-de la liste qui les nomme.
+de la liste qui les nomme. Chaque onglet de catégorie ou de catégorie virtuelle affiche son
+nombre de conversations non lues, plafonné à `99+`.
 
 <!-- claim:feat-organize-tag-chips -->
 Une barre repliable d'étiquettes sous les onglets permet de cocher des étiquettes pour affiner

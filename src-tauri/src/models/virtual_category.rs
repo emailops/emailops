@@ -28,6 +28,25 @@ pub const MAX_EXCLUDE_TAGS: usize = 100;
 /// Maximum number of explicit account IDs on a single `VirtualCategory`.
 pub const MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY: usize = 50;
 
+/// Maximum number of tab unread count queries accepted in a single batch call.
+pub const MAX_TAB_COUNT_QUERIES: usize = 30;
+
+/// Cap for unread thread counts per inbox tab: queries fetch up to
+/// `TAB_UNREAD_CAP + 1` (100) threads so anything above 99 renders as `99+`.
+pub const TAB_UNREAD_CAP: i32 = 99;
+
+/// One inbox tab unread-count query entry sent to `get_inbox_tab_unread_counts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS), ts(export, export_to = "../src/types/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct InboxTabCountQuery {
+    pub key: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub tag_filter: Option<InboxTagFilter>,
+}
+
 /// One `(tag_type, tag_value)` predicate used by virtual categories and inbox tag filter chips.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS), ts(export, export_to = "../src/types/generated/"))]

@@ -164,6 +164,7 @@ macro_rules! app_commands {
             commands::accounts::import_provider_signature,
             commands::accounts::get_available_categories,
             commands::emails::get_emails,
+            commands::emails::get_inbox_tab_unread_counts,
             commands::emails::get_folders,
             commands::emails::create_folder,
             commands::emails::rename_folder,

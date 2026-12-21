@@ -439,6 +439,12 @@ export interface InboxTagFilter {
   scopedExcludes?: ScopedTagExclude[];
 }
 
+export interface InboxTabCountQuery {
+  key: string;
+  category: EmailCategory | null;
+  tagFilter: InboxTagFilter | null;
+}
+
 export type InboxTabKey =
   | { kind: 'all' }
   | { kind: 'category'; category: EmailCategory }

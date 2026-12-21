@@ -185,7 +185,9 @@ ausblenden** nimmt passende Konversationen aus **Allgemein** heraus, während **
 alles zeigt; IMAP-Konten erhalten einen Tab **Allgemein**, sobald eine virtuelle Kategorie aktiv
 ist. Jede virtuelle Kategorie kann für **Alle Konten** oder **Ausgewählte Konten** gelten, und
 **Auch in Alle Konten anzeigen** (standardmäßig aktiv) zeigt sie auch in der vereinten Ansicht
-an — streng auf diese Konten gefiltert und mit einem Banner über der Liste, das sie nennt.
+an — streng auf diese Konten gefiltert und mit einem Banner über der Liste, das sie nennt. Jeder
+Kategorie- und virtuelle Kategorie-Tab zeigt die Anzahl ungelesener Konversationen an, begrenzt
+auf `99+`.
 
 <!-- claim:feat-organize-tag-chips -->
 Eine einklappbare Tag-Filterleiste unter den Posteingangs-Tabs lässt Sie Tag-Chips anklicken, um

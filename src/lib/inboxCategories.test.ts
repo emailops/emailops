@@ -3,6 +3,8 @@ import type { EmailCategory, TagCriterion, VirtualCategory } from '@/types';
 import {
   BUILTIN_NEWSLETTERS_ID,
   buildInboxQueryFilter,
+  buildInboxTabCountQueries,
+  formatUnreadBadge,
   groupTagCriteria,
   MAX_TAGS_PER_GROUP,
   migrateLegacyInboxCategories,
@@ -366,5 +368,33 @@ describe('shouldRefetchOnClassificationComplete', () => {
     );
     expect(shouldRefetchOnClassificationComplete('inbox', virtualFilter, { status: 'complete', total: 0 })).toBe(false);
     expect(shouldRefetchOnClassificationComplete('inbox', null, { status: 'complete', total: 5 })).toBe(false);
+  });
+});
+
+describe('formatUnreadBadge / buildInboxTabCountQueries', () => {
+  it('hides zero/missing counts, formats 1..99 literally, and caps >99 as 99+', () => {
+    expect(formatUnreadBadge(undefined)).toBeNull();
+    expect(formatUnreadBadge(0)).toBeNull();
+    expect(formatUnreadBadge(-3)).toBeNull();
+    expect(formatUnreadBadge(1)).toBe('1');
+    expect(formatUnreadBadge(42)).toBe('42');
+    expect(formatUnreadBadge(99)).toBe('99');
+    expect(formatUnreadBadge(100)).toBe('99+');
+    expect(formatUnreadBadge(5400)).toBe('99+');
+  });
+
+  it('builds one query per visible tab matching buildInboxQueryFilter without ad-hoc chips', () => {
+    const scopedVc: VirtualCategory = { ...product, id: 'vc-work', accountIds: ['acc-1'], showInAllAccounts: true };
+    const queries = buildInboxTabCountQueries(['primary', 'updates'], [newsletters, scopedVc, disabledVc], true);
+    expect(queries.map((q) => q.key)).toEqual([
+      'all',
+      'category:primary',
+      'category:updates',
+      `virtual:${newsletters.id}`,
+      'virtual:vc-work',
+    ]);
+    expect(queries[1].tagFilter?.excludeTags).toEqual([tag('intent', 'newsletter')]);
+    expect(queries[1].tagFilter?.scopedExcludes).toEqual([{ accountIds: ['acc-1'], tags: scopedVc.tags }]);
+    expect(queries[4].tagFilter?.accountIds).toEqual(['acc-1']);
   });
 });

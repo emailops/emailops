@@ -17,9 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **All** still shows everything; ships with a default **Newsletters** tab,
   adds a **Primary** tab on IMAP accounts, and lets you scope a tab to **All
   accounts** or **Selected accounts** (with **Also show in All accounts** on by
-  default and a top banner listing the accounts it applies to). A collapsible
-  tag-filter chip bar below the tabs applies ad-hoc secondary filters inside
-  the active tab and lets you promote a selection with **Save as tab**.
+  default and a top banner listing the accounts it applies to). Every category
+  and virtual category tab shows a capped (`99+`) unread conversation badge. A
+  collapsible tag-filter chip bar below the tabs applies ad-hoc secondary
+  filters inside the active tab and lets you promote a selection with **Save as
+  tab**.
 - **Quoted thread history collapsed in conversations.** In multi-message threads,
   the quoted earlier correspondence included inside a reply is collapsed behind
   a compact `···` button by default, like Gmail. Click `···` to expand or fold
