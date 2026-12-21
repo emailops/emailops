@@ -482,7 +482,10 @@
     "scopeAllAccounts": "All accounts",
     "scopeSelectedAccounts": "Selected accounts",
     "scopeAllHint": "Visible in every account and in the unified All accounts view.",
-    "scopeSelectedHint": "Only visible when viewing one of the selected accounts (hidden in All accounts).",
+    "scopeSelectedHint": "Applies only to the selected accounts.",
+    "showInAllAccountsLabel": "Also show in All accounts",
+    "showInAllAccountsHint": "Shows this tab in the unified All accounts view, filtering only the selected accounts with a top banner.",
+    "appliesToAccounts": "Applies to:",
     "presets": {
       "newsletters": "Newsletters",
       "feedbackQuestions": "Feedback & Questions",

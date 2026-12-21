@@ -40,8 +40,9 @@ vi.mock('./VirtualEmailList', () => ({
 }));
 vi.mock('./InboxSearchBox', () => ({ InboxSearchBox: () => null }));
 
+import { ALL_ACCOUNTS_ID, useAccountStore } from '@/stores/accountStore';
 import { useEmailStore } from '@/stores/emailStore';
-import type { Email, EmailCategory, VirtualCategory } from '@/types';
+import type { Account, Email, EmailCategory, VirtualCategory } from '@/types';
 import { Inbox } from './Inbox';
 
 let container: HTMLDivElement;
@@ -57,6 +58,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   useEmailStore.getState().reset();
+  useAccountStore.setState({ accounts: [], activeAccountId: null });
 });
 
 const email = (id: string, category: EmailCategory) => ({ id, accountId: 'acct-1', threadId: id, category }) as Email;
@@ -69,6 +71,7 @@ const newsletters: VirtualCategory = {
   color: 'cyan',
   enabled: true,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 const product: VirtualCategory = {
@@ -83,6 +86,7 @@ const product: VirtualCategory = {
   color: 'purple',
   enabled: true,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 async function mount(props: Partial<Parameters<typeof Inbox>[0]> = {}) {
@@ -185,5 +189,68 @@ describe('Inbox virtual category tabs & tag filter bar', () => {
     expect(emptyAction?.textContent).toBe('inbox:tagFilterBar.clearFilters');
     await act(async () => emptyAction?.click());
     expect(onClearTagChips).toHaveBeenCalled();
+  });
+
+  it('shows the top accounts banner in unified All-accounts mode for an account-scoped virtual tab only', async () => {
+    const accounts: Account[] = [
+      {
+        id: 'acct-1',
+        provider: 'gmail',
+        email: 'work@example.com',
+        name: 'Work',
+        createdAt: 0,
+        sortOrder: 0,
+        enabled: true,
+        syncFromTimestamp: null,
+        color: 'blue',
+      },
+      {
+        id: 'acct-2',
+        provider: 'imap',
+        email: 'personal@example.com',
+        name: 'Personal',
+        createdAt: 0,
+        sortOrder: 1,
+        enabled: true,
+        syncFromTimestamp: null,
+        color: 'emerald',
+      },
+    ];
+    const workOnly: VirtualCategory = {
+      ...product,
+      id: 'vc-work',
+      accountIds: ['acct-1'],
+      showInAllAccounts: true,
+    };
+
+    // Unified mode + account-scoped tab -> banner appears naming "Work".
+    useAccountStore.setState({ accounts, activeAccountId: ALL_ACCOUNTS_ID });
+    await mount({
+      accountId: ALL_ACCOUNTS_ID,
+      virtualCategories: [newsletters, workOnly],
+      activeTab: { kind: 'virtual', id: 'vc-work' },
+    });
+    const banner = container.querySelector('[data-testid="virtual-category-accounts-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('inbox:virtualCategories.appliesToAccounts');
+    expect(banner?.textContent).toContain('Work');
+    expect(banner?.textContent).not.toContain('Personal');
+
+    // Unified mode + global tab -> no banner.
+    await mount({
+      accountId: ALL_ACCOUNTS_ID,
+      virtualCategories: [newsletters, workOnly],
+      activeTab: { kind: 'virtual', id: newsletters.id },
+    });
+    expect(container.querySelector('[data-testid="virtual-category-accounts-banner"]')).toBeNull();
+
+    // Single-account mode + account-scoped tab -> no banner.
+    useAccountStore.setState({ accounts, activeAccountId: 'acct-1' });
+    await mount({
+      accountId: 'acct-1',
+      virtualCategories: [newsletters, workOnly],
+      activeTab: { kind: 'virtual', id: 'vc-work' },
+    });
+    expect(container.querySelector('[data-testid="virtual-category-accounts-banner"]')).toBeNull();
   });
 });

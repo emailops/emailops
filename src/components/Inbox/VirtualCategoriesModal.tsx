@@ -32,6 +32,7 @@ interface DraftCategory {
   enabled: boolean;
   scopeMode: 'all' | 'selected';
   accountIds: string[];
+  showInAllAccounts: boolean;
 }
 
 interface VirtualCategoriesModalProps {
@@ -115,6 +116,7 @@ export function VirtualCategoriesModal({
         enabled: true,
         scopeMode: 'all',
         accountIds: [],
+        showInAllAccounts: true,
       });
       setSelectedTagType(initialTags[0].tagType);
     } else {
@@ -176,6 +178,7 @@ export function VirtualCategoriesModal({
       enabled: true,
       scopeMode: 'all',
       accountIds: [],
+      showInAllAccounts: true,
     });
   };
 
@@ -192,6 +195,7 @@ export function VirtualCategoriesModal({
       enabled: true,
       scopeMode: 'all',
       accountIds: [],
+      showInAllAccounts: true,
     });
   };
 
@@ -209,6 +213,7 @@ export function VirtualCategoriesModal({
       enabled: vc.enabled,
       scopeMode: (vc.accountIds ?? []).length === 0 ? 'all' : 'selected',
       accountIds: existingIds,
+      showInAllAccounts: vc.showInAllAccounts ?? true,
     });
   };
 
@@ -299,6 +304,7 @@ export function VirtualCategoriesModal({
     }
 
     const resolvedAccountIds = draft.scopeMode === 'all' ? [] : draft.accountIds;
+    const resolvedShowInAllAccounts = draft.scopeMode === 'all' ? true : draft.showInAllAccounts;
 
     if (draft.editingId) {
       const next = categories.map((c) =>
@@ -311,6 +317,7 @@ export function VirtualCategoriesModal({
               color: draft.color,
               enabled: draft.enabled,
               accountIds: resolvedAccountIds,
+              showInAllAccounts: resolvedShowInAllAccounts,
             }
           : c,
       );
@@ -324,6 +331,7 @@ export function VirtualCategoriesModal({
         color: draft.color,
         enabled: true,
         accountIds: resolvedAccountIds,
+        showInAllAccounts: resolvedShowInAllAccounts,
       };
       if (await persistList([...categories, created], created)) {
         setDraft(null);
@@ -555,32 +563,53 @@ export function VirtualCategoriesModal({
                       : t('inbox:virtualCategories.scopeSelectedHint')}
                   </p>
                   {draft.scopeMode === 'selected' && (
-                    <div className="space-y-1.5 pt-1" data-testid="vc-account-checklist">
-                      {accounts.map((acc) => {
-                        const checked = draft.accountIds.includes(acc.id);
-                        return (
-                          <label
-                            key={acc.id}
-                            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-gray-200 bg-white cursor-pointer hover:bg-gray-50"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              data-testid={`vc-account-checkbox-${acc.id}`}
-                              onChange={() => toggleDraftAccount(acc.id)}
-                              className="rounded border-gray-300"
-                            />
-                            <span
-                              className={`w-2 h-2 rounded-full flex-shrink-0 ${accountColorClass(accounts, acc.id)}`}
-                            />
-                            <span className="text-xs font-medium text-gray-900 truncate">{acc.name || acc.email}</span>
-                            {acc.name && acc.name !== acc.email && (
-                              <span className="text-xs text-gray-500 truncate">{acc.email}</span>
-                            )}
-                          </label>
-                        );
-                      })}
-                    </div>
+                    <>
+                      <div className="space-y-1.5 pt-1" data-testid="vc-account-checklist">
+                        {accounts.map((acc) => {
+                          const checked = draft.accountIds.includes(acc.id);
+                          return (
+                            <label
+                              key={acc.id}
+                              className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-gray-200 bg-white cursor-pointer hover:bg-gray-50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                data-testid={`vc-account-checkbox-${acc.id}`}
+                                onChange={() => toggleDraftAccount(acc.id)}
+                                className="rounded border-gray-300"
+                              />
+                              <span
+                                className={`w-2 h-2 rounded-full flex-shrink-0 ${accountColorClass(accounts, acc.id)}`}
+                              />
+                              <span className="text-xs font-medium text-gray-900 truncate">
+                                {acc.name || acc.email}
+                              </span>
+                              {acc.name && acc.name !== acc.email && (
+                                <span className="text-xs text-gray-500 truncate">{acc.email}</span>
+                              )}
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <label className="flex items-start gap-2 pt-2 mt-1 border-t border-gray-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="vc-show-in-all-accounts-checkbox"
+                          checked={draft.showInAllAccounts}
+                          onChange={(e) => setDraft({ ...draft, showInAllAccounts: e.target.checked })}
+                          className="mt-0.5 rounded border-gray-300"
+                        />
+                        <span className="text-xs">
+                          <span className="block font-medium text-gray-900">
+                            {t('inbox:virtualCategories.showInAllAccountsLabel')}
+                          </span>
+                          <span className="block text-gray-500 mt-0.5">
+                            {t('inbox:virtualCategories.showInAllAccountsHint')}
+                          </span>
+                        </span>
+                      </label>
+                    </>
                   )}
                 </div>
               )}

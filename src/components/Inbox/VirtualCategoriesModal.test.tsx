@@ -61,6 +61,7 @@ const newsletters: VirtualCategory = {
   color: 'cyan',
   enabled: true,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 beforeEach(() => {
@@ -246,8 +247,11 @@ describe('VirtualCategoriesModal', () => {
     });
     const cb1 = container.querySelector<HTMLInputElement>('[data-testid="vc-account-checkbox-acc-1"]');
     const cb2 = container.querySelector<HTMLInputElement>('[data-testid="vc-account-checkbox-acc-2"]');
+    const showInAllBox = container.querySelector<HTMLInputElement>('[data-testid="vc-show-in-all-accounts-checkbox"]');
     expect(cb1?.checked).toBe(true);
     expect(cb2?.checked).toBe(false);
+    // "Show in All accounts" defaults to checked.
+    expect(showInAllBox?.checked).toBe(true);
 
     // Unchecking all accounts must block save with validation error.
     await act(async () => cb1?.click());
@@ -259,8 +263,9 @@ describe('VirtualCategoriesModal', () => {
     );
     expect(api.saveVirtualCategories).not.toHaveBeenCalled();
 
-    // Check acc-2 and save.
+    // Check acc-2, uncheck showInAllAccounts, and save.
     await act(async () => cb2?.click());
+    await act(async () => showInAllBox?.click());
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="vc-save-btn"]')?.click();
     });
@@ -268,5 +273,6 @@ describe('VirtualCategoriesModal', () => {
     expect(api.saveVirtualCategories).toHaveBeenCalledTimes(1);
     const saved = vi.mocked(api.saveVirtualCategories).mock.calls[0][0];
     expect(saved[1].accountIds).toEqual(['acc-2']);
+    expect(saved[1].showInAllAccounts).toBe(false);
   });
 });

@@ -25,6 +25,7 @@ const newsletters: VirtualCategory = {
   color: 'cyan',
   enabled: true,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 const product: VirtualCategory = {
@@ -35,6 +36,7 @@ const product: VirtualCategory = {
   color: 'purple',
   enabled: true,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 const billingViewOnly: VirtualCategory = {
@@ -45,6 +47,7 @@ const billingViewOnly: VirtualCategory = {
   color: 'emerald',
   enabled: true,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 const disabledVc: VirtualCategory = {
@@ -55,6 +58,7 @@ const disabledVc: VirtualCategory = {
   color: 'amber',
   enabled: false,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 describe('parseInboxTabKey / serializeInboxTabKey', () => {
@@ -274,26 +278,64 @@ describe('VIRTUAL_CATEGORY_PRESETS', () => {
 });
 
 describe('virtualCategoriesForScope', () => {
-  const onlyAcc1: VirtualCategory = { ...product, id: 'vc-acc1', accountIds: ['acc-1'] };
-  const acc1And2: VirtualCategory = { ...billingViewOnly, id: 'vc-12', accountIds: ['acc-1', 'acc-2'] };
-  const all = [newsletters, onlyAcc1, acc1And2];
+  const onlyAcc1Shown: VirtualCategory = {
+    ...product,
+    id: 'vc-acc1',
+    accountIds: ['acc-1'],
+    showInAllAccounts: true,
+  };
+  const acc1And2Hidden: VirtualCategory = {
+    ...billingViewOnly,
+    id: 'vc-12-hidden',
+    accountIds: ['acc-1', 'acc-2'],
+    showInAllAccounts: false,
+  };
+  const onlyDisabledAcc: VirtualCategory = {
+    ...billingViewOnly,
+    id: 'vc-disabled-acc',
+    accountIds: ['acc-disabled'],
+    showInAllAccounts: true,
+  };
+  const all = [newsletters, onlyAcc1Shown, acc1And2Hidden, onlyDisabledAcc];
 
   it('shows global categories and matching account-scoped ones in single-account views', () => {
     expect(virtualCategoriesForScope(all, 'acc-1', false).map((c) => c.id)).toEqual([
       BUILTIN_NEWSLETTERS_ID,
       'vc-acc1',
-      'vc-12',
+      'vc-12-hidden',
     ]);
-    expect(virtualCategoriesForScope(all, 'acc-2', false).map((c) => c.id)).toEqual([BUILTIN_NEWSLETTERS_ID, 'vc-12']);
+    expect(virtualCategoriesForScope(all, 'acc-2', false).map((c) => c.id)).toEqual([
+      BUILTIN_NEWSLETTERS_ID,
+      'vc-12-hidden',
+    ]);
     expect(virtualCategoriesForScope(all, 'acc-3', false).map((c) => c.id)).toEqual([BUILTIN_NEWSLETTERS_ID]);
   });
 
-  it('shows ONLY global (All-accounts) virtual categories in the unified All-accounts view', () => {
-    const unified = virtualCategoriesForScope(all, '__all__', true);
-    expect(unified.map((c) => c.id)).toEqual([BUILTIN_NEWSLETTERS_ID]);
+  it('shows global and showInAllAccounts=true categories in unified All-accounts view and hides showInAllAccounts=false or disabled-only ones', () => {
+    const unified = virtualCategoriesForScope(all, '__all__', true, ['acc-1', 'acc-2']);
+    expect(unified.map((c) => c.id)).toEqual([BUILTIN_NEWSLETTERS_ID, 'vc-acc1']);
 
-    // And Primary in All-accounts view only excludes tags from those global categories.
-    const filter = buildInboxQueryFilter({ kind: 'category', category: 'primary' }, unified, []);
-    expect(filter.tagFilter?.excludeTags).toEqual([tag('intent', 'newsletter')]);
+    // Selecting an account-scoped virtual tab in unified mode passes its accountIds allowlist.
+    const scopedTabFilter = buildInboxQueryFilter({ kind: 'virtual', id: 'vc-acc1' }, unified, [], true);
+    expect(scopedTabFilter).toEqual({
+      category: null,
+      tagFilter: {
+        includeGroups: [onlyAcc1Shown.tags],
+        excludeTags: [],
+        accountIds: ['acc-1'],
+      },
+    });
+
+    // Primary in unified mode puts global hideFromPrimary tags in excludeTags and
+    // account-scoped hideFromPrimary tags in scopedExcludes (so other accounts stay untouched).
+    const primaryFilter = buildInboxQueryFilter({ kind: 'category', category: 'primary' }, unified, [], true);
+    expect(primaryFilter).toEqual({
+      category: 'primary',
+      tagFilter: {
+        includeGroups: [],
+        excludeTags: [tag('intent', 'newsletter')],
+        scopedExcludes: [{ accountIds: ['acc-1'], tags: onlyAcc1Shown.tags }],
+      },
+    });
   });
 });

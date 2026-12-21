@@ -565,6 +565,20 @@ export function Inbox({
   const totalTabCount = visibleCategories.length + displayedVirtualTabs.length;
   const showTabs = totalTabCount > 0 || (showTagFilterControls && Boolean(onManageVirtualCategories));
   const showTagBar = showTagFilterControls && (tagBarOpen || selectedTagChips.length > 0);
+  const activeVirtualCategory =
+    activeTab.kind === 'virtual' ? (enabledVirtualCategories.find((vc) => vc.id === activeTab.id) ?? null) : null;
+  const scopedBannerAccounts = (() => {
+    if (!isUnified || searchQuery || activeFilter || !activeVirtualCategory) return [];
+    const ids = activeVirtualCategory.accountIds ?? [];
+    if (ids.length === 0) return [];
+    const byId = new Map(allAccounts.map((a) => [a.id, a]));
+    const matched = [];
+    for (const id of ids) {
+      const acc = byId.get(id);
+      if (acc?.enabled) matched.push(acc);
+    }
+    return matched;
+  })();
   const virtualTabLabel = (vc: VirtualCategory) =>
     vc.id === BUILTIN_NEWSLETTERS_ID && vc.name === 'Newsletters'
       ? t('inbox:virtualCategories.presets.newsletters')
@@ -754,6 +768,37 @@ export function Inbox({
           onClearChips={onClearTagChips}
           onSaveAsVirtualCategory={onManageVirtualCategories}
         />
+      )}
+      {scopedBannerAccounts.length > 0 && (
+        <div
+          data-testid="virtual-category-accounts-banner"
+          className="px-4 py-1.5 border-b border-primary-200 bg-primary-50 text-xs text-primary-700 flex items-center gap-1.5 flex-wrap"
+        >
+          <svg
+            className="w-3.5 h-3.5 flex-shrink-0"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            strokeWidth={2}
+            aria-hidden="true"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+            />
+          </svg>
+          <span className="font-medium">{t('inbox:virtualCategories.appliesToAccounts')}</span>
+          {scopedBannerAccounts.map((acc) => (
+            <span
+              key={acc.id}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-primary-200 text-gray-800 font-medium"
+            >
+              <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${accountColorClass(allAccounts, acc.id)}`} />
+              <span className="truncate max-w-[180px]">{acc.name || acc.email}</span>
+            </span>
+          ))}
+        </div>
       )}
       {flaggedCount > 0 && !searchQuery && !activeFilter && (
         <label className="flex items-center gap-2 px-4 py-1.5 text-xs text-gray-500 border-b border-gray-100 cursor-pointer select-none">

@@ -5629,8 +5629,10 @@ splits matching threads out of `Primary` while `All` still shows everything; shi
 with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a `Primary` tab for
 IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; each
 virtual category can target **All accounts** (`accountIds: []`) or one/more specific accounts —
-account-scoped virtual categories appear (and apply `hideFromPrimary`) only inside their selected
-accounts and are deliberately hidden in the unified **All accounts** view; and
+account-scoped virtual categories appear only inside their selected accounts unless
+`showInAllAccounts` is enabled (default ON), in which case they also appear in the unified
+**All accounts** view with a top banner naming the accounts they apply to, SQL-scoping their tab
+and `hideFromPrimary` exclusions (`accountIds` / `scopedExcludes`) strictly to those accounts; and
 (2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
 active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
 one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from

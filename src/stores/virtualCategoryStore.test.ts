@@ -23,6 +23,7 @@ const newsletters: VirtualCategory = {
   color: 'cyan',
   enabled: true,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 const disabled: VirtualCategory = {
@@ -33,6 +34,7 @@ const disabled: VirtualCategory = {
   color: 'amber',
   enabled: false,
   accountIds: [],
+  showInAllAccounts: true,
 };
 
 describe('virtualCategoryReducer & selectors', () => {

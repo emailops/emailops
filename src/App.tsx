@@ -579,9 +579,10 @@ function AppInner() {
   }, [activeAccountId, accountSettingsVersion, isUnified, enabledCategoryAccountsKey]);
   const availableCategoriesLoaded = !activeAccountId || availableCategoriesAccount === activeAccountId;
   const inboxReady = viewMode !== 'inbox' || (inboxTabLoaded && virtualCategoriesLoaded && availableCategoriesLoaded);
+  const enabledAccountIds = useMemo(() => accounts.filter((a) => a.enabled).map((a) => a.id), [accounts]);
   const scopedVirtualCategories = useMemo(
-    () => virtualCategoriesForScope(virtualCategories, activeAccountId, isUnified),
-    [virtualCategories, activeAccountId, isUnified],
+    () => virtualCategoriesForScope(virtualCategories, activeAccountId, isUnified, enabledAccountIds),
+    [virtualCategories, activeAccountId, isUnified, enabledAccountIds],
   );
   const showInboxCategoryFilter =
     (isUnified ? accounts.some((a) => a.enabled && a.provider !== 'imap') : activeAccount?.provider !== 'imap') &&
@@ -600,8 +601,10 @@ function AppInner() {
   );
   const inboxQueryFilter = useMemo(
     () =>
-      viewMode === 'inbox' ? buildInboxQueryFilter(resolvedInboxTab, scopedVirtualCategories, selectedTagChips) : null,
-    [viewMode, resolvedInboxTab, scopedVirtualCategories, selectedTagChips],
+      viewMode === 'inbox'
+        ? buildInboxQueryFilter(resolvedInboxTab, scopedVirtualCategories, selectedTagChips, isUnified)
+        : null,
+    [viewMode, resolvedInboxTab, scopedVirtualCategories, selectedTagChips, isUnified],
   );
 
   // Secondary tag chips belong to the account being viewed; clear on account switch.

@@ -13,7 +13,7 @@ pub mod shared_docs;
 pub mod virtual_category;
 
 pub use virtual_category::{
-    InboxTagFilter, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES, ALLOWED_TAG_TYPES,
+    InboxTagFilter, ScopedTagExclude, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES, ALLOWED_TAG_TYPES,
     ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY, MAX_EXCLUDE_TAGS, MAX_INCLUDE_GROUPS,
     MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES,
 };

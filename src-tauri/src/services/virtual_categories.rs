@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::db::Database;
 use crate::models::error::{AppError, Result};
 use crate::models::{
-    InboxTagFilter, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES, ALLOWED_TAG_TYPES,
+    InboxTagFilter, ScopedTagExclude, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES, ALLOWED_TAG_TYPES,
     ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY, MAX_EXCLUDE_TAGS, MAX_INCLUDE_GROUPS,
     MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES,
 };
@@ -24,6 +24,7 @@ pub fn default_virtual_categories() -> Vec<VirtualCategory> {
         color: "cyan".to_string(),
         enabled: true,
         account_ids: Vec::new(),
+        show_in_all_accounts: true,
     }]
 }
 
@@ -99,6 +100,12 @@ pub fn validate_inbox_tag_filter(filter: Option<&InboxTagFilter>) -> Result<Opti
         )));
     }
 
+    if filter.scoped_excludes.len() > MAX_VIRTUAL_CATEGORIES {
+        return Err(AppError::InvalidInput(format!(
+            "At most {MAX_VIRTUAL_CATEGORIES} scoped exclusions are allowed"
+        )));
+    }
+
     let mut include_groups = Vec::new();
     for group in &filter.include_groups {
         if group.is_empty() {
@@ -133,9 +140,48 @@ pub fn validate_inbox_tag_filter(filter: Option<&InboxTagFilter>) -> Result<Opti
         }
     }
 
+    let account_ids = normalize_account_ids(&filter.account_ids)?;
+
+    let mut scoped_excludes = Vec::new();
+    let mut total_excluded_tags = exclude_tags.len();
+    for entry in &filter.scoped_excludes {
+        if entry.account_ids.is_empty() || entry.tags.is_empty() {
+            continue;
+        }
+        let clean_accounts = normalize_account_ids(&entry.account_ids)?;
+        if entry.tags.len() > MAX_TAGS_PER_GROUP {
+            return Err(AppError::InvalidInput(format!(
+                "At most {MAX_TAGS_PER_GROUP} tags per scoped exclusion are allowed"
+            )));
+        }
+        let mut seen = HashSet::new();
+        let mut clean_tags = Vec::with_capacity(entry.tags.len());
+        for tag in &entry.tags {
+            let clean = normalize_tag_criterion(tag)?;
+            let key = (clean.tag_type.clone(), clean.tag_value.to_lowercase());
+            if seen.insert(key) {
+                clean_tags.push(clean);
+            }
+        }
+        if !clean_tags.is_empty() {
+            total_excluded_tags += clean_tags.len();
+            if total_excluded_tags > MAX_EXCLUDE_TAGS {
+                return Err(AppError::InvalidInput(format!(
+                    "At most {MAX_EXCLUDE_TAGS} excluded tags are allowed"
+                )));
+            }
+            scoped_excludes.push(ScopedTagExclude {
+                account_ids: clean_accounts,
+                tags: clean_tags,
+            });
+        }
+    }
+
     let out = InboxTagFilter {
         include_groups,
         exclude_tags,
+        account_ids,
+        scoped_excludes,
     };
     if out.is_empty() {
         Ok(None)
@@ -173,7 +219,8 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
     }
 
     let mut seen_ids = HashSet::new();
-    let mut primary_exclusions = HashSet::new();
+    let mut global_primary_exclusions = HashSet::new();
+    let mut scoped_primary_exclusion_count = 0usize;
     let mut normalized = Vec::with_capacity(raw.len());
 
     for item in raw {
@@ -205,17 +252,22 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
             )));
         }
 
+        let account_ids = normalize_account_ids(&item.account_ids)?;
+
         let mut seen_tags = HashSet::new();
         let mut tags = Vec::with_capacity(item.tags.len());
         for tag in &item.tags {
             let clean = normalize_tag_criterion(tag)?;
             let key = (clean.tag_type.clone(), clean.tag_value.to_lowercase());
             if seen_tags.insert(key.clone()) {
-                if item.enabled && item.hide_from_primary {
-                    primary_exclusions.insert(key);
+                if item.enabled && item.hide_from_primary && account_ids.is_empty() {
+                    global_primary_exclusions.insert(key);
                 }
                 tags.push(clean);
             }
+        }
+        if item.enabled && item.hide_from_primary && !account_ids.is_empty() {
+            scoped_primary_exclusion_count += tags.len();
         }
 
         let color_lower = item.color.trim().to_ascii_lowercase();
@@ -225,8 +277,6 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
             "cyan".to_string()
         };
 
-        let account_ids = normalize_account_ids(&item.account_ids)?;
-
         normalized.push(VirtualCategory {
             id,
             name,
@@ -235,10 +285,11 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
             color,
             enabled: item.enabled,
             account_ids,
+            show_in_all_accounts: item.show_in_all_accounts,
         });
     }
 
-    if primary_exclusions.len() > MAX_EXCLUDE_TAGS {
+    if global_primary_exclusions.len() + scoped_primary_exclusion_count > MAX_EXCLUDE_TAGS {
         return Err(AppError::InvalidInput(format!(
             "At most {MAX_EXCLUDE_TAGS} unique tags can be hidden from Primary across enabled virtual categories"
         )));
@@ -256,7 +307,8 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
 /// the caller can log a warning without locking the user out of their inbox.
 pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<VirtualCategory>, usize) {
     let mut seen_ids = HashSet::new();
-    let mut primary_exclusions = HashSet::new();
+    let mut global_primary_exclusions = HashSet::new();
+    let mut scoped_primary_exclusion_count = 0usize;
     let mut clean_list = Vec::new();
     let mut issues = 0usize;
 
@@ -300,29 +352,6 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
             continue;
         }
 
-        let mut hide_from_primary = item.hide_from_primary;
-        if item.enabled && hide_from_primary {
-            let new_keys: Vec<(String, String)> = tags
-                .iter()
-                .map(|t| (t.tag_type.clone(), t.tag_value.to_lowercase()))
-                .filter(|k| !primary_exclusions.contains(k))
-                .collect();
-            if primary_exclusions.len() + new_keys.len() > MAX_EXCLUDE_TAGS {
-                hide_from_primary = false;
-                issues += 1;
-            } else {
-                primary_exclusions.extend(new_keys);
-            }
-        }
-
-        let color_lower = item.color.trim().to_ascii_lowercase();
-        let color = if ALLOWED_VIRTUAL_CATEGORY_COLORS.contains(&color_lower.as_str()) {
-            color_lower
-        } else {
-            issues += 1;
-            "cyan".to_string()
-        };
-
         let mut seen_accounts = HashSet::new();
         let mut account_ids = Vec::new();
         for raw_acc in &item.account_ids {
@@ -340,6 +369,37 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
             }
         }
 
+        let mut hide_from_primary = item.hide_from_primary;
+        if item.enabled && hide_from_primary {
+            if account_ids.is_empty() {
+                let new_keys: Vec<(String, String)> = tags
+                    .iter()
+                    .map(|t| (t.tag_type.clone(), t.tag_value.to_lowercase()))
+                    .filter(|k| !global_primary_exclusions.contains(k))
+                    .collect();
+                if global_primary_exclusions.len() + scoped_primary_exclusion_count + new_keys.len() > MAX_EXCLUDE_TAGS
+                {
+                    hide_from_primary = false;
+                    issues += 1;
+                } else {
+                    global_primary_exclusions.extend(new_keys);
+                }
+            } else if global_primary_exclusions.len() + scoped_primary_exclusion_count + tags.len() > MAX_EXCLUDE_TAGS {
+                hide_from_primary = false;
+                issues += 1;
+            } else {
+                scoped_primary_exclusion_count += tags.len();
+            }
+        }
+
+        let color_lower = item.color.trim().to_ascii_lowercase();
+        let color = if ALLOWED_VIRTUAL_CATEGORY_COLORS.contains(&color_lower.as_str()) {
+            color_lower
+        } else {
+            issues += 1;
+            "cyan".to_string()
+        };
+
         clean_list.push(VirtualCategory {
             id,
             name,
@@ -348,6 +408,7 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
             color,
             enabled: item.enabled,
             account_ids,
+            show_in_all_accounts: item.show_in_all_accounts,
         });
     }
 
@@ -411,6 +472,7 @@ mod tests {
             color: "purple".to_string(),
             enabled: true,
             account_ids: Vec::new(),
+            show_in_all_accounts: true,
         }
     }
 
@@ -527,10 +589,44 @@ mod tests {
         let filter = InboxTagFilter {
             include_groups: vec![vec![tag("INTENT", "bug"), tag("intent", "BUG")], vec![]],
             exclude_tags: vec![tag("intent", "newsletter")],
+            account_ids: vec![" acc-1 ".to_string(), "acc-1".to_string()],
+            scoped_excludes: vec![ScopedTagExclude {
+                account_ids: vec!["acc-2".to_string()],
+                tags: vec![tag("INTENT", "feedback"), tag("intent", "Feedback")],
+            }],
         };
         let clean = validate_inbox_tag_filter(Some(&filter)).unwrap().unwrap();
         assert_eq!(clean.include_groups, vec![vec![tag("intent", "bug")]]);
         assert_eq!(clean.exclude_tags, vec![tag("intent", "newsletter")]);
+        assert_eq!(clean.account_ids, vec!["acc-1"]);
+        assert_eq!(
+            clean.scoped_excludes,
+            vec![ScopedTagExclude {
+                account_ids: vec!["acc-2".to_string()],
+                tags: vec![tag("intent", "feedback")],
+            }]
+        );
+
+        let bad_account = InboxTagFilter {
+            account_ids: vec!["   ".to_string()],
+            ..Default::default()
+        };
+        assert!(matches!(
+            validate_inbox_tag_filter(Some(&bad_account)),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        let bad_scoped = InboxTagFilter {
+            scoped_excludes: vec![ScopedTagExclude {
+                account_ids: vec!["acc-1".to_string()],
+                tags: vec![tag("sender", "x@example.com")],
+            }],
+            ..Default::default()
+        };
+        assert!(matches!(
+            validate_inbox_tag_filter(Some(&bad_scoped)),
+            Err(AppError::InvalidInput(_))
+        ));
     }
 
     #[test]
@@ -577,6 +673,8 @@ mod tests {
         let filter = InboxTagFilter {
             include_groups: vec![vec![tag("intent", "newsletter")]],
             exclude_tags: vec![],
+            account_ids: vec![],
+            scoped_excludes: vec![],
         };
         assert!(validate_inbox_list_filters(Some("inbox"), Some("primary"), Some(&filter)).is_ok());
         assert!(validate_inbox_list_filters(None, Some("primary"), Some(&filter)).is_ok());
@@ -594,18 +692,25 @@ mod tests {
     #[test]
     fn account_ids_default_to_empty_on_legacy_json_and_deduplicate_on_save() {
         let db = Database::new_for_testing().unwrap();
-        // Legacy stored JSON without `accountIds` must deserialize cleanly as [] (All accounts).
+        // Legacy stored JSON without `accountIds` or `showInAllAccounts` must deserialize cleanly
+        // as [] (All accounts) and show_in_all_accounts = true.
         let legacy = r#"[{"id":"vc-old","name":"Old","tags":[{"tagType":"intent","tagValue":"newsletter"}],"hideFromPrimary":true,"color":"cyan","enabled":true}]"#;
         db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, legacy).unwrap();
         let loaded = get_virtual_categories(&db).unwrap();
         assert_eq!(loaded.len(), 1);
         assert!(loaded[0].account_ids.is_empty());
+        assert!(loaded[0].show_in_all_accounts);
 
-        // Saving account-scoped virtual categories trims & deduplicates accountIds and rejects blank ones.
+        // Saving account-scoped virtual categories trims & deduplicates accountIds, preserves
+        // showInAllAccounts, and rejects blank accountIds.
         let mut scoped = vc("vc-work", "Work", vec![tag("intent", "feedback")]);
         scoped.account_ids = vec![" acc-1 ".to_string(), "acc-2".to_string(), "acc-1".to_string()];
+        scoped.show_in_all_accounts = false;
         let saved = save_virtual_categories(&db, &[scoped]).unwrap();
         assert_eq!(saved[0].account_ids, vec!["acc-1", "acc-2"]);
+        assert!(!saved[0].show_in_all_accounts);
+        let reloaded = get_virtual_categories(&db).unwrap();
+        assert!(!reloaded[0].show_in_all_accounts);
 
         let mut bad = vc("vc-bad", "Bad", vec![tag("intent", "bug")]);
         bad.account_ids = vec!["   ".to_string()];

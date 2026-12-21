@@ -822,6 +822,20 @@ impl Database {
         let mut cte_prefix = String::new();
         let mut has_driver_cte = false;
         if let Some(tf) = tag_filter {
+            let e_tag_account_allowlist = if !tf.account_ids.is_empty() {
+                let mut placeholders = Vec::with_capacity(tf.account_ids.len());
+                for acc_id in &tf.account_ids {
+                    placeholders.push(format!("?{param_idx}"));
+                    params_vec.push(Box::new(acc_id.clone()));
+                    param_idx += 1;
+                }
+                let in_list = placeholders.join(", ");
+                conditions.push(format!("e.account_id IN ({in_list})"));
+                format!(" AND e_tag.account_id IN ({in_list})")
+            } else {
+                String::new()
+            };
+
             let mut non_empty_groups = tf.include_groups.iter().filter(|g| !g.is_empty());
             if let Some(driver_group) = non_empty_groups.next() {
                 let mut branches = Vec::with_capacity(driver_group.len());
@@ -838,7 +852,7 @@ impl Database {
                          WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE \
                            AND e_tag.is_deleted = 0 \
                            AND e_tag.mailbox NOT IN ('spam', 'trash') \
-                           AND {e_tag_account_cond}"
+                           AND {e_tag_account_cond}{e_tag_account_allowlist}"
                     ));
                 }
                 cte_prefix = format!(
@@ -854,6 +868,21 @@ impl Database {
             if !tf.exclude_tags.is_empty() {
                 let sub = Self::thread_tags_match_sql(&tf.exclude_tags, &mut params_vec, &mut param_idx);
                 conditions.push(format!("NOT EXISTS ({sub})"));
+            }
+            for scoped in &tf.scoped_excludes {
+                if !scoped.account_ids.is_empty() && !scoped.tags.is_empty() {
+                    let mut placeholders = Vec::with_capacity(scoped.account_ids.len());
+                    for acc_id in &scoped.account_ids {
+                        placeholders.push(format!("?{param_idx}"));
+                        params_vec.push(Box::new(acc_id.clone()));
+                        param_idx += 1;
+                    }
+                    let sub = Self::thread_tags_match_sql(&scoped.tags, &mut params_vec, &mut param_idx);
+                    conditions.push(format!(
+                        "NOT (e.account_id IN ({}) AND EXISTS ({sub}))",
+                        placeholders.join(", ")
+                    ));
+                }
             }
         }
 
@@ -2859,7 +2888,7 @@ mod tests {
                 tag_crit("intent", "bug"),
                 tag_crit("intent", "question"),
             ]],
-            exclude_tags: vec![],
+            ..Default::default()
         };
 
         let listed = db
@@ -2881,7 +2910,7 @@ mod tests {
         // Partition invariant for mixed-case stored `"Newsletter"` vs lowercase `"newsletter"`:
         let newsletters_tab = crate::models::InboxTagFilter {
             include_groups: vec![vec![tag_crit("intent", "newsletter")]],
-            exclude_tags: vec![],
+            ..Default::default()
         };
         let in_newsletters = db
             .get_emails_filtered(
@@ -2898,8 +2927,8 @@ mod tests {
         assert_eq!(ids_of(in_newsletters), vec!["t3-1"]);
 
         let primary_minus_newsletters = crate::models::InboxTagFilter {
-            include_groups: vec![],
             exclude_tags: vec![tag_crit("intent", "newsletter")],
+            ..Default::default()
         };
         let in_primary = db
             .get_emails_filtered(
@@ -2933,8 +2962,8 @@ mod tests {
 
         // Primary with Newsletters hidden: excludes p-news and u-billing.
         let hide_news = crate::models::InboxTagFilter {
-            include_groups: vec![],
             exclude_tags: vec![tag_crit("intent", "newsletter")],
+            ..Default::default()
         };
         let primary_rows = db
             .get_emails_filtered(
@@ -2956,7 +2985,7 @@ mod tests {
                 vec![tag_crit("intent", "newsletter")],
                 vec![tag_crit("topic", "billing")],
             ],
-            exclude_tags: vec![],
+            ..Default::default()
         };
         let combined_rows = db
             .get_emails_filtered(
@@ -2975,7 +3004,7 @@ mod tests {
         // Updates category + secondary chip topic=billing -> only u-billing.
         let updates_billing = crate::models::InboxTagFilter {
             include_groups: vec![vec![tag_crit("topic", "billing")]],
-            exclude_tags: vec![],
+            ..Default::default()
         };
         let updates_rows = db
             .get_emails_filtered(
@@ -3028,7 +3057,7 @@ mod tests {
 
         let news_filter = crate::models::InboxTagFilter {
             include_groups: vec![vec![tag_crit("intent", "newsletter")]],
-            exclude_tags: vec![],
+            ..Default::default()
         };
         let rows = db
             .get_emails_filtered(
@@ -3047,8 +3076,8 @@ mod tests {
 
         // Primary with exclude newsletter across AllEnabled: keeps a2-msg, excludes a1-msg and a1-woken.
         let hide_news = crate::models::InboxTagFilter {
-            include_groups: vec![],
             exclude_tags: vec![tag_crit("intent", "newsletter")],
+            ..Default::default()
         };
         let primary_rows = db
             .get_emails_filtered(
@@ -3070,11 +3099,11 @@ mod tests {
         let db = Database::new_for_testing().unwrap();
         let multi = crate::models::InboxTagFilter {
             include_groups: vec![vec![tag_crit("intent", "feedback"), tag_crit("intent", "bug")]],
-            exclude_tags: vec![],
+            ..Default::default()
         };
         let single = crate::models::InboxTagFilter {
             include_groups: vec![vec![tag_crit("intent", "newsletter")]],
-            exclude_tags: vec![],
+            ..Default::default()
         };
         for scope in [AccountScope::Account("acc1"), AccountScope::AllEnabled] {
             for (filter, expected_branches) in [(&multi, 2), (&single, 1)] {
@@ -3110,5 +3139,72 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn inbox_tag_filter_account_ids_and_scoped_excludes_isolate_accounts_in_all_enabled() {
+        let db = Database::new_for_testing().unwrap();
+        insert_account(&db, "acc1", "a1@example.com");
+        insert_account(&db, "acc2", "a2@example.com");
+        insert_account(&db, "acc3", "a3@example.com");
+        // Disable acc3 to ensure account_ids allowlist still intersects with enabled accounts.
+        db.connection()
+            .execute("UPDATE accounts SET enabled = 0 WHERE id = 'acc3'", [])
+            .unwrap();
+
+        insert_email_with_category(&db, "a1-news", "acc1", "t1", 100, "primary");
+        db.upsert_email_tag("a1-news", "intent", "newsletter", None).unwrap();
+        insert_email_with_category(&db, "a1-plain", "acc1", "t2", 150, "primary");
+
+        insert_email_with_category(&db, "a2-news", "acc2", "t3", 200, "primary");
+        db.upsert_email_tag("a2-news", "intent", "newsletter", None).unwrap();
+        insert_email_with_category(&db, "a2-plain", "acc2", "t4", 250, "primary");
+
+        insert_email_with_category(&db, "a3-news", "acc3", "t5", 300, "primary");
+        db.upsert_email_tag("a3-news", "intent", "newsletter", None).unwrap();
+
+        // Account-scoped virtual tab in unified "All accounts" (acc1 + disabled acc3):
+        // returns ONLY acc1's newsletters — never acc2 and never disabled acc3.
+        let scoped_tab = crate::models::InboxTagFilter {
+            include_groups: vec![vec![tag_crit("intent", "newsletter")]],
+            account_ids: vec!["acc1".to_string(), "acc3".to_string()],
+            ..Default::default()
+        };
+        let tab_rows = db
+            .get_emails_filtered(
+                AccountScope::AllEnabled,
+                50,
+                0,
+                Some("inbox"),
+                None,
+                Some(&scoped_tab),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        assert_eq!(ids_of(tab_rows), vec!["a1-news"]);
+
+        // Unified Primary with scoped_excludes for acc1 only:
+        // hides a1-news while keeping a1-plain, a2-news, and a2-plain visible.
+        let unified_primary = crate::models::InboxTagFilter {
+            scoped_excludes: vec![crate::models::ScopedTagExclude {
+                account_ids: vec!["acc1".to_string()],
+                tags: vec![tag_crit("intent", "newsletter")],
+            }],
+            ..Default::default()
+        };
+        let primary_rows = db
+            .get_emails_filtered(
+                AccountScope::AllEnabled,
+                50,
+                0,
+                Some("inbox"),
+                Some("primary"),
+                Some(&unified_primary),
+                false,
+                ListSort::default(),
+            )
+            .unwrap();
+        assert_eq!(ids_of(primary_rows), vec!["a2-plain", "a2-news", "a1-plain"]);
     }
 }

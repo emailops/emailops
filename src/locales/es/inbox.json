@@ -482,7 +482,10 @@
     "scopeAllAccounts": "Todas las cuentas",
     "scopeSelectedAccounts": "Cuentas seleccionadas",
     "scopeAllHint": "Visible en todas las cuentas y en la vista unificada Todas las cuentas.",
-    "scopeSelectedHint": "Solo visible al ver una de las cuentas seleccionadas (oculta en Todas las cuentas).",
+    "scopeSelectedHint": "Aplica solo a las cuentas seleccionadas.",
+    "showInAllAccountsLabel": "Mostrar también en Todas las cuentas",
+    "showInAllAccountsHint": "Muestra esta pestaña en la vista unificada Todas las cuentas filtrando solo las cuentas seleccionadas, con un aviso superior.",
+    "appliesToAccounts": "Aplica a:",
     "presets": {
       "newsletters": "Newsletters",
       "feedbackQuestions": "Feedback y preguntas",

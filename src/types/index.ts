@@ -419,13 +419,24 @@ export interface VirtualCategory {
   color: VirtualCategoryColor;
   enabled: boolean;
   /** Account IDs this virtual category applies to. Empty (`[]`) means All accounts;
-   *  non-empty means exclusive to those accounts (hidden in All accounts view). */
+   *  non-empty means exclusive to those accounts. */
   accountIds: string[];
+  /** When `accountIds` is non-empty, whether this virtual category also appears in the
+   *  unified "All accounts" view (scoped to `accountIds`, with a top banner naming them).
+   *  Defaults to `true`. */
+  showInAllAccounts: boolean;
+}
+
+export interface ScopedTagExclude {
+  accountIds: string[];
+  tags: TagCriterion[];
 }
 
 export interface InboxTagFilter {
   includeGroups: TagCriterion[][];
   excludeTags: TagCriterion[];
+  accountIds?: string[];
+  scopedExcludes?: ScopedTagExclude[];
 }
 
 export type InboxTabKey =

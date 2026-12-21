@@ -2,6 +2,7 @@ import type {
   EmailCategory,
   InboxTabKey,
   InboxTagFilter,
+  ScopedTagExclude,
   TagCriterion,
   TagFilterType,
   VirtualCategory,
@@ -186,19 +187,26 @@ export function parseInboxTabKey(raw: string): InboxTabKey | null {
  *
  * - `accountIds.length === 0` → global ("All accounts"): applies in every
  *   single-account view AND in the unified "All accounts" view.
- * - `accountIds.length > 0` → exclusive to the listed account(s): applies ONLY
- *   when one of those accounts is selected, and NEVER in the unified "All
- *   accounts" view.
+ * - `accountIds.length > 0` → scoped to the listed account(s):
+ *   - In single-account views, applies only when `activeAccountId` is listed.
+ *   - In unified "All accounts", applies when `showInAllAccounts !== false`
+ *     (and, if `enabledAccountIds` is provided, at least one listed account is enabled).
  */
 export function virtualCategoriesForScope(
   virtualCategories: readonly VirtualCategory[],
   activeAccountId: string | null,
   isUnified: boolean,
+  enabledAccountIds?: readonly string[],
 ): VirtualCategory[] {
+  const enabledSet = enabledAccountIds ? new Set(enabledAccountIds) : null;
   return virtualCategories.filter((vc) => {
     const ids = vc.accountIds ?? [];
     if (ids.length === 0) return true;
-    if (isUnified || !activeAccountId) return false;
+    if (isUnified) {
+      if (vc.showInAllAccounts === false) return false;
+      return enabledSet ? ids.some((id) => enabledSet.has(id)) : true;
+    }
+    if (!activeAccountId) return false;
     return ids.includes(activeAccountId);
   });
 }
@@ -254,6 +262,7 @@ export function buildInboxQueryFilter(
   activeTab: InboxTabKey,
   virtualCategories: readonly VirtualCategory[],
   selectedTagChips: readonly TagCriterion[],
+  isUnified = false,
 ): InboxQueryFilter {
   const chipGroups = groupTagCriteria(selectedTagChips);
 
@@ -266,23 +275,46 @@ export function buildInboxQueryFilter(
 
   if (activeTab.kind === 'category') {
     const excludeTags: TagCriterion[] = [];
+    const scopedExcludes: ScopedTagExclude[] = [];
     if (activeTab.category === 'primary') {
       const selectedKeys = new Set(selectedTagChips.map(tagCriterionKey));
       const seenExcluded = new Set<string>();
       for (const vc of virtualCategories) {
         if (!vc.enabled || !vc.hideFromPrimary) continue;
-        for (const tag of vc.tags) {
-          const key = tagCriterionKey(tag);
-          if (selectedKeys.has(key) || seenExcluded.has(key)) continue;
-          seenExcluded.add(key);
-          excludeTags.push(tag);
+        const vcAccountIds = vc.accountIds ?? [];
+        if (isUnified && vcAccountIds.length > 0) {
+          if (vc.showInAllAccounts === false) continue;
+          const seenScoped = new Set<string>();
+          const scopedTags: TagCriterion[] = [];
+          for (const tag of vc.tags) {
+            const key = tagCriterionKey(tag);
+            if (selectedKeys.has(key) || seenScoped.has(key)) continue;
+            seenScoped.add(key);
+            scopedTags.push(tag);
+          }
+          if (scopedTags.length > 0) {
+            scopedExcludes.push({ accountIds: vcAccountIds, tags: scopedTags });
+          }
+        } else {
+          for (const tag of vc.tags) {
+            const key = tagCriterionKey(tag);
+            if (selectedKeys.has(key) || seenExcluded.has(key)) continue;
+            seenExcluded.add(key);
+            excludeTags.push(tag);
+          }
         }
       }
     }
-    const hasTagFilter = chipGroups.length > 0 || excludeTags.length > 0;
+    const hasTagFilter = chipGroups.length > 0 || excludeTags.length > 0 || scopedExcludes.length > 0;
     return {
       category: activeTab.category,
-      tagFilter: hasTagFilter ? { includeGroups: chipGroups, excludeTags } : null,
+      tagFilter: hasTagFilter
+        ? {
+            includeGroups: chipGroups,
+            excludeTags,
+            ...(scopedExcludes.length > 0 ? { scopedExcludes } : {}),
+          }
+        : null,
     };
   }
 
@@ -294,11 +326,13 @@ export function buildInboxQueryFilter(
     };
   }
 
+  const vcAccountIds = activeVirtual.accountIds ?? [];
   return {
     category: null,
     tagFilter: {
       includeGroups: [activeVirtual.tags, ...chipGroups],
       excludeTags: [],
+      ...(isUnified && vcAccountIds.length > 0 ? { accountIds: vcAccountIds } : {}),
     },
   };
 }
