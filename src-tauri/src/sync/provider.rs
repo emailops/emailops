@@ -1066,6 +1066,9 @@ pub struct FakeEmailProvider {
     /// How long `batch_get_messages` and `fetch_attachment_bytes` take — a
     /// provider on a real network, for tests that time a sync.
     latency: std::sync::RwLock<FakeLatency>,
+    /// Concurrent `set_read_state` calls currently in flight and the peak observed.
+    in_flight_flag_writes: std::sync::atomic::AtomicUsize,
+    max_concurrent_flag_writes: std::sync::atomic::AtomicUsize,
 }
 
 /// Simulated network time of a [`FakeEmailProvider`]. Zero by default.
@@ -1073,6 +1076,7 @@ pub struct FakeEmailProvider {
 pub struct FakeLatency {
     pub batch_get: std::time::Duration,
     pub attachment: std::time::Duration,
+    pub flag_write: std::time::Duration,
 }
 
 /// The change log of a [`FakeEmailProvider`] modelling Gmail.
@@ -1227,7 +1231,15 @@ impl FakeEmailProvider {
             listing_failure: std::sync::RwLock::new(None),
             signature: std::sync::RwLock::new(None),
             latency: std::sync::RwLock::new(FakeLatency::default()),
+            in_flight_flag_writes: std::sync::atomic::AtomicUsize::new(0),
+            max_concurrent_flag_writes: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Peak concurrent `set_read_state` calls observed on this fake provider.
+    pub fn max_concurrent_flag_writes(&self) -> usize {
+        self.max_concurrent_flag_writes
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Make every message batch and attachment download take this long.
@@ -1995,25 +2007,40 @@ impl EmailProvider for FakeEmailProvider {
     }
 
     async fn set_read_state(&self, message_id: &str, read: bool) -> Result<()> {
-        self.record_call("set_read_state");
-        self.mailbox_write_gate()?;
-        if let Some(stored) = self
-            .messages
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter_mut()
-            .find(|m| m.email.id == message_id)
-        {
-            stored.email.is_read = read;
+        let active = self
+            .in_flight_flag_writes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        self.max_concurrent_flag_writes
+            .fetch_max(active, std::sync::atomic::Ordering::SeqCst);
+        let delay = self.latency().flag_write;
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
         }
-        self.mailbox_ops
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(FakeMailboxOp::SetReadState {
-                message_id: message_id.to_string(),
-                read,
-            });
-        Ok(())
+        let result = (|| {
+            self.record_call("set_read_state");
+            self.mailbox_write_gate()?;
+            if let Some(stored) = self
+                .messages
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter_mut()
+                .find(|m| m.email.id == message_id)
+            {
+                stored.email.is_read = read;
+            }
+            self.mailbox_ops
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(FakeMailboxOp::SetReadState {
+                    message_id: message_id.to_string(),
+                    read,
+                });
+            Ok(())
+        })();
+        self.in_flight_flag_writes
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        result
     }
 
     async fn set_starred(&self, message_id: &str, starred: bool) -> Result<()> {

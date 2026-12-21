@@ -658,7 +658,10 @@ function AppInner() {
   // Sync batches arrive back to back — from every account at once in the
   // All-accounts view — and each refetch re-runs the list and count queries.
   const [syncBatchRefetch] = useState(() =>
-    createThrottle(() => silentRefetchEmailsRef.current(), SYNC_BATCH_REFETCH_INTERVAL_MS),
+    createThrottle(() => {
+      silentRefetchEmailsRef.current();
+      setTabUnreadRefreshNonce((n) => n + 1);
+    }, SYNC_BATCH_REFETCH_INTERVAL_MS),
   );
   useEffect(() => () => syncBatchRefetch.cancel(), [syncBatchRefetch]);
 
@@ -1488,6 +1491,10 @@ function AppInner() {
       // Use silent refresh so the list updates in-place without a loading spinner
       // or scroll-position reset — the sync should be transparent to the user.
       syncBatchRefetch.flush();
+      // Always recount tab unread badges on sync completion: new mail in another
+      // category or read-state changes from another device may not alter the
+      // visible tab's row list (and AI classification may be off).
+      setTabUnreadRefreshNonce((n) => n + 1);
       refreshOpenThread();
       // An idle sync leaves the stats as they were; skip the recompute.
       if (syncStoredMail(syncProgress)) {

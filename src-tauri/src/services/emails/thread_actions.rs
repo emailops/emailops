@@ -293,11 +293,19 @@ fn group_by_account(threads: &[ThreadRef]) -> Vec<(&str, Vec<&ThreadRef>)> {
     groups
 }
 
-/// Max concurrent flag-push HTTP calls for REST providers (Gmail / Outlook)
-/// during a bulk mark-read / star operation. Stays well below Gmail's
-/// `messages.modify` per-user quota (50 req/s) while avoiding 30–60s sequential
-/// waits when marking dozens of threads read at once.
-const BULK_HTTP_FLAG_CONCURRENCY: usize = 5;
+/// Conservative concurrency cap for flag-push HTTP calls on REST providers
+/// (Gmail / Outlook) during a bulk mark-read / star operation. Keeps bulk
+/// actions responsive without tripping rate limits; individual requests still
+/// back off through `send_post_json_with_retry`. IMAP runs strictly serially
+/// (`1`) because a single mailbox connection cannot pipeline flag mutations.
+const BULK_HTTP_FLAG_CONCURRENCY: usize = 4;
+
+fn bulk_flag_concurrency(provider: &str) -> usize {
+    match provider {
+        "gmail" | "outlook" => BULK_HTTP_FLAG_CONCURRENCY,
+        _ => 1,
+    }
+}
 
 fn flag_spec(action: ThreadAction) -> Option<(PushedFlag, bool)> {
     match action {
@@ -369,10 +377,7 @@ pub async fn apply_to_account(
 
         if let ProviderAccess::Ready(provider) = access {
             if !to_push.is_empty() {
-                let concurrency = match account.provider.as_str() {
-                    "gmail" | "outlook" => BULK_HTTP_FLAG_CONCURRENCY,
-                    _ => 1,
-                };
+                let concurrency = bulk_flag_concurrency(&account.provider);
                 use futures::stream::{self, StreamExt};
                 stream::iter(to_push)
                     .map(|id| async move {
@@ -672,7 +677,9 @@ pub fn widen_unread_to_threads(db: &Database, emails: &mut [Email]) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::provider::{EmailCategory, FakeEmailProvider, FakeFolderOp, FakeMailboxOp, MessageRef};
+    use crate::sync::provider::{
+        EmailCategory, FakeEmailProvider, FakeFolderOp, FakeLatency, FakeMailboxOp, MessageRef,
+    };
 
     fn message(id: &str, ts: i64, mailbox: &str) -> Email {
         Email {
@@ -1532,7 +1539,7 @@ mod tests {
     #[tokio::test]
     async fn bulk_mark_read_writes_all_threads_locally_first_and_pushes_to_gmail() {
         let mut msgs = Vec::new();
-        for i in 0..8 {
+        for i in 0..10 {
             let mut m = message(&format!("m-{i}"), i + 1, "inbox");
             m.thread_id = format!("t-{i}");
             m.is_read = false;
@@ -1541,7 +1548,11 @@ mod tests {
         let db = test_db(&msgs);
         let account = db.get_account("acc-1").unwrap().unwrap();
         let provider = FakeEmailProvider::new("me@example.com", "Me");
-        let refs: Vec<ThreadRef> = (0..8)
+        provider.set_latency(FakeLatency {
+            flag_write: std::time::Duration::from_millis(15),
+            ..Default::default()
+        });
+        let refs: Vec<ThreadRef> = (0..10)
             .map(|i| ThreadRef {
                 account_id: "acc-1".to_string(),
                 thread_id: format!("t-{i}"),
@@ -1561,12 +1572,62 @@ mod tests {
         .await;
 
         assert!(report.failed.is_empty());
-        for i in 0..8 {
+        for i in 0..10 {
             assert!(db.get_email(&format!("m-{i}")).unwrap().unwrap().is_read);
         }
         // Pending markers cleared once Gmail push succeeded.
         assert!(db.pending_read_pushes("acc-1", 50).unwrap().is_empty());
         let pushed: usize = provider.calls().into_iter().filter(|c| c == "set_read_state").count();
-        assert_eq!(pushed, 8);
+        assert_eq!(pushed, 10);
+        let peak = provider.max_concurrent_flag_writes();
+        assert!(
+            peak > 1 && peak <= BULK_HTTP_FLAG_CONCURRENCY,
+            "expected bounded concurrent Gmail flag pushes (2..={BULK_HTTP_FLAG_CONCURRENCY}), got {peak}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_mark_read_on_imap_pushes_strictly_serially() {
+        let mut msgs = Vec::new();
+        for i in 0..5 {
+            let mut m = message(&format!("m-{i}"), i + 1, "inbox");
+            m.thread_id = format!("t-{i}");
+            m.is_read = false;
+            msgs.push(m);
+        }
+        let db = imap_db(&msgs);
+        let account = db.get_account("acc-1").unwrap().unwrap();
+        let provider = FakeEmailProvider::new("me@example.com", "Me");
+        provider.set_latency(FakeLatency {
+            flag_write: std::time::Duration::from_millis(10),
+            ..Default::default()
+        });
+        let refs: Vec<ThreadRef> = (0..5)
+            .map(|i| ThreadRef {
+                account_id: "acc-1".to_string(),
+                thread_id: format!("t-{i}"),
+            })
+            .collect();
+        let ref_ptrs: Vec<&ThreadRef> = refs.iter().collect();
+        let mut report = ThreadActionReport::default();
+
+        apply_to_account(
+            &db,
+            &account,
+            &ref_ptrs,
+            ThreadAction::MarkRead,
+            ProviderAccess::Ready(&provider),
+            &mut report,
+        )
+        .await;
+
+        assert!(report.failed.is_empty());
+        for i in 0..5 {
+            assert!(db.get_email(&format!("m-{i}")).unwrap().unwrap().is_read);
+        }
+        assert!(db.pending_read_pushes("acc-1", 50).unwrap().is_empty());
+        let pushed: usize = provider.calls().into_iter().filter(|c| c == "set_read_state").count();
+        assert_eq!(pushed, 5);
+        assert_eq!(provider.max_concurrent_flag_writes(), 1);
     }
 }

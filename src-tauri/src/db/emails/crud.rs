@@ -755,6 +755,88 @@ impl Database {
         )
     }
 
+    /// Build the shared SQL fragments for an [`crate::models::InboxTagFilter`]
+    /// (`account_ids` allowlist, `tag_matched_threads` `MATERIALIZED` CTE with
+    /// `COLLATE NOCASE`, extra `include_groups`, `exclude_tags`, and
+    /// `scoped_excludes`).
+    ///
+    /// Shared by [`Database::email_list_query`] and
+    /// [`Database::count_unread_inbox_threads_capped`] so a tab's unread count
+    /// and its listed rows always evaluate the exact same predicate.
+    fn build_inbox_tag_filter_sql(
+        tf: &crate::models::InboxTagFilter,
+        e_tag_account_cond: &str,
+        conditions: &mut Vec<String>,
+        params_vec: &mut Vec<Box<dyn rusqlite::ToSql>>,
+        param_idx: &mut usize,
+    ) -> (String, bool) {
+        let e_tag_account_allowlist = if !tf.account_ids.is_empty() {
+            let mut placeholders = Vec::with_capacity(tf.account_ids.len());
+            for acc_id in &tf.account_ids {
+                placeholders.push(format!("?{}", *param_idx));
+                params_vec.push(Box::new(acc_id.clone()));
+                *param_idx += 1;
+            }
+            let in_list = placeholders.join(", ");
+            conditions.push(format!("e.account_id IN ({in_list})"));
+            format!(" AND e_tag.account_id IN ({in_list})")
+        } else {
+            String::new()
+        };
+
+        let mut cte_prefix = String::new();
+        let mut has_driver_cte = false;
+        let mut non_empty_groups = tf.include_groups.iter().filter(|g| !g.is_empty());
+        if let Some(driver_group) = non_empty_groups.next() {
+            let mut branches = Vec::with_capacity(driver_group.len());
+            for tag in driver_group {
+                let p_type = *param_idx;
+                let p_val = *param_idx + 1;
+                params_vec.push(Box::new(tag.tag_type.clone()));
+                params_vec.push(Box::new(tag.tag_value.clone()));
+                *param_idx += 2;
+                branches.push(format!(
+                    "SELECT DISTINCT e_tag.account_id, e_tag.thread_id \
+                     FROM email_tags et INDEXED BY idx_email_tags_type_value \
+                     CROSS JOIN emails e_tag ON e_tag.id = et.email_id \
+                     WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE \
+                       AND e_tag.is_deleted = 0 \
+                       AND e_tag.mailbox NOT IN ('spam', 'trash') \
+                       AND {e_tag_account_cond}{e_tag_account_allowlist}"
+                ));
+            }
+            cte_prefix = format!(
+                "WITH tag_matched_threads AS MATERIALIZED ({}) ",
+                branches.join(" UNION ")
+            );
+            has_driver_cte = true;
+        }
+        for extra_group in non_empty_groups {
+            let sub = Self::thread_tags_match_sql(extra_group, params_vec, param_idx);
+            conditions.push(format!("EXISTS ({sub})"));
+        }
+        if !tf.exclude_tags.is_empty() {
+            let sub = Self::thread_tags_match_sql(&tf.exclude_tags, params_vec, param_idx);
+            conditions.push(format!("NOT EXISTS ({sub})"));
+        }
+        for scoped in &tf.scoped_excludes {
+            if !scoped.account_ids.is_empty() && !scoped.tags.is_empty() {
+                let mut placeholders = Vec::with_capacity(scoped.account_ids.len());
+                for acc_id in &scoped.account_ids {
+                    placeholders.push(format!("?{}", *param_idx));
+                    params_vec.push(Box::new(acc_id.clone()));
+                    *param_idx += 1;
+                }
+                let sub = Self::thread_tags_match_sql(&scoped.tags, params_vec, param_idx);
+                conditions.push(format!(
+                    "NOT (e.account_id IN ({}) AND EXISTS ({sub}))",
+                    placeholders.join(", ")
+                ));
+            }
+        }
+        (cte_prefix, has_driver_cte)
+    }
+
     /// SQL + binds behind [`Database::get_emails`], shared with the plan test.
     /// The `cursor` pages the default order only; sorted lists page by OFFSET.
     #[allow(clippy::too_many_arguments)]
@@ -812,79 +894,16 @@ impl Database {
         }
 
         // Optional thread-level tag filter (virtual categories + secondary tag chips).
-        // When `include_groups` has at least one non-empty group, the first group
-        // drives from `email_tags` via a `MATERIALIZED` CTE (`SELECT DISTINCT` so
-        // single-tag groups also deduplicate multi-message threads, and `UNION`
-        // across OR branches) using `idx_email_tags_type_value` with `COLLATE NOCASE`.
-        // The outer `CROSS JOIN emails e INDEXED BY idx_emails_thread_latest` pins
-        // the per-thread seek so SQLite never falls back to scanning the full
-        // `idx_emails_account_mailbox` once per matched tag row.
-        let mut cte_prefix = String::new();
-        let mut has_driver_cte = false;
-        if let Some(tf) = tag_filter {
-            let e_tag_account_allowlist = if !tf.account_ids.is_empty() {
-                let mut placeholders = Vec::with_capacity(tf.account_ids.len());
-                for acc_id in &tf.account_ids {
-                    placeholders.push(format!("?{param_idx}"));
-                    params_vec.push(Box::new(acc_id.clone()));
-                    param_idx += 1;
-                }
-                let in_list = placeholders.join(", ");
-                conditions.push(format!("e.account_id IN ({in_list})"));
-                format!(" AND e_tag.account_id IN ({in_list})")
-            } else {
-                String::new()
-            };
-
-            let mut non_empty_groups = tf.include_groups.iter().filter(|g| !g.is_empty());
-            if let Some(driver_group) = non_empty_groups.next() {
-                let mut branches = Vec::with_capacity(driver_group.len());
-                for tag in driver_group {
-                    let p_type = param_idx;
-                    let p_val = param_idx + 1;
-                    params_vec.push(Box::new(tag.tag_type.clone()));
-                    params_vec.push(Box::new(tag.tag_value.clone()));
-                    param_idx += 2;
-                    branches.push(format!(
-                        "SELECT DISTINCT e_tag.account_id, e_tag.thread_id \
-                         FROM email_tags et INDEXED BY idx_email_tags_type_value \
-                         CROSS JOIN emails e_tag ON e_tag.id = et.email_id \
-                         WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE \
-                           AND e_tag.is_deleted = 0 \
-                           AND e_tag.mailbox NOT IN ('spam', 'trash') \
-                           AND {e_tag_account_cond}{e_tag_account_allowlist}"
-                    ));
-                }
-                cte_prefix = format!(
-                    "WITH tag_matched_threads AS MATERIALIZED ({}) ",
-                    branches.join(" UNION ")
-                );
-                has_driver_cte = true;
-            }
-            for extra_group in non_empty_groups {
-                let sub = Self::thread_tags_match_sql(extra_group, &mut params_vec, &mut param_idx);
-                conditions.push(format!("EXISTS ({sub})"));
-            }
-            if !tf.exclude_tags.is_empty() {
-                let sub = Self::thread_tags_match_sql(&tf.exclude_tags, &mut params_vec, &mut param_idx);
-                conditions.push(format!("NOT EXISTS ({sub})"));
-            }
-            for scoped in &tf.scoped_excludes {
-                if !scoped.account_ids.is_empty() && !scoped.tags.is_empty() {
-                    let mut placeholders = Vec::with_capacity(scoped.account_ids.len());
-                    for acc_id in &scoped.account_ids {
-                        placeholders.push(format!("?{param_idx}"));
-                        params_vec.push(Box::new(acc_id.clone()));
-                        param_idx += 1;
-                    }
-                    let sub = Self::thread_tags_match_sql(&scoped.tags, &mut params_vec, &mut param_idx);
-                    conditions.push(format!(
-                        "NOT (e.account_id IN ({}) AND EXISTS ({sub}))",
-                        placeholders.join(", ")
-                    ));
-                }
-            }
-        }
+        let (cte_prefix, has_driver_cte) = match tag_filter {
+            Some(tf) => Self::build_inbox_tag_filter_sql(
+                tf,
+                e_tag_account_cond,
+                &mut conditions,
+                &mut params_vec,
+                &mut param_idx,
+            ),
+            None => (String::new(), false),
+        };
 
         // The Snoozed view is not date-ordered: a date cursor does not apply.
         let cursor = cursor.filter(|_| scope_sql.shape != ListShape::SnoozedThreads);
@@ -1025,72 +1044,12 @@ impl Database {
             super::snoozes::not_snoozed_predicate("e."),
         ];
 
-        let mut cte_prefix = String::new();
-        let mut has_driver_cte = false;
-        if let Some(tf) = active_tag_filter {
-            let e_tag_allowlist = if !tf.account_ids.is_empty() {
-                let mut placeholders = Vec::with_capacity(tf.account_ids.len());
-                for acc_id in &tf.account_ids {
-                    placeholders.push(format!("?{param_idx}"));
-                    params_vec.push(Box::new(acc_id.clone()));
-                    param_idx += 1;
-                }
-                let in_list = placeholders.join(", ");
-                conditions.push(format!("e.account_id IN ({in_list})"));
-                format!(" AND e_tag.account_id IN ({in_list})")
-            } else {
-                String::new()
-            };
-
-            let mut non_empty_groups = tf.include_groups.iter().filter(|g| !g.is_empty());
-            if let Some(driver_group) = non_empty_groups.next() {
-                let mut branches = Vec::with_capacity(driver_group.len());
-                for tag in driver_group {
-                    let p_type = param_idx;
-                    let p_val = param_idx + 1;
-                    params_vec.push(Box::new(tag.tag_type.clone()));
-                    params_vec.push(Box::new(tag.tag_value.clone()));
-                    param_idx += 2;
-                    branches.push(format!(
-                        "SELECT DISTINCT e_tag.account_id, e_tag.thread_id \
-                         FROM email_tags et INDEXED BY idx_email_tags_type_value \
-                         CROSS JOIN emails e_tag ON e_tag.id = et.email_id \
-                         WHERE et.tag_type = ?{p_type} AND et.tag_value = ?{p_val} COLLATE NOCASE \
-                           AND e_tag.is_deleted = 0 \
-                           AND e_tag.mailbox NOT IN ('spam', 'trash') \
-                           AND {e_tag_scope}{e_tag_allowlist}"
-                    ));
-                }
-                cte_prefix = format!(
-                    "WITH tag_matched_threads AS MATERIALIZED ({}) ",
-                    branches.join(" UNION ")
-                );
-                has_driver_cte = true;
+        let (cte_prefix, has_driver_cte) = match active_tag_filter {
+            Some(tf) => {
+                Self::build_inbox_tag_filter_sql(tf, e_tag_scope, &mut conditions, &mut params_vec, &mut param_idx)
             }
-            for extra_group in non_empty_groups {
-                let sub = Self::thread_tags_match_sql(extra_group, &mut params_vec, &mut param_idx);
-                conditions.push(format!("EXISTS ({sub})"));
-            }
-            if !tf.exclude_tags.is_empty() {
-                let sub = Self::thread_tags_match_sql(&tf.exclude_tags, &mut params_vec, &mut param_idx);
-                conditions.push(format!("NOT EXISTS ({sub})"));
-            }
-            for scoped in &tf.scoped_excludes {
-                if !scoped.account_ids.is_empty() && !scoped.tags.is_empty() {
-                    let mut placeholders = Vec::with_capacity(scoped.account_ids.len());
-                    for acc_id in &scoped.account_ids {
-                        placeholders.push(format!("?{param_idx}"));
-                        params_vec.push(Box::new(acc_id.clone()));
-                        param_idx += 1;
-                    }
-                    let sub = Self::thread_tags_match_sql(&scoped.tags, &mut params_vec, &mut param_idx);
-                    conditions.push(format!(
-                        "NOT (e.account_id IN ({}) AND EXISTS ({sub}))",
-                        placeholders.join(", ")
-                    ));
-                }
-            }
-        }
+            None => (String::new(), false),
+        };
 
         let thread_has_unread = "EXISTS (SELECT 1 FROM emails u INDEXED BY idx_emails_thread_latest \
             WHERE u.account_id = e.account_id AND u.thread_id = e.thread_id \

@@ -74,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Bulk mark as read/unread and star apply locally immediately.** Selecting
+  many conversations and changing their read or star state now writes every
+  conversation locally first (updating unread counters and views right away)
+  before pushing the changes to Gmail or Outlook with bounded concurrency
+  (and serially on IMAP).
 - **A Lens row opens its email beside the table.** Clicking a row's subject
   shows the email in the same reading pane as the inbox, attachments
   included, instead of a preview drawer. **Open in the inbox** moves it to the

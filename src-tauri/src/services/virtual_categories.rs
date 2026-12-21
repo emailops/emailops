@@ -400,8 +400,8 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
 /// entries/tags and clears `hide_from_primary` on excess categories if the
 /// exclusion cap would be exceeded — returning `(sanitized, issues_repaired)` so
 /// the caller can log a warning without locking the user out of their inbox.
-pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<VirtualCategory>, usize) {
-    process_virtual_categories(&raw, ValidationMode::Lenient).unwrap_or_else(|_| (Vec::new(), raw.len()))
+pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> Result<(Vec<VirtualCategory>, usize)> {
+    process_virtual_categories(&raw, ValidationMode::Lenient)
 }
 
 /// Load the user's virtual categories, returning the built-in defaults when none have been saved yet.
@@ -414,7 +414,7 @@ pub fn get_virtual_categories(db: &Database) -> Result<Vec<VirtualCategory>> {
     };
     let parsed: Vec<VirtualCategory> = serde_json::from_str(&raw)
         .map_err(|e| AppError::InvalidInput(format!("Stored virtual categories are corrupt: {e}")))?;
-    let (clean, issues) = sanitize_stored_virtual_categories(parsed);
+    let (clean, issues) = sanitize_stored_virtual_categories(parsed)?;
     if issues > 0 {
         crate::services::logger::log(
             "warn",

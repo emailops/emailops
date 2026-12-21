@@ -137,4 +137,41 @@ describe('useInboxTabUnreadCounts', () => {
       vi.useRealTimers();
     }
   });
+
+  it('recounts when refreshNonce bumps after sync even if the visible list activityKey did not change', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.getInboxTabUnreadCounts)
+        .mockResolvedValueOnce({ all: 5, 'category:primary': 5, 'category:updates': 0 })
+        .mockResolvedValueOnce({ all: 8, 'category:primary': 5, 'category:updates': 3 });
+
+      const base: UseInboxTabUnreadCountsOptions = {
+        accountId: 'acc-1',
+        hasAccount: true,
+        isUnified: false,
+        visibleProviderKeys: PROVIDER_KEYS,
+        scopedVirtualCategories: VIRTUALS,
+        enabled: true,
+        activityKey: 'e1:0,e2:0',
+        refreshNonce: 0,
+      };
+
+      await act(async () => {
+        root.render(<Harness {...base} />);
+      });
+      expect(latest['category:updates']).toBe(0);
+
+      // Sync brings 3 unread messages to Updates while Primary's visible rows stay identical.
+      await act(async () => {
+        root.render(<Harness {...base} refreshNonce={1} />);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(360);
+      });
+      expect(api.getInboxTabUnreadCounts).toHaveBeenCalledTimes(2);
+      expect(latest['category:updates']).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
