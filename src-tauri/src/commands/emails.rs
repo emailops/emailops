@@ -54,21 +54,48 @@ pub async fn get_emails(
     limit: Option<i32>,
     offset: Option<i32>,
     mailbox: Option<String>,
+    category: Option<String>,
+    tag_filter: Option<crate::models::InboxTagFilter>,
     unread_only: Option<bool>,
     sort_by: Option<String>,
     sort_dir: Option<String>,
 ) -> Result<Vec<Email>, AppError> {
     let sort = crate::db::emails::list_sort::ListSort::parse(sort_by.as_deref(), sort_dir.as_deref())?;
-    services::emails::get_emails(
-        &state.db,
-        account_id.as_deref(),
-        limit.unwrap_or(50),
-        offset.unwrap_or(0),
+    let (clean_category, clean_tag_filter) = services::virtual_categories::validate_inbox_list_filters(
         mailbox.as_deref(),
-        None,
-        unread_only.unwrap_or(false),
-        sort,
-    )
+        category.as_deref(),
+        tag_filter.as_ref(),
+    )?;
+    let db = state.db.clone();
+    super::run_blocking(move || {
+        services::emails::get_emails_filtered(
+            &db,
+            account_id.as_deref(),
+            limit.unwrap_or(50),
+            offset.unwrap_or(0),
+            mailbox.as_deref(),
+            clean_category.as_deref(),
+            clean_tag_filter.as_ref(),
+            unread_only.unwrap_or(false),
+            sort,
+        )
+    })
+    .await
+}
+
+/// Compute capped (`99+` -> `100`) unread thread counts for each visible inbox tab
+/// (All, provider categories, and virtual categories) in one background DB pass.
+#[tauri::command]
+pub async fn get_inbox_tab_unread_counts(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    tabs: Vec<crate::models::InboxTabCountQuery>,
+) -> Result<std::collections::HashMap<String, i32>, AppError> {
+    let db = state.db.clone();
+    super::run_blocking(move || {
+        services::virtual_categories::get_inbox_tab_unread_counts(&db, account_id.as_deref(), &tabs)
+    })
+    .await
 }
 
 /// List the custom folders of one account for the sidebar "Folders" section.

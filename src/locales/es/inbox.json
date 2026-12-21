@@ -168,7 +168,8 @@
     "messageCount_other": "{{count}} mensajes",
     "messageCount_many": "{{count}} mensajes",
     "replyAllThreadTitle": "Responder a todos: todos los de la conversación",
-    "forwardThreadTitle": "Reenviar la conversación entera"
+    "forwardThreadTitle": "Reenviar la conversación entera",
+    "toggleQuotedThread": "Mostrar contenido citado"
   },
   "compose": {
     "open": "Redactar",
@@ -209,7 +210,8 @@
     "afterHint": "AAAA-MM-DD",
     "beforeHint": "AAAA-MM-DD",
     "tagHint": "etiqueta de clasificación",
-    "booleanHint": "frase exacta, una u otra palabra, sin una palabra, agrupar"
+    "booleanHint": "frase exacta, una u otra palabra, sin una palabra, agrupar",
+    "goToHint": "escribe una vista, cuenta, carpeta, lente o ajuste para ir allí"
   },
   "translation": {
     "detectedLabel": "Este correo está en {{language}}",
@@ -435,5 +437,80 @@
     "replyAria": "Responder a {{sender}}, {{date}}",
     "moreAria": "Más acciones del mensaje de {{sender}}, {{date}}",
     "delete": "Eliminar"
+  },
+  "tagFilterBar": {
+    "toggleAria": "Filtrar por etiquetas",
+    "toggleTitle": "Filtrar la pestaña actual por etiquetas",
+    "groupAria": "Grupos de filtro por etiquetas",
+    "allTypes": "Todas",
+    "types": {
+      "priority": "Prioridad",
+      "intent": "Intención",
+      "topic": "Tema",
+      "company": "Empresa"
+    },
+    "saveAsTab": "Guardar como pestaña",
+    "clearFilters": "Limpiar filtros de etiquetas",
+    "more": "+{{count}} más",
+    "less": "Menos",
+    "empty": "Aún no hay etiquetas — clasifica correos para filtrar por etiqueta"
+  },
+  "virtualCategories": {
+    "manage": "Gestionar categorías virtuales",
+    "title": "Categorías virtuales",
+    "subtitle": "Crea pestañas personalizadas a partir de grupos de etiquetas (OR) y ocúltalos de Principal si lo deseas.",
+    "createTitle": "Nueva categoría virtual",
+    "editTitle": "Editar categoría virtual",
+    "add": "Nueva categoría virtual",
+    "empty": "Todavía no hay categorías virtuales configuradas.",
+    "nameLabel": "Nombre de la pestaña",
+    "namePlaceholder": "p. ej. Feedback de producto",
+    "colorLabel": "Color de la pestaña",
+    "hideFromPrimaryLabel": "Ocultar hilos coincidentes de Principal",
+    "hideFromPrimaryHint": "Los hilos coincidentes salen de Principal y aparecen en esta pestaña. Todas sigue mostrando todo.",
+    "hiddenFromPrimaryBadge": "Oculto de Principal",
+    "tagsLabel": "Etiquetas coincidentes",
+    "tagsHint": "Un hilo aparece en esta pestaña si algún mensaje tiene al menos una de estas etiquetas (OR).",
+    "tagTypeAria": "Tipo de etiqueta",
+    "tagValuePlaceholder": "Valor de etiqueta (p. ej. newsletter, bug, feedback)",
+    "companyValuePlaceholder": "Buscar empresas…",
+    "templatesTitle": "Plantillas rápidas",
+    "moveUp": "Subir",
+    "moveDown": "Bajar",
+    "on": "Activa",
+    "off": "Inactiva",
+    "resetDefaults": "Restablecer valores por defecto",
+    "accountsLabel": "Cuentas",
+    "scopeAllAccounts": "Todas las cuentas",
+    "scopeSelectedAccounts": "Cuentas seleccionadas",
+    "scopeAllHint": "Visible en todas las cuentas y en la vista unificada Todas las cuentas.",
+    "scopeSelectedHint": "Aplica solo a las cuentas seleccionadas.",
+    "showInAllAccountsLabel": "Mostrar también en Todas las cuentas",
+    "showInAllAccountsHint": "Muestra esta pestaña en la vista unificada Todas las cuentas filtrando solo las cuentas seleccionadas, con un aviso superior.",
+    "appliesToAccounts": "Aplica a:",
+    "presets": {
+      "newsletters": "Newsletters",
+      "feedbackQuestions": "Feedback y preguntas",
+      "actionNeeded": "Requiere acción",
+      "billingFinance": "Facturación y finanzas",
+      "notifications": "Notificaciones"
+    },
+    "errors": {
+      "nameRequired": "Introduce un nombre para esta categoría virtual.",
+      "tagsRequired": "Añade al menos una etiqueta para filtrar.",
+      "accountsRequired": "Selecciona al menos una cuenta o elige Todas las cuentas."
+    }
+  },
+  "palette": {
+    "kind": {
+      "view": "Vista",
+      "category": "Categoría",
+      "account": "Cuenta",
+      "folder": "Carpeta",
+      "lens": "Lente",
+      "filter": "Filtro",
+      "settings": "Ajustes"
+    },
+    "searchMail": "Buscar «{{query}}» en el correo"
   }
 }

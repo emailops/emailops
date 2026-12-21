@@ -26,6 +26,7 @@ import { ReadingPane } from '@/components/EmailView/ReadingPane';
 import { ErrorBanner } from '@/components/ErrorBanner/ErrorBanner';
 import type { RulePrefill } from '@/components/Inbox/EmailRow';
 import { Inbox } from '@/components/Inbox/Inbox';
+import { VirtualCategoriesModal } from '@/components/Inbox/VirtualCategoriesModal';
 import { LensesView } from '@/components/Lenses/LensesView';
 import { LockGate } from '@/components/LockGate';
 import { LogPanel } from '@/components/LogPanel/LogPanel';
@@ -54,6 +55,8 @@ import { useChatModelStatusFeed } from '@/hooks/useChatModelStatusFeed';
 import { useColumnSpace } from '@/hooks/useColumnSpace';
 import { useEmails } from '@/hooks/useEmails';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
+import { useInboxActiveTab } from '@/hooks/useInboxActiveTab';
+import { useInboxTabUnreadCounts } from '@/hooks/useInboxTabUnreadCounts';
 import { usePersistedPref } from '@/hooks/usePersistedPref';
 import { useSmartFilters } from '@/hooks/useSmartFilters';
 import { i18n } from '@/i18n';
@@ -65,6 +68,7 @@ import { deriveChatContext } from '@/lib/chatContext';
 import { type ChatToolEffectPayload, handleChatToolEffect } from '@/lib/chatToolEffects';
 import { accountColorClass } from '@/lib/colors';
 import { fitColumns, LIST_COLUMN, parseWidth, readingAreaRoom, SIDEBAR_COLUMN } from '@/lib/columnResize';
+import { buildPaletteItems, type PaletteTarget } from '@/lib/commandPalette';
 import { plainTextToHtml, plainTextToParagraphsHtml } from '@/lib/composeHtml';
 import { newMessageAccountId } from '@/lib/composeSender';
 import { freshDraftToOpen } from '@/lib/draftOpen';
@@ -72,6 +76,14 @@ import { errorText } from '@/lib/errors';
 import { buildFeedbackEmail, type FeedbackType } from '@/lib/feedback';
 import { appendFilterToken, filterToken } from '@/lib/filterQuery';
 import { showGpuRuntimeNotice } from '@/lib/gpuRuntimeNotice';
+import {
+  buildInboxQueryFilter,
+  inboxShowsProviderTabs,
+  resolveActiveInboxTab,
+  resolveVisibleProviderCategories,
+  shouldRefetchOnClassificationComplete,
+  virtualCategoriesForScope,
+} from '@/lib/inboxCategories';
 import { mailboxTitle } from '@/lib/mailboxTitle';
 import { decideOnboarding, firstStep, type WizardStep, writeUndecided } from '@/lib/onboarding';
 import { restoredBodyHtml } from '@/lib/outbox';
@@ -115,6 +127,7 @@ import {
   useTranslationEnabledStore,
 } from '@/stores/featureToggleStore';
 import { useFilterStore } from '@/stores/filterStore';
+import { useFolderStore } from '@/stores/folderStore';
 import { useFormFillStore } from '@/stores/formFillStore';
 import { useJunkStore } from '@/stores/junkStore';
 import { useLensStore } from '@/stores/lensStore';
@@ -132,6 +145,7 @@ import { initTranslationListeners } from '@/stores/translationStore';
 import { useUndoWindowStore } from '@/stores/undoWindowStore';
 import { type UpdateToastHost, useUpdateStore } from '@/stores/updateStore';
 import { useViewContextStore } from '@/stores/viewContextStore';
+import { useVirtualCategoryStore } from '@/stores/virtualCategoryStore';
 import type {
   ActiveFilter,
   Attachment,
@@ -145,7 +159,9 @@ import type {
   Email,
   EmailCategory,
   InboxLayout,
+  InboxTabKey,
   LensRow,
+  TagCriterion,
 } from '@/types';
 
 /** At most one list refetch per window while sync batches stream in; the
@@ -379,6 +395,21 @@ function AppInner() {
     },
   );
   const selectedCategoriesList = useMemo(() => Array.from(selectedCategories), [selectedCategories]);
+  const [inboxActiveTab, setInboxActiveTab, inboxTabLoaded] = useInboxActiveTab();
+  const virtualCategories = useVirtualCategoryStore((s) => s.categories);
+  const virtualCategoriesLoaded = useVirtualCategoryStore((s) => s.loaded);
+  const selectedTagChips = useVirtualCategoryStore((s) => s.selectedTagChips);
+  const tagBarOpen = useVirtualCategoryStore((s) => s.tagBarOpen);
+  const loadVirtualCategories = useVirtualCategoryStore((s) => s.load);
+  const toggleTagChip = useVirtualCategoryStore((s) => s.toggleTagChip);
+  const clearTagChips = useVirtualCategoryStore((s) => s.clearTagChips);
+  const toggleTagBar = useVirtualCategoryStore((s) => s.toggleTagBar);
+  const [virtualCategoriesModalOpen, setVirtualCategoriesModalOpen] = useState(false);
+  const [virtualCategoryPrefillTags, setVirtualCategoryPrefillTags] = useState<TagCriterion[] | undefined>(undefined);
+
+  useEffect(() => {
+    void loadVirtualCategories();
+  }, [loadVirtualCategories]);
 
   // If a user disables an experimental feature (or the master AI switch) while
   // currently viewing it, redirect to inbox. Chat / memory / tasks all require AI.
@@ -501,6 +532,7 @@ function AppInner() {
   // no active account. Inbox renders no chips while this is null, avoiding a
   // flash of the hard-coded default trio.
   const [availableCategories, setAvailableCategories] = useState<EmailCategory[] | null>(null);
+  const [availableCategoriesAccount, setAvailableCategoriesAccount] = useState<string | null>(null);
   const accountSettingsVersion = useAccountStore((s) => s.accountSettingsVersion);
   // Stable key over the enabled non-IMAP accounts so the categories effect
   // (and unified-mode consumers) don't re-run on every accounts array identity
@@ -516,6 +548,7 @@ function AppInner() {
   useEffect(() => {
     if (!activeAccountId) {
       setAvailableCategories(null);
+      setAvailableCategoriesAccount(null);
       return;
     }
     // Unified mode: union of every enabled non-IMAP account's categories, so
@@ -523,6 +556,7 @@ function AppInner() {
     const targets = isUnified ? enabledCategoryAccountsKey.split(',').filter(Boolean) : [activeAccountId];
     if (targets.length === 0) {
       setAvailableCategories(null);
+      setAvailableCategoriesAccount(activeAccountId);
       return;
     }
     let cancelled = false;
@@ -535,17 +569,54 @@ function AppInner() {
         // hides the chip strip entirely. Otherwise pass the provider-aware
         // set straight through.
         setAvailableCategories(union.length > 0 ? union : null);
+        setAvailableCategoriesAccount(activeAccountId);
       })
       .catch(() => {
         if (cancelled) return;
         // Fallback to the conservative defaults rather than nothing — keeps
         // the inbox usable if the backend command transiently fails.
         setAvailableCategories([...DEFAULT_CATEGORIES]);
+        setAvailableCategoriesAccount(activeAccountId);
       });
     return () => {
       cancelled = true;
     };
   }, [activeAccountId, accountSettingsVersion, isUnified, enabledCategoryAccountsKey]);
+  const availableCategoriesLoaded = !activeAccountId || availableCategoriesAccount === activeAccountId;
+  const inboxReady = viewMode !== 'inbox' || (inboxTabLoaded && virtualCategoriesLoaded && availableCategoriesLoaded);
+  const enabledAccountIds = useMemo(() => accounts.filter((a) => a.enabled).map((a) => a.id), [accounts]);
+  const scopedVirtualCategories = useMemo(
+    () => virtualCategoriesForScope(virtualCategories, activeAccountId, isUnified, enabledAccountIds),
+    [virtualCategories, activeAccountId, isUnified, enabledAccountIds],
+  );
+  const providerTabsShown = inboxShowsProviderTabs(accounts, activeAccount, isUnified);
+  const showInboxCategoryFilter = providerTabsShown && viewMode === 'inbox';
+  const visibleInboxProviderKeys = useMemo(
+    () =>
+      resolveVisibleProviderCategories(
+        showInboxCategoryFilter ? (availableCategories ?? undefined) : undefined,
+        viewMode === 'inbox' ? scopedVirtualCategories : [],
+      ),
+    [showInboxCategoryFilter, availableCategories, viewMode, scopedVirtualCategories],
+  );
+  const resolvedInboxTab = useMemo(
+    () => resolveActiveInboxTab(inboxActiveTab, visibleInboxProviderKeys, scopedVirtualCategories, null),
+    [inboxActiveTab, visibleInboxProviderKeys, scopedVirtualCategories],
+  );
+  const inboxQueryFilter = useMemo(
+    () =>
+      viewMode === 'inbox'
+        ? buildInboxQueryFilter(resolvedInboxTab, scopedVirtualCategories, selectedTagChips, isUnified)
+        : null,
+    [viewMode, resolvedInboxTab, scopedVirtualCategories, selectedTagChips, isUnified],
+  );
+
+  // Secondary tag chips belong to the account being viewed; clear on account switch.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: activeAccountId is the reset trigger
+  useEffect(() => {
+    clearTagChips();
+  }, [activeAccountId, clearTagChips]);
+
   const {
     emails,
     isLoading: emailsLoading,
@@ -561,17 +632,38 @@ function AppInner() {
     silentRefetch: silentRefetchEmails,
     error: emailError,
     clearError: clearEmailError,
-  } = useEmails(selectedCategoriesList, viewModeToMailbox(viewMode));
+  } = useEmails(selectedCategoriesList, viewModeToMailbox(viewMode), inboxQueryFilter, inboxReady);
 
   // Keep stable refs so the sync effects always call the latest version.
   const refetchEmailsRef = useRef(refetchEmails);
   refetchEmailsRef.current = refetchEmails;
   const silentRefetchEmailsRef = useRef(silentRefetchEmails);
   silentRefetchEmailsRef.current = silentRefetchEmails;
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  const inboxQueryFilterRef = useRef(inboxQueryFilter);
+  inboxQueryFilterRef.current = inboxQueryFilter;
+
+  const [tabUnreadRefreshNonce, setTabUnreadRefreshNonce] = useState(0);
+  const threadActionTick = useEmailStore((s) => s.threadActionTick);
+  const inboxUnreadActivityKey = useMemo(() => emails.map((e) => `${e.id}:${e.isRead ? 1 : 0}`).join(','), [emails]);
+  const inboxTabUnreadCounts = useInboxTabUnreadCounts({
+    accountId: queryAccountId,
+    hasAccount: Boolean(activeAccountId),
+    isUnified,
+    visibleProviderKeys: visibleInboxProviderKeys,
+    scopedVirtualCategories,
+    enabled: viewMode === 'inbox' && inboxReady,
+    activityKey: inboxUnreadActivityKey,
+    refreshNonce: tabUnreadRefreshNonce + threadActionTick,
+  });
   // Sync batches arrive back to back — from every account at once in the
   // All-accounts view — and each refetch re-runs the list and count queries.
   const [syncBatchRefetch] = useState(() =>
-    createThrottle(() => silentRefetchEmailsRef.current(), SYNC_BATCH_REFETCH_INTERVAL_MS),
+    createThrottle(() => {
+      silentRefetchEmailsRef.current();
+      setTabUnreadRefreshNonce((n) => n + 1);
+    }, SYNC_BATCH_REFETCH_INTERVAL_MS),
   );
   useEffect(() => () => syncBatchRefetch.cancel(), [syncBatchRefetch]);
 
@@ -1144,6 +1236,20 @@ function AppInner() {
       }),
     );
 
+    // Refresh tag-filtered inbox views (virtual categories, Primary with
+    // hideFromPrimary, secondary tag chips) and tab unread badges once a
+    // classification/reclassify batch completes.
+    unlisteners.push(
+      listen<{ status: string; total: number }>('classification-progress', (event) => {
+        if (event.payload.status === 'complete' && event.payload.total > 0) {
+          setTabUnreadRefreshNonce((n) => n + 1);
+        }
+        if (shouldRefetchOnClassificationComplete(viewModeRef.current, inboxQueryFilterRef.current, event.payload)) {
+          silentRefetchEmailsRef.current();
+        }
+      }),
+    );
+
     // Chat streaming — tokens and source citations from the backend chat service.
     // Coalesce rapid token deltas to at most one store update per animation
     // frame; done/error/replace events flush synchronously in exact order.
@@ -1387,6 +1493,10 @@ function AppInner() {
       // Use silent refresh so the list updates in-place without a loading spinner
       // or scroll-position reset — the sync should be transparent to the user.
       syncBatchRefetch.flush();
+      // Always recount tab unread badges on sync completion: new mail in another
+      // category or read-state changes from another device may not alter the
+      // visible tab's row list (and AI classification may be off).
+      setTabUnreadRefreshNonce((n) => n + 1);
       refreshOpenThread();
       // An idle sync leaves the stats as they were; skip the recompute.
       if (syncStoredMail(syncProgress)) {
@@ -1487,6 +1597,124 @@ function AppInner() {
     [applySmartFilterQuery],
   );
 
+  // Shared by the sidebar and the cmd+k palette.
+  const handleSelectAccount = useCallback(
+    (id: string) => {
+      // The tag board is scope-aware, so a scope change keeps you on it;
+      // every other view is single-account and returns to the inbox.
+      setViewMode((prev) => planAccountSwitchView(prev));
+      // The search (and the filter it names) carries over: the list says
+      // when it is active and empty, with a button to clear it.
+      setSelectedCategories(new Set<EmailCategory>(['primary']));
+      setActiveAccount(id);
+    },
+    [setSelectedCategories, setActiveAccount],
+  );
+
+  // cmd+k: the places it offers mirror the sidebar and Settings, and opening
+  // one goes through the same handler the sidebar uses.
+  const paletteFolders = useFolderStore((s) => s.folders);
+  const paletteLenses = useLensStore((s) => s.lenses);
+  // The category tabs the inbox shows, whichever view is open now (the inbox's
+  // own list is only computed while it is the view).
+  const paletteInboxCategories = useMemo(
+    () =>
+      resolveVisibleProviderCategories(
+        providerTabsShown ? (availableCategories ?? undefined) : undefined,
+        scopedVirtualCategories,
+      ),
+    [providerTabsShown, availableCategories, scopedVirtualCategories],
+  );
+  const paletteItems = useMemo(
+    () =>
+      isSearchOpen
+        ? buildPaletteItems({
+            t: (key) => t(key as 'sidebar:inbox'),
+            en: (key) => i18n.t(key as 'sidebar:inbox', { lng: 'en' }),
+            accounts,
+            activeAccount,
+            isUnified,
+            aiEnabled,
+            tasksEnabled,
+            memoriesEnabled,
+            lensesEnabled,
+            skillsEnabled,
+            sharedDocsEnabled,
+            calendarEntry: calendarPanelAvailable,
+            folders: paletteFolders,
+            smartFilters,
+            lenses: paletteLenses,
+            inboxCategories: paletteInboxCategories,
+            virtualCategories: scopedVirtualCategories,
+          })
+        : [],
+    [
+      isSearchOpen,
+      t,
+      accounts,
+      activeAccount,
+      isUnified,
+      aiEnabled,
+      tasksEnabled,
+      memoriesEnabled,
+      lensesEnabled,
+      skillsEnabled,
+      sharedDocsEnabled,
+      calendarPanelAvailable,
+      paletteFolders,
+      smartFilters,
+      paletteLenses,
+      paletteInboxCategories,
+      scopedVirtualCategories,
+    ],
+  );
+
+  const handleSelectInboxTab = useCallback(
+    (tab: InboxTabKey) => {
+      setInboxActiveTab(tab);
+      if (tab.kind === 'category') {
+        setSelectedCategories(new Set([tab.category]));
+      } else {
+        setSelectedCategories(new Set(VALID_CATEGORIES));
+      }
+    },
+    [setInboxActiveTab, setSelectedCategories],
+  );
+
+  const runPaletteTarget = useCallback(
+    (target: PaletteTarget) => {
+      switch (target.type) {
+        case 'view':
+          // The sidebar's Chat entry keeps the open email (onOpenChatView).
+          if (target.view === 'chat') setViewMode('chat');
+          else handleSetViewMode(target.view);
+          return;
+        case 'calendar':
+          openRightDock('calendar');
+          return;
+        case 'account':
+          handleSelectAccount(target.accountId);
+          return;
+        case 'lens':
+          void useLensStore.getState().selectLens(target.lensId);
+          handleSetViewMode('lenses');
+          return;
+        case 'filter':
+          applySmartFilterQuery(filterToken(target.filter));
+          return;
+        case 'settings':
+          setSettingsTab(target.tab);
+          return;
+        case 'inboxTab':
+          // Leaving another view resets the inbox filters; the tab is set after.
+          handleSetViewMode('inbox');
+          handleSelectInboxTab(target.tab);
+          return;
+      }
+    },
+    [handleSetViewMode, openRightDock, handleSelectAccount, applySmartFilterQuery, handleSelectInboxTab],
+  );
+
   // Chat "show in list": an `id:` search over the emails an answer cites. The
   // cited emails can sit in any category, and an open email would cover the
   // list, so reset both like a smart filter does.
@@ -1583,9 +1811,20 @@ function AppInner() {
   const handleSelectCategories = useCallback(
     (categories: Set<EmailCategory>) => {
       setSelectedCategories(new Set(categories));
+      if (categories.size === 1) {
+        const only = Array.from(categories)[0];
+        setInboxActiveTab({ kind: 'category', category: only });
+      } else {
+        setInboxActiveTab({ kind: 'all' });
+      }
     },
-    [setSelectedCategories],
+    [setSelectedCategories, setInboxActiveTab],
   );
+
+  const handleOpenVirtualCategoriesModal = useCallback((prefillTags?: TagCriterion[]) => {
+    setVirtualCategoryPrefillTags(prefillTags && prefillTags.length > 0 ? prefillTags : undefined);
+    setVirtualCategoriesModalOpen(true);
+  }, []);
 
   // What the right-hand chat panel offers as ambient context: the thread or
   // PDF the main view is currently showing, or null everywhere else. Pure derivation —
@@ -1756,15 +1995,7 @@ function AppInner() {
           accounts={accounts}
           activeAccount={activeAccount}
           isUnifiedActive={isUnified}
-          onSelectAccount={(id) => {
-            // The tag board is scope-aware, so a scope change keeps you on it;
-            // every other view is single-account and returns to the inbox.
-            setViewMode((prev) => planAccountSwitchView(prev));
-            // The search (and the filter it names) carries over: the list says
-            // when it is active and empty, with a button to clear it.
-            setSelectedCategories(new Set<EmailCategory>(['primary']));
-            setActiveAccount(id);
-          }}
+          onSelectAccount={handleSelectAccount}
           onAddAccount={() => setIsAddAccountPickerOpen(true)}
           onMoveAccountUp={moveAccountUp}
           onMoveAccountDown={moveAccountDown}
@@ -2029,12 +2260,20 @@ function AppInner() {
                     }}
                     selectedCategories={selectedCategories}
                     onSelectCategories={handleSelectCategories}
-                    showCategoryFilter={
-                      (isUnified
-                        ? accounts.some((a) => a.enabled && a.provider !== 'imap')
-                        : activeAccount?.provider !== 'imap') && viewMode === 'inbox'
-                    }
+                    showCategoryFilter={showInboxCategoryFilter}
                     availableCategories={availableCategories ?? undefined}
+                    activeTab={resolvedInboxTab}
+                    onSelectTab={handleSelectInboxTab}
+                    virtualCategories={scopedVirtualCategories}
+                    tabUnreadCounts={viewMode === 'inbox' ? inboxTabUnreadCounts : undefined}
+                    onManageVirtualCategories={handleOpenVirtualCategoriesModal}
+                    tagSuggestions={smartFilters}
+                    selectedTagChips={selectedTagChips}
+                    onToggleTagChip={toggleTagChip}
+                    onClearTagChips={clearTagChips}
+                    tagBarOpen={tagBarOpen}
+                    onToggleTagBar={toggleTagBar}
+                    showTagFilterControls={viewMode === 'inbox'}
                     onCollapse={inboxLayout === 'split' ? () => setIsInboxCollapsed(true) : undefined}
                     // One header button: re-dock the closed panel (keeping its
                     // conversation), or start a fresh chat while it is open.
@@ -2194,6 +2433,8 @@ function AppInner() {
         <SearchBar
           accountId={queryAccountId}
           view={isEmailListView(viewMode) ? viewModeToMailbox(viewMode) : 'inbox'}
+          paletteItems={paletteItems}
+          onNavigate={runPaletteTarget}
           onSelectEmail={handleSearchSelect}
           onApplySearch={handleApplySearch}
           onClose={() => setIsSearchOpen(false)}
@@ -2353,6 +2594,25 @@ function AppInner() {
               })),
               fileAttachments: state.attachments,
             });
+          }}
+        />
+      )}
+
+      {virtualCategoriesModalOpen && (
+        <VirtualCategoriesModal
+          open={virtualCategoriesModalOpen}
+          onClose={() => {
+            setVirtualCategoriesModalOpen(false);
+            setVirtualCategoryPrefillTags(undefined);
+          }}
+          initialTags={virtualCategoryPrefillTags}
+          tagSuggestions={smartFilters}
+          onCreated={(created) => {
+            // When promoting checked tag chips into a permanent tab, switch straight to it.
+            if (virtualCategoryPrefillTags && virtualCategoryPrefillTags.length > 0) {
+              clearTagChips();
+              handleSelectInboxTab({ kind: 'virtual', id: created.id });
+            }
           }}
         />
       )}

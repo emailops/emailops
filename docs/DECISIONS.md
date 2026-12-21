@@ -5549,6 +5549,135 @@ mail.
 tasks/facts from junk mail). Adding per-folder AI toggles in the same change (can be layered on
 later if a user explicitly asks to opt a folder back in).
 
+## 2026-12-18 — Gate agent-authored branches with architectural tests and post-diff adversarial review
+
+**Decision:** Encode EmailOps' recurring cross-cutting invariants directly in automated architectural
+tests (`src/lib/tauriListenGuard.test.ts`, `src-tauri/tests/architectural_guards.rs`,
+`src-tauri/tests/hostile_provider_corpus.rs`, and production `EXPLAIN QUERY PLAN` helpers) and
+introduce a read-only `adversarial-reviewer` agent against `origin/main...HEAD` for feature and
+moderate-fix branches before opening a PR.
+**Context:** A 7-month retrospective of git history and Claude Code sessions showed ~42% of non-merge
+commits remained bug fixes even though ~87% of recent fix commits already touched a test file.
+Author-written tests shared the author's blind spots, while independent post-implementation diff
+reviews repeatedly caught 5–10 real bugs per PR and static architectural gates reliably eliminated
+whole defect classes.
+**Rejected:** Adding prose checklists to `CLAUDE.md` alone without automated enforcement (decays over
+long sessions and cannot catch sibling-path omissions); relying solely on front-loaded plan-time
+review (misses implementation-level bugs in callers, concurrency, and provider quirks).
+
+## 2026-12-18 — Multi-word and phrase list searches rank by match quality, then conversation date
+
+**Decision:** Regular search (`list_threads`) ranks multi-word conjunctions and quoted phrases by
+match-quality tiers before conversation date (`rank DESC, thread_ts DESC, timestamp DESC, id DESC`):
+(4) exact phrase in subject/sender, (3) exact phrase in body, (2) all multi-character words in
+subject/sender, (1) all multi-character words within an FTS5 `NEAR` window, and (0) scattered
+matches. Which emails match is unchanged — every word side by side stays required as a prefix
+wildcard, preserving live typing and boolean-query parity across all languages. Within each tier,
+conversations stay ordered by latest activity, and each thread picks its highest-ranking matching
+message as its row. `ThreadCursor` and `ThreadPage` carry the tier so infinite scroll and
+background refresh merges stay total. Pure filters, single-word queries, and explicit boolean `OR`
+/ standalone `NOT` queries remain strictly chronological. This partially supersedes the "Relevance
+ordering" rejection in the 2026-11-10 "Search text is a boolean query with uppercase operators"
+entry.
+**Context:** Searching a multi-word phrase sorted strictly by date surfaced recent emails whose
+words were scattered across unrelated parts of a long body ahead of older emails matching the exact
+phrase in the subject or body.
+**Rejected:**
+- *Dropping connector/stopword terms from the base `AND` filter*: silently changes which emails
+  match (`vitamina a` returning all vitamins, `on call` returning all `call`), breaks the
+  documented "words side by side must all match" contract, and creates cross-language collisions.
+- *Dropping prefix wildcards on single-character words*: breaks live search while typing the first
+  letter of a trailing word (`viaje a t`, `factura 2`) and single-character CJK prefixes.
+- *Pure BM25 ordering*: buries recent invoices behind old dense emails and makes cursor pagination
+  fragile under floating-point scores.
+- *Ranking single-word queries by subject/exactness*: buries today's body match behind years of old
+  subject matches, and penalises Spanish plurals where the English `porter` stemmer does not fold
+  singular/plural.
+- *Falling back to single-word `OR` matches*: floods multi-word searches with unrelated one-word
+  hits and breaks implicit-`AND` semantics.
+
+## 2026-12-19 — Collapse quoted thread history in the UI with reversible DOM folding, only on multi-message threads
+
+**Decision:** In the reading pane (`EmailView`), trailing quoted correspondence inside a reply is
+folded behind a closed `<details class="eo-quoted-thread">` (`···` toggle) by default, **only on
+multi-message conversations** (`threadEmails.length > 1`). Single-message conversations and
+single-email previews (`EmailPreviewById` in Tasks and Memory) stay expanded, and forwarded
+messages, interleaved inline replies, and quote-only bodies are never collapsed.
+**Context:** Replies in a thread repeat the entire earlier conversation already rendered above them
+in `EmailView`. The 2026-09-25 decision ("Email text reaches the AI minus only what its thread
+already contains") rejected marker-based stripping for the AI pipeline because AI stripping is
+destructive and converts HTML to plain text. In the reading pane, however, folding is reversible
+with one click, must preserve original HTML formatting and styles inside the sandboxed iframe, and
+only runs when the earlier messages are already visible in the same thread view.
+**Rejected:**
+- *Collapsing on single-message views and `EmailPreviewById`*: when earlier correspondence was not
+  synced or only one originating email is shown (Tasks/Memory), the quoted block may be the only
+  copy of the context the user needs.
+- *Using `thread_clean::History` to strip HTML in the UI*: `thread_clean` operates on flattened
+  plain text and cannot round-trip rich HTML tables, links, and inline formatting back into the
+  iframe.
+- *Splitting the quoted block into a second iframe*: breaks `<style>` scoping, doubles iframe
+  overhead, and splits in-thread `Cmd+F` search highlighting across frames.
+
+## 2026-12-19 — Inbox virtual categories (split-inbox tabs) + collapsible secondary tag-chip filter
+
+**Decision:** Enhance the Inbox category strip with two complementary mechanisms backed by SQL
+thread-level filtering (`Database::get_emails_filtered`): (1) **Virtual categories** — user-defined
+OR-groups of classified tags (`priority`, `intent`, `topic`, `company`) rendered as top-level tabs
+alongside provider categories, with a per-tab **"Hide from Primary"** option (default ON) that
+splits matching threads out of `Primary` while `All` still shows everything; ships pre-populated
+with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a `Primary` tab for
+IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; each
+virtual category can target **All accounts** (`accountIds: []`) or one/more specific accounts —
+account-scoped virtual categories appear only inside their selected accounts unless
+`showInAllAccounts` is enabled (default ON), in which case they also appear in the unified
+**All accounts** view with a top banner naming the accounts they apply to, SQL-scoping their tab
+and `hideFromPrimary` exclusions (`accountIds` / `scopedExcludes`) strictly to those accounts; and
+(2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
+active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
+one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from
+legacy `inbox_categories` when `inbox_active_tab` is absent): users on the default **All** view,
+multi-category selections, or IMAP stay on **All** with no mail hidden on upgrade, while users who
+previously picked only **Primary** stay on **Primary** with `intent=newsletter` split into the
+adjacent **Newsletters** tab (which can be toggled off or set view-only in one click). Sidebar
+Smart Filters remain untouched as global search across Inbox, Archive, Sent, and folders. Virtual
+categories are persisted via validated backend commands in `user_preferences` (`virtual_categories`)
+without a schema migration.
+**Context:** Inbox noise (such as newsletters landing in Primary) could not be separated without
+clicking sidebar filters that hijacked the search box, disabled category tabs, pulled in Archive/Sent,
+and only supported `AND`. Pushing category and tag predicates into SQL (driving `include_groups`
+from `idx_email_tags_type_value` via a `UNION` CTE with `COLLATE NOCASE` — matching `list_threads`
+and `exclude_tags` so virtual tabs and Primary exclusions always agree on mixed-case tags — and
+requesting `limit + 1` to avoid a separate `COUNT(*)`) keeps pagination accurate without adding a
+schema migration.
+**Rejected:** Tag-chip bar only (does not calm Primary by default without manual clicks); virtual
+categories only (lacks quick ad-hoc slicing inside a category); switching the default tab from All
+to Primary on upgrade (silently hides other categories and newsletters for existing users); removing
+tag groups from the sidebar Smart Filters (sidebar filters still serve cross-mailbox search including
+Archive/Sent); client-side tag filtering over loaded pages (rare tags would appear empty until
+scrolling through hundreds of messages).
+
+## 2026-12-20 — cmd+k is one box for places and mail search
+
+**Decision:** The cmd+k palette lists the places the query names (sidebar views, inbox
+category tabs, provider and virtual, accounts, custom folders of the active account, smart
+filters, lenses, Settings tabs) above a
+*Search mail for "…"* row and the mail hits. Enter runs the highlighted row: a place when
+every query word starts a word of its label or English name, the mail search otherwise; the
+kind shown beside a place ("Settings", "Account") or a top-level domain ("com") does not
+count as naming it.
+Places are ranked locally on every key press (`src/lib/commandPalette.ts`), offer only what
+the sidebar and Settings show, and give way to search syntax (`:`, quotes, `-word`,
+parentheses).
+**Context:** Asked for a launcher-style cmd+k with fast autocomplete, like Hyperbox's
+command palette, without losing the existing mail search.
+**Rejected:**
+- *Prefix modes* (`>` for commands, `@` accounts, `#` tags): predictable, but you have to
+  learn the prefixes.
+- *Tabs inside the palette* ("Go to" / "Search"): one more step on every use.
+- *Fuzzy subsequence matching*: scattered letters ("ana" in "Calendario") would take Enter
+  away from the mail search.
+
 ## 2026-12-21 — HTML signatures: inline linked images, source editor, and backend inspection (#405, #406)
 
 **Decision:** Keep the single `account_signatures.html` model (no DB migration) and extend the
@@ -5559,13 +5688,15 @@ HTML source mode, and composers:
   `style`, `border`, `align` so `Link` marks survive around `<img>` (`<a href="..."><img ...></a>`)
   and multiple icons sit side by side; preserve `style` on `Link`, `horizontalRule`, `codeBlock`,
   and inline formatting marks (`bold`, `italic`, `underline`, `strike`, `sub`, `sup`, `small`),
-  plus `dir` on block/table nodes and `width`/`size`/`color`/`align` on `horizontalRule`; handle
-  `NodeSelection` on `image` in the link popover without `extendMarkRange` (normalizing emails to
-  `mailto:`, `host:port`, and `tel:`, with inline validation errors); keep `isLocalInline`
-  raster-only (excluding SVG) with filtered live `NodeView` styles; serialize editor HTML and
-  tables over an inert document (`createHTMLDocument('')`) so WebKit never triggers remote image
-  fetches; walk anchor children in `htmlToPlainText` while keeping leading/trailing spaces so
-  linked images keep their alt text and URL.
+  plus `dir` on block/table/cell nodes and `width`/`size`/`color`/`align` on `horizontalRule`;
+  strip conflicting style properties from inline marks in `setStyleProperty` so toolbar colour,
+  font, and size pickers always override styled `<strong>`/`<em>`; handle `NodeSelection` on
+  `image` in the link popover without `extendMarkRange` (normalizing bare emails to `mailto:`,
+  `host:port`, and `tel:`, with inline validation errors); keep `isLocalInline` raster-only
+  (excluding SVG) with filtered live `NodeView` styles; serialize editor HTML and tables over an
+  inert document (`createHTMLDocument('')`) so WebKit never triggers remote image fetches; walk
+  anchor children in `htmlToPlainText` while keeping leading/trailing spaces so linked images keep
+  their alt text and URL.
 - **Backend inspection (`html_sanitizer.rs`, `signatures.rs`, `inspect_signature_html`):** add
   safe signature CSS properties (`border-radius`, `min-width`, `min-height`, `max-height`,
   `text-transform`, and `display` restricted to layout values `block | inline | inline-block |
@@ -5575,7 +5706,8 @@ HTML source mode, and composers:
   detection of `save_signature`.
 - **Settings → Signatures (`SignaturesSettings.tsx`, `signaturePreview.ts`):** add a Visual / HTML
   mode toggle with a sandboxed light-scheme `EmailHtmlFrame` preview of the sanitized,
-  composer-normalized HTML, before-vs-after composer-normalization detection, pre-save
+  composer-normalized HTML (honoring height-only signature logos via preview-only inline sizing
+  without changing incoming mail CSS), before-vs-after composer-normalization detection, pre-save
   diagnostics, remote images blocked by default (defense in depth via
   `neutralizeRemotePreviewImages` plus iframe CSP) with an explicit per-session preview toggle
   reset on account switch or new remote URLs, and cursor-position `<img>` insertion in HTML mode.

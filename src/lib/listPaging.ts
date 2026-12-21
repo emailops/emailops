@@ -57,12 +57,19 @@ export function threadRowKey(email: Email): string {
 
 /** A row's place in the list's order, the same shape as the cursor. */
 export function sortKeyOf(email: Email): ThreadCursor {
-  return { threadTs: email.threadLatestAt ?? email.timestamp, timestamp: email.timestamp, id: email.id };
+  return {
+    ...(email.matchRank !== undefined ? { rank: email.matchRank } : {}),
+    threadTs: email.threadLatestAt ?? email.timestamp,
+    timestamp: email.timestamp,
+    id: email.id,
+  };
 }
 
 /** Negative when `a` sorts below `b`: the list runs from the highest key down.
  *  Ids are ASCII, so this agrees with SQLite's binary order. */
 export function compareCursor(a: ThreadCursor, b: ThreadCursor): number {
+  const rankDiff = (a.rank ?? 0) - (b.rank ?? 0);
+  if (rankDiff !== 0) return rankDiff;
   if (a.threadTs !== b.threadTs) return a.threadTs - b.threadTs;
   if (a.timestamp !== b.timestamp) return a.timestamp - b.timestamp;
   if (a.id === b.id) return 0;

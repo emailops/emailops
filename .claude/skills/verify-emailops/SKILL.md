@@ -22,7 +22,8 @@ then the file for the feature you are proving.
 ## Launch
 
 ```bash
-$V launch      # ~20 s warm, several minutes on a cold Rust build
+$V launch          # ~20 s warm, several minutes on a cold Rust build (synthetic demo DB)
+$V launch --fresh  # wiped empty data dir (.emailops-verify-fresh) for onboarding / first-run flows
 ```
 
 What it does, and why each part exists:

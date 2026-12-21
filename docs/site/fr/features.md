@@ -177,6 +177,25 @@ les vues, avec un filtre intelligent et pendant une recherche. Une
 conversation que vous ouvrez reste dans la liste jusqu'à son rechargement, et le choix dure
 jusqu'à ce que vous quittiez EmailOps.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Catégories virtuelles** ajoute des onglets personnalisés à côté des catégories de la boîte de
+réception, chacun réunissant les conversations dont au moins un message porte une étiquette de
+son groupe (`priority`, `intent`, `topic` ou `company`, avec saisie semi-automatique des
+entreprises). **Newsletters** est incluse par défaut, et **Masquer les fils correspondants de
+Principal** retire les conversations correspondantes de **Principal** tandis que **Tous** affiche
+toujours tout ; les comptes IMAP disposent d'un onglet **Principal** dès qu'une catégorie
+virtuelle est active. Chaque catégorie virtuelle peut s'appliquer à **Tous les comptes** ou aux
+**Comptes sélectionnés**, et **Afficher aussi dans Tous les comptes** (activé par défaut) la
+garde visible dans la vue unifiée en filtrant uniquement ces comptes avec un bandeau au-dessus
+de la liste qui les nomme. Chaque onglet de catégorie ou de catégorie virtuelle affiche son
+nombre de conversations non lues, plafonné à `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+Une barre repliable d'étiquettes sous les onglets permet de cocher des étiquettes pour affiner
+l'onglet actif à la volée — en combinant les étiquettes d'un même type (OU) et les types entre
+eux (ET) — et **Enregistrer en onglet** transforme les étiquettes cochées en catégorie virtuelle
+permanente.
+
 ## Mettre en attente {#snooze}
 
 <!-- claim:feat-snooze-1 -->
@@ -462,6 +481,26 @@ côte à côte doivent tous être présents et se regroupent avant `OR` : `factu
 veut dire facture, ou reçu et mars. Les opérateurs s'écrivent en majuscules ; un « or » en
 minuscules est un mot ordinaire.
 
+<!-- claim:feat-search-4 -->
+Lorsque vous recherchez plusieurs mots ou une expression entre guillemets, les résultats sont
+classés d'abord par qualité de correspondance — expression exacte dans l'objet ou
+l'expéditeur, expression exacte dans le corps, tous les mots dans l'objet ou l'expéditeur,
+mots proches les uns des autres, puis correspondances dispersées — avec les conversations les
+plus récentes en premier dans chaque niveau. Les filtres, les recherches d'un seul mot et les
+requêtes avec `OR` restent classés par date.
+
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` sous Windows et Linux) ouvre aussi des emplacements. Pendant la saisie, ceux
+que vos mots nomment s'affichent au-dessus de la ligne **Rechercher « … » dans les e-mails** :
+les vues de la barre latérale, les onglets de catégorie et de catégorie virtuelle de la boîte
+de réception, les comptes, les dossiers du compte actif, les filtres intelligents, les filtres dynamiques
+et les onglets des Paramètres. Entrée ouvre la ligne en surbrillance et les flèches la déplacent ;
+tout le reste, et toute syntaxe de recherche, cherche dans les e-mails. Chaque mot doit
+commencer un mot du nom de l'emplacement, dans votre langue ou en anglais : un mot qui ne nomme
+qu'un type d'emplacement (« paramètres », « compte ») cherche donc toujours dans les e-mails.
+Les comptes affichent leur couleur, et chaque e-mail trouvé porte à gauche la couleur de son
+compte.
+
 ## Indésirables et courrier de masse {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -593,6 +632,12 @@ la fait commencer en haut, sauf si elle a été ouverte sur un message précis d
 alors affiché comme dans la vue par défaut. L'affichage ne change que ce qui est à l'écran : **Répondre**, **Répondre
 à tous** et **Transférer** répondent, citent et joignent les mêmes messages dans les deux cas, et le
 choix est conservé d'un redémarrage à l'autre.
+
+<!-- claim:feat-interface-9 -->
+Dans les conversations de plusieurs messages, le fil précédent cité à la fin d'une réponse est
+replié derrière un bouton `···` par défaut. Cliquez sur `···` pour l'afficher ou le masquer, et la
+recherche dans la conversation déplie automatiquement une citation lorsque la correspondance active
+s'y trouve. Les messages transférés, les réponses intercalées et les e-mails isolés restent dépliés.
 
 ## Raccourcis clavier {#keyboard-shortcuts}
 

@@ -164,6 +164,27 @@ describe('a background refresh of a list with a query', () => {
 
     expect(ids()).not.toContain('e-1');
   });
+
+  it('stamps matchRanks from ThreadPage so ranked refresh merges preserve tier order', async () => {
+    const exact = { id: 'exact', accountId: 'acc', threadId: 't1', isRead: false, timestamp: 100 } as Email;
+    const far = { id: 'far', accountId: 'acc', threadId: 't2', isRead: false, timestamp: 900 } as Email;
+    vi.mocked(api.listThreads).mockResolvedValueOnce({
+      emails: [exact, far],
+      threadLatestAt: { exact: 100, far: 900 },
+      matchRanks: { exact: 4, far: 0 },
+      nextCursor: null,
+      parsedQuery: null,
+    });
+
+    useEmailStore.setState({ searchQuery: 'viaje a toledo' });
+    await useEmailStore.getState().fetchEmails('acc', null, [], false, 'inbox');
+
+    const stored = useEmailStore.getState().emails;
+    expect(stored.map((e) => [e.id, e.matchRank])).toEqual([
+      ['exact', 4],
+      ['far', 0],
+    ]);
+  });
 });
 
 describe('a background refresh of a plain mailbox', () => {

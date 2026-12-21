@@ -156,6 +156,23 @@ and folders, only the unread messages — in every view, with a smart filter on 
 search. A conversation you open stays in the list until the list reloads, and the
 choice lasts until you quit EmailOps.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Virtual categories** add custom tabs alongside the inbox category strip, each matching
+conversations where any message carries at least one tag in its group (`priority`, `intent`,
+`topic` or `company`, with company autocomplete). **Newsletters** is included by default, and
+**Hide matching threads from Primary** splits matching conversations out of **Primary** while
+**All** still shows everything; IMAP accounts gain a **Primary** tab whenever a virtual
+category is enabled. Each virtual category can apply to **All accounts** or **Selected
+accounts**, and **Also show in All accounts** (on by default) keeps it visible in the unified
+view filtered strictly to those accounts with a banner above the list naming them. Every
+category and virtual category tab displays its unread conversation count, capped at `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+A collapsible tag-filter bar below the inbox tabs lets you check tag chips to narrow the active
+tab on the fly — matching any checked tag within the same tag type and requiring every active
+tag type together — and **Save as tab** turns the checked chips into a permanent virtual
+category.
+
 ## Snooze {#snooze}
 
 <!-- claim:feat-snooze-1 -->
@@ -420,6 +437,22 @@ either, a `-` (or `NOT`) before a word leaves out the mail that has it, and brac
 `invoice OR receipt march` means invoice, or receipt and march. Operators are written in
 capitals; a lowercase "or" is an ordinary word.
 
+<!-- claim:feat-search-4 -->
+When you search with more than one word or a quoted phrase, results rank by match quality
+first — exact phrase in subject or sender, then exact phrase in the body, then all words in
+subject or sender, then words close together, then scattered matches — with newest
+conversations first inside each tier. Filters, single-word searches and `OR` queries stay in
+date order.
+
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` on Windows and Linux) also opens places. As you type, the ones your words name
+list above a **Search mail for "…"** row: sidebar views, inbox category and virtual category
+tabs, accounts, the active account's folders, smart filters, lenses and Settings tabs. Enter
+opens the highlighted row and the arrow keys move it; anything else, and any search syntax,
+searches mail. Each word must start a word of the place's name, in your language or in
+English, so a word that only names a kind of place ("settings", "account") still searches
+mail. Accounts show their colour, and each mail hit carries its account's colour on the left.
+
 ## Junk and bulk mail {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -540,6 +573,12 @@ in says so and shows every message oldest first. Opening another conversation st
 top, unless it was opened on one message, from a link, which is brought into view as in the default
 view. The view only changes what is on screen: **Reply**, **Reply all** and **Forward** answer,
 quote and attach the same messages in both, and the choice is kept across restarts.
+
+<!-- claim:feat-interface-9 -->
+In multi-message conversations, the quoted earlier thread included at the end of a reply is
+collapsed behind a `···` button by default. Click `···` to show or hide it, and searching inside
+the conversation opens a collapsed quote automatically when the active match sits inside it.
+Forwarded messages, interleaved inline replies and single-message emails stay expanded.
 
 ## Keyboard shortcuts {#keyboard-shortcuts}
 

@@ -1,12 +1,18 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import type { MailboxView } from '@/lib/api';
+import type { InboxQueryFilter } from '@/lib/inboxCategories';
 import { selectHasMore, selectIsLoadingMore } from '@/lib/listPaging';
 import { toQueryAccountId, useAccountStore } from '@/stores/accountStore';
 import { useEmailStore } from '@/stores/emailStore';
 import { useFilterStore } from '@/stores/filterStore';
 import type { EmailCategory } from '@/types';
 
-export function useEmails(selectedCategories: EmailCategory[] = [], mailbox: MailboxView = 'inbox') {
+export function useEmails(
+  selectedCategories: EmailCategory[] = [],
+  mailbox: MailboxView = 'inbox',
+  inboxFilter: InboxQueryFilter | null = null,
+  ready: boolean = true,
+) {
   const {
     emails,
     isLoading,
@@ -32,10 +38,15 @@ export function useEmails(selectedCategories: EmailCategory[] = [], mailbox: Mai
   // sentinel is truthy. Queries receive the translated id (null = unified).
   const queryAccountId = toQueryAccountId(activeAccountId);
 
+  // Value-stable key so object identity changes in the parent don't trigger redundant refetches.
+  const inboxFilterKey = useMemo(() => JSON.stringify(inboxFilter ?? null), [inboxFilter]);
+  const stableInboxFilter: InboxQueryFilter | null = useMemo(() => JSON.parse(inboxFilterKey), [inboxFilterKey]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: searchQuery, unreadOnly and listSort are deliberate refetch triggers (fetchEmails reads them from the store)
   useEffect(() => {
     if (activeAccountId) {
-      fetchEmails(queryAccountId, activeFilter, selectedCategories, false, mailbox);
+      if (!ready) return;
+      fetchEmails(queryAccountId, activeFilter, selectedCategories, false, mailbox, stableInboxFilter);
     } else {
       // No account selected — either startup before accounts load (list is
       // already empty, a no-op) or the last remaining account was just
@@ -53,14 +64,16 @@ export function useEmails(selectedCategories: EmailCategory[] = [], mailbox: Mai
     fetchEmails,
     selectedCategories,
     mailbox,
+    stableInboxFilter,
+    ready,
     reset,
   ]);
 
   const loadMore = useCallback(() => {
     if (activeAccountId) {
-      loadMoreEmails(queryAccountId, activeFilter, selectedCategories, mailbox);
+      loadMoreEmails(queryAccountId, activeFilter, selectedCategories, mailbox, stableInboxFilter);
     }
-  }, [activeAccountId, queryAccountId, activeFilter, loadMoreEmails, selectedCategories, mailbox]);
+  }, [activeAccountId, queryAccountId, activeFilter, loadMoreEmails, selectedCategories, mailbox, stableInboxFilter]);
 
   const retry = useCallback(() => {
     if (activeAccountId) void retryList(queryAccountId, mailbox);
@@ -70,8 +83,8 @@ export function useEmails(selectedCategories: EmailCategory[] = [], mailbox: Mai
     if (!activeAccountId) {
       return;
     }
-    fetchEmails(queryAccountId, activeFilter, selectedCategories, false, mailbox);
-  }, [activeAccountId, queryAccountId, activeFilter, fetchEmails, selectedCategories, mailbox]);
+    fetchEmails(queryAccountId, activeFilter, selectedCategories, false, mailbox, stableInboxFilter);
+  }, [activeAccountId, queryAccountId, activeFilter, fetchEmails, selectedCategories, mailbox, stableInboxFilter]);
 
   /** Refresh emails in the background without showing a loading state or clearing the list.
    *  Use this after background syncs so the UI update is transparent to the user. */
@@ -79,8 +92,8 @@ export function useEmails(selectedCategories: EmailCategory[] = [], mailbox: Mai
     if (!activeAccountId) {
       return;
     }
-    fetchEmails(queryAccountId, activeFilter, selectedCategories, true, mailbox);
-  }, [activeAccountId, queryAccountId, activeFilter, fetchEmails, selectedCategories, mailbox]);
+    fetchEmails(queryAccountId, activeFilter, selectedCategories, true, mailbox, stableInboxFilter);
+  }, [activeAccountId, queryAccountId, activeFilter, fetchEmails, selectedCategories, mailbox, stableInboxFilter]);
 
   return {
     emails,

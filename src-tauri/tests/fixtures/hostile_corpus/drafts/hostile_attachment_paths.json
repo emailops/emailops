@@ -1,0 +1,14 @@
+{
+  "account_id": "acct-a",
+  "must_reject": [
+    "attachments/acct-a/drafts/..\\..\\..\\emailops.db",
+    "attachments/acct-a/drafts/../../../emailops.db",
+    "attachments/acct-b/drafts/stolen-from-other-account.pdf",
+    "/etc/passwd",
+    "C:\\Users\\victim\\Documents\\secret.txt",
+    "attachments/acct-a/other-folder/file.pdf"
+  ],
+  "must_accept": [
+    "attachments/acct-a/drafts/safe-draft-file.pdf"
+  ]
+}

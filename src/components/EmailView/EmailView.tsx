@@ -874,6 +874,7 @@ export function EmailView({
         email={email}
         isExpanded={isExpanded}
         pinnedOpen={pinnedOpen}
+        inThread={isThread}
         isFocused={isFocused}
         isSearchMatch={isSearchMatch}
         highlightQuery={threadSearchActive ? threadSearchQuery : searchQuery}

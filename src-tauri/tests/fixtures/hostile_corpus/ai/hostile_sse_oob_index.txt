@@ -1,0 +1,6 @@
+data: {"choices":[{"delta":{"tool_calls":[{"index":1000000000,"id":"call_bad","type":"function","function":{"name":"search_emails","arguments":"{\"query\":\"x\"}"}}]}}]}
+
+data: {"choices":[{"delta":{"content":"Safe fallback text"}}]}
+
+data: [DONE]
+

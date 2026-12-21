@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **⌘K opens places, not only mail search.** Type in the ⌘K palette and the
+  places your words name list above a **Search mail for "…"** row: sidebar
+  views, inbox category and virtual category tabs, accounts, the active
+  account's folders, smart filters, lenses and Settings tabs. Enter opens the
+  highlighted row, the arrow keys move it, and anything else (or search syntax
+  such as `from:`, quotes or `-word`) searches mail as before. Matching works
+  word by word, ignores accents, accepts the English names in every language,
+  and leaves a lone kind word such as "settings" to the mail search. Accounts
+  show their colour, and every mail hit carries its account's colour band on
+  the left, in every account scope.
+- **Virtual inbox categories and secondary tag-filter chips.** Create custom
+  inbox tabs backed by OR-groups of tags (`priority`, `intent`, `topic`,
+  `company`, with company autocomplete that resolves domain stems) alongside
+  provider category tabs. Each virtual category offers **Hide matching threads
+  from Primary** (on by default) so matching threads leave **Primary** while
+  **All** still shows everything; ships with a default **Newsletters** tab,
+  adds a **Primary** tab on IMAP accounts, and lets you scope a tab to **All
+  accounts** or **Selected accounts** (with **Also show in All accounts** on by
+  default and a top banner listing the accounts it applies to). Every category
+  and virtual category tab shows a capped (`99+`) unread conversation badge. A
+  collapsible tag-filter chip bar below the tabs applies ad-hoc secondary
+  filters inside the active tab and lets you promote a selection with **Save as
+  tab**.
+- **Quoted thread history collapsed in conversations.** In multi-message threads,
+  the quoted earlier correspondence included inside a reply is collapsed behind
+  a compact `···` button by default, like Gmail. Click `···` to expand or fold
+  it back; searching inside the thread automatically opens a collapsed quote if
+  the active match sits inside it. Standalone messages, forwarded messages and
+  interleaved inline replies stay expanded.
 - **Lens charts.** **Chart** in a Lens's header draws a bar chart above the
   table: one bar per week, month or year, counting the rows or adding up a
   number or currency column, optionally only the rows where a text or choice
@@ -39,7 +68,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   layout through paste, save, compose insertion, and plain-text fallback. You
   can also edit or remove an image's link from the toolbar when the image is
   selected.
-
+- **Creating a classification rule from an email in All accounts targeted the
+  wrong account.** Choosing **Create classification rule…** on an email while in
+  the unified view now selects that email's account in **Settings →
+  Classification**, and the inbox refreshes automatically when background
+  reclassification finishes so virtual categories and **Primary** stay current.
+- **Dark mode could show dark-grey text over a dark canvas on some newsletters.**
+  Light emails without an explicit page background (or with dark buttons/badges
+  that outnumbered white backgrounds, or `@media (prefers-color-scheme: dark)`
+  blocks that only load a tracking pixel or swap a logo) were mistakenly left
+  un-inverted on the dark theme. The scheme planner now inspects surface
+  backgrounds, canvas body-text luminance, and real dark-media colour rules while
+  leaving genuinely dark designs untouched.
 - **A Lens column filter could show an email a newer one had replaced.** With
   a unique key, the table keeps the most recent email of each value, but a
   filter used to pick among all of them first: filtering an invoice Lens on
@@ -57,6 +97,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Bulk mark as read/unread and star apply locally immediately.** Selecting
+  many conversations and changing their read or star state now writes every
+  conversation locally first (updating unread counters and views right away)
+  before pushing the changes to Gmail or Outlook with bounded concurrency
+  (and serially on IMAP).
 - **A Lens row opens its email beside the table.** Clicking a row's subject
   shows the email in the same reading pane as the inbox, attachments
   included, instead of a preview drawer. **Open in the inbox** moves it to the

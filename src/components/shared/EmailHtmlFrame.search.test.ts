@@ -96,4 +96,46 @@ describe('EmailHtmlFrame bridge occurrence reporting', () => {
     expect(msg?.count).toBe(3);
     expect(msg?.activeTop).toBeNull();
   });
+
+  it('opens a collapsed quoted thread and includes the expanded height in the matches message', () => {
+    document.body.innerHTML =
+      '<p>Reply body</p>' +
+      '<details class="eo-quoted-thread"><summary class="eo-quoted-toggle">···</summary>' +
+      '<div class="eo-quoted-body"><p>secret keyword here</p></div></details>';
+    const details = document.querySelector('details.eo-quoted-thread') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+
+    const spy = vi.spyOn(window, 'postMessage');
+    postHighlight('keyword', 0);
+    expect(details.open).toBe(true);
+    expect(marks()).toHaveLength(1);
+    const msg = lastMatchesMessage(spy.mock.calls) as (MatchesMessage & { height?: number }) | null;
+    expect(typeof msg?.height).toBe('number');
+  });
+
+  it('never wraps matches inside the quoted-thread summary toggle pill, but still searches sender-authored <summary>', () => {
+    document.body.innerHTML =
+      '<p>Reply···body</p>' +
+      '<details><summary>FAQ···item</summary><p>Details</p></details>' +
+      '<details class="eo-quoted-thread"><summary class="eo-quoted-toggle">···</summary>' +
+      '<div class="eo-quoted-body"><p>Old</p></div></details>';
+    postHighlight('···', 0);
+    expect(marks()).toHaveLength(2);
+    expect(document.querySelector('summary.eo-quoted-toggle mark')).toBeNull();
+    expect(document.querySelector('details:not(.eo-quoted-thread) summary mark')).not.toBeNull();
+  });
+
+  it('re-posts height when a collapsed quoted thread is toggled', () => {
+    document.body.innerHTML =
+      '<p>Reply</p>' +
+      '<details class="eo-quoted-thread"><summary class="eo-quoted-toggle">···</summary>' +
+      '<div class="eo-quoted-body"><p>Old</p></div></details>';
+    const details = document.querySelector('details.eo-quoted-thread') as HTMLDetailsElement;
+    const spy = vi.spyOn(window, 'postMessage');
+    details.dispatchEvent(new Event('toggle'));
+    const heightCalls = spy.mock.calls.filter(
+      (c) => (c[0] as { __emailFrame?: boolean; type?: string })?.type === 'height',
+    );
+    expect(heightCalls.length).toBeGreaterThan(0);
+  });
 });

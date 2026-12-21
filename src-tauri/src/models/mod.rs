@@ -10,6 +10,13 @@ pub mod headers;
 pub mod lens;
 pub mod outbox;
 pub mod shared_docs;
+pub mod virtual_category;
+
+pub use virtual_category::{
+    InboxTabCountQuery, InboxTagFilter, ScopedTagExclude, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES,
+    ALLOWED_TAG_TYPES, ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY, MAX_EXCLUDE_TAGS,
+    MAX_INCLUDE_GROUPS, MAX_TAB_COUNT_QUERIES, MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES, TAB_UNREAD_CAP,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS), ts(export, export_to = "../src/types/generated/"))]
@@ -487,10 +494,13 @@ pub struct SmartFilterPref {
 }
 
 /// Where a page of a list with a query continues: the last row delivered, in
-/// the list's `thread_ts, timestamp, id` order. Opaque to the UI.
+/// the list's `rank, thread_ts, timestamp, id` order (`rank = 0` for
+/// chronological lists). Opaque to the UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadCursor {
+    #[serde(default)]
+    pub rank: i32,
     pub thread_ts: i64,
     pub timestamp: i64,
     pub id: String,
@@ -510,11 +520,17 @@ pub struct SmartFilterSuggestion {
 pub struct FilteredEmailsResult {
     pub emails: Vec<Email>,
     pub total_count: i32,
-    /// Email id → timestamp of the newest email in its thread. A row is the
-    /// thread's newest MATCHING email, but the list sorts and dates threads by
-    /// their latest activity, matching or not.
+    /// Email id → timestamp of the newest email in its thread. On chronological
+    /// lists the row is the thread's newest matching email; on ranked text
+    /// searches it is the thread's highest-ranking matching email (ties broken
+    /// newest first), while dates and within-tier ordering still follow the
+    /// thread's latest activity.
     #[serde(default)]
     pub thread_latest_at: std::collections::HashMap<String, i64>,
+    /// Email id → match-quality tier for ranked text searches. Empty for
+    /// chronological lists.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub match_ranks: std::collections::HashMap<String, i32>,
 }
 
 // Attachment types

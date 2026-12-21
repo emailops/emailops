@@ -34,7 +34,9 @@ use crate::services::logger;
 use crate::sync::provider::{provider_supports_mailbox_writes, EmailProvider, MessageLocation, MoveTarget};
 
 use super::folders::refile_moved_row;
-use super::mailbox_state::{delete_email_with_provider, set_flag, PushVia, PushedFlag};
+use super::mailbox_state::{
+    delete_email_with_provider, push_flag_to_provider, set_flag, set_flag_local, PushVia, PushedFlag,
+};
 use super::optimistic::LOCAL_SENT_ID_PREFIX;
 
 /// One conversation of one account — thread ids are only unique per account.
@@ -291,8 +293,38 @@ fn group_by_account(threads: &[ThreadRef]) -> Vec<(&str, Vec<&ThreadRef>)> {
     groups
 }
 
+/// Conservative concurrency cap for flag-push HTTP calls on REST providers
+/// (Gmail / Outlook) during a bulk mark-read / star operation. Keeps bulk
+/// actions responsive without tripping rate limits; individual requests still
+/// back off through `send_request_with_retry`. IMAP runs strictly serially
+/// (`1`) because a single mailbox connection cannot pipeline flag mutations.
+const BULK_HTTP_FLAG_CONCURRENCY: usize = 4;
+
+fn bulk_flag_concurrency(provider: &str) -> usize {
+    match provider {
+        "gmail" | "outlook" => BULK_HTTP_FLAG_CONCURRENCY,
+        _ => 1,
+    }
+}
+
+fn flag_spec(action: ThreadAction) -> Option<(PushedFlag, bool)> {
+    match action {
+        ThreadAction::MarkRead => Some((PushedFlag::Read, true)),
+        ThreadAction::MarkUnread => Some((PushedFlag::Read, false)),
+        ThreadAction::Star => Some((PushedFlag::Star, true)),
+        ThreadAction::Unstar => Some((PushedFlag::Star, false)),
+        _ => None,
+    }
+}
+
 /// Apply `action` to one account's threads through `access`, logging one
 /// summary line and recording each failure.
+///
+/// For local-first flag actions (`MarkRead`, `MarkUnread`, `Star`, `Unstar`),
+/// every thread's local SQLite update runs first (phase 1, milliseconds) so
+/// unread counters, tab switches, and concurrent syncs immediately see the new
+/// state; provider pushes then run in phase 2 (with bounded concurrency for
+/// Gmail/Outlook, sequential for IMAP).
 pub async fn apply_to_account(
     db: &Arc<Database>,
     account: &Account,
@@ -303,20 +335,82 @@ pub async fn apply_to_account(
 ) {
     let mut done = 0usize;
     let mut failed = 0usize;
-    for thread in threads {
-        match apply_to_thread(db, account, &thread.thread_id, action, &access).await {
-            Ok(()) => done += 1,
-            Err(e) => {
-                failed += 1;
-                logger::log(
-                    "error",
-                    "sync",
-                    format!("[{}] Could not {} a conversation: {e}", account.email, verb(action)),
-                );
-                report.failed.push(ThreadActionFailure::new(thread, &e));
+
+    if let Some((flag, on)) = flag_spec(action) {
+        let via = push_via(&access);
+        let mut to_push: Vec<String> = Vec::new();
+        for thread in threads {
+            let result: Result<()> = (|| {
+                let messages = db.get_thread(&account.id, &thread.thread_id)?;
+                if messages.is_empty() {
+                    return Err(AppError::NotFound(format!(
+                        "Conversation {} not found",
+                        thread.thread_id
+                    )));
+                }
+                let targets = plan_thread_action(action, &messages);
+                for id in &targets {
+                    if set_flag_local(db, id, flag, on, &via)? {
+                        to_push.push(id.clone());
+                    }
+                }
+                if action == ThreadAction::MarkRead {
+                    for id in &targets {
+                        crate::services::tasks::on_email_read(db, id);
+                    }
+                }
+                Ok(())
+            })();
+            match result {
+                Ok(()) => done += 1,
+                Err(e) => {
+                    failed += 1;
+                    logger::log(
+                        "error",
+                        "sync",
+                        format!("[{}] Could not {} a conversation: {e}", account.email, verb(action)),
+                    );
+                    report.failed.push(ThreadActionFailure::new(thread, &e));
+                }
+            }
+        }
+
+        if let ProviderAccess::Ready(provider) = access {
+            if !to_push.is_empty() {
+                let concurrency = bulk_flag_concurrency(&account.provider);
+                use futures::stream::{self, StreamExt};
+                stream::iter(to_push)
+                    .map(|id| async move {
+                        if let Err(e) = push_flag_to_provider(db, &id, flag, on, provider).await {
+                            logger::log(
+                                "error",
+                                "sync",
+                                format!("[{}] Failed to settle flag push for {id}: {e}", account.email),
+                            );
+                        }
+                    })
+                    .buffer_unordered(concurrency)
+                    .collect::<Vec<()>>()
+                    .await;
+            }
+        }
+    } else {
+        for thread in threads {
+            match apply_to_thread(db, account, &thread.thread_id, action, &access).await {
+                Ok(()) => done += 1,
+                Err(e) => {
+                    failed += 1;
+                    logger::log(
+                        "error",
+                        "sync",
+                        format!("[{}] Could not {} a conversation: {e}", account.email, verb(action)),
+                    );
+                    report.failed.push(ThreadActionFailure::new(thread, &e));
+                }
             }
         }
     }
+
     if done > 0 {
         logger::log(
             "success",
@@ -583,7 +677,9 @@ pub fn widen_unread_to_threads(db: &Database, emails: &mut [Email]) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::provider::{EmailCategory, FakeEmailProvider, FakeFolderOp, FakeMailboxOp, MessageRef};
+    use crate::sync::provider::{
+        EmailCategory, FakeEmailProvider, FakeFolderOp, FakeLatency, FakeMailboxOp, MessageRef,
+    };
 
     fn message(id: &str, ts: i64, mailbox: &str) -> Email {
         Email {
@@ -1438,5 +1534,100 @@ mod tests {
         assert_eq!(failed, vec!["t-missing"]);
         assert!(live_thread(&db).is_empty());
         assert!(db.get_thread("acc-1", "t-2").unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn bulk_mark_read_writes_all_threads_locally_first_and_pushes_to_gmail() {
+        let mut msgs = Vec::new();
+        for i in 0..10 {
+            let mut m = message(&format!("m-{i}"), i + 1, "inbox");
+            m.thread_id = format!("t-{i}");
+            m.is_read = false;
+            msgs.push(m);
+        }
+        let db = test_db(&msgs);
+        let account = db.get_account("acc-1").unwrap().unwrap();
+        let provider = FakeEmailProvider::new("me@example.com", "Me");
+        provider.set_latency(FakeLatency {
+            flag_write: std::time::Duration::from_millis(15),
+            ..Default::default()
+        });
+        let refs: Vec<ThreadRef> = (0..10)
+            .map(|i| ThreadRef {
+                account_id: "acc-1".to_string(),
+                thread_id: format!("t-{i}"),
+            })
+            .collect();
+        let ref_ptrs: Vec<&ThreadRef> = refs.iter().collect();
+        let mut report = ThreadActionReport::default();
+
+        apply_to_account(
+            &db,
+            &account,
+            &ref_ptrs,
+            ThreadAction::MarkRead,
+            ProviderAccess::Ready(&provider),
+            &mut report,
+        )
+        .await;
+
+        assert!(report.failed.is_empty());
+        for i in 0..10 {
+            assert!(db.get_email(&format!("m-{i}")).unwrap().unwrap().is_read);
+        }
+        // Pending markers cleared once Gmail push succeeded.
+        assert!(db.pending_read_pushes("acc-1", 50).unwrap().is_empty());
+        let pushed: usize = provider.calls().into_iter().filter(|c| c == "set_read_state").count();
+        assert_eq!(pushed, 10);
+        let peak = provider.max_concurrent_flag_writes();
+        assert!(
+            peak > 1 && peak <= BULK_HTTP_FLAG_CONCURRENCY,
+            "expected bounded concurrent Gmail flag pushes (2..={BULK_HTTP_FLAG_CONCURRENCY}), got {peak}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bulk_mark_read_on_imap_pushes_strictly_serially() {
+        let mut msgs = Vec::new();
+        for i in 0..5 {
+            let mut m = message(&format!("m-{i}"), i + 1, "inbox");
+            m.thread_id = format!("t-{i}");
+            m.is_read = false;
+            msgs.push(m);
+        }
+        let db = imap_db(&msgs);
+        let account = db.get_account("acc-1").unwrap().unwrap();
+        let provider = FakeEmailProvider::new("me@example.com", "Me");
+        provider.set_latency(FakeLatency {
+            flag_write: std::time::Duration::from_millis(10),
+            ..Default::default()
+        });
+        let refs: Vec<ThreadRef> = (0..5)
+            .map(|i| ThreadRef {
+                account_id: "acc-1".to_string(),
+                thread_id: format!("t-{i}"),
+            })
+            .collect();
+        let ref_ptrs: Vec<&ThreadRef> = refs.iter().collect();
+        let mut report = ThreadActionReport::default();
+
+        apply_to_account(
+            &db,
+            &account,
+            &ref_ptrs,
+            ThreadAction::MarkRead,
+            ProviderAccess::Ready(&provider),
+            &mut report,
+        )
+        .await;
+
+        assert!(report.failed.is_empty());
+        for i in 0..5 {
+            assert!(db.get_email(&format!("m-{i}")).unwrap().unwrap().is_read);
+        }
+        assert!(db.pending_read_pushes("acc-1", 50).unwrap().is_empty());
+        let pushed: usize = provider.calls().into_iter().filter(|c| c == "set_read_state").count();
+        assert_eq!(pushed, 5);
+        assert_eq!(provider.max_concurrent_flag_writes(), 1);
     }
 }

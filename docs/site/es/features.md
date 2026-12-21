@@ -166,6 +166,25 @@ correo enviado y las carpetas, solo los mensajes sin leer — en todas las vista
 inteligente y mientras buscas. Una conversación que abres sigue en la lista
 hasta que esta se recarga, y la elección dura hasta que cierras EmailOps.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Categorías virtuales** añade pestañas personalizadas junto a la barra de categorías de la
+bandeja de entrada; cada una agrupa conversaciones en las que algún mensaje tenga al menos una
+etiqueta de su grupo (`priority`, `intent`, `topic` o `company`, con autocompletado de empresas).
+**Newsletters** viene incluida por defecto y **Ocultar hilos coincidentes de Principal** saca
+las conversaciones coincidentes de **Principal** mientras **Todos** sigue mostrando todo; las
+cuentas IMAP obtienen una pestaña **Principal** cuando hay alguna categoría virtual activa. Cada
+categoría virtual puede aplicarse a **Todas las cuentas** o a **Cuentas seleccionadas**, y
+**Mostrar también en Todas las cuentas** (activada por defecto) la mantiene visible en la vista
+unificada filtrando solo esas cuentas y mostrando una banda superior que las indica. Cada
+pestaña de categoría y categoría virtual muestra su contador de conversaciones sin leer, con
+tope en `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+Una barra plegable de etiquetas debajo de las pestañas permite marcar chips para acotar la
+pestaña activa sobre la marcha — coincidiendo con cualquiera de las etiquetas marcadas del mismo
+tipo y combinando los distintos tipos entre sí —, y **Guardar como pestaña** convierte los chips
+marcados en una categoría virtual permanente.
+
 ## Posponer {#snooze}
 
 <!-- claim:feat-snooze-1 -->
@@ -442,6 +461,25 @@ seguidas tienen que estar todas y se agrupan antes que `OR`: `factura OR recibo 
 factura, o recibo y marzo. Los operadores van en mayúsculas; un «or» en minúsculas es una
 palabra más.
 
+<!-- claim:feat-search-4 -->
+Cuando buscas con más de una palabra o una frase entre comillas, los resultados se ordenan
+primero por calidad de coincidencia — frase exacta en el asunto o remitente, frase exacta en
+el cuerpo, todas las palabras en el asunto o remitente, palabras cercanas entre sí y, por
+último, palabras dispersas — mostrando primero las conversaciones más recientes dentro de
+cada nivel. Los filtros, las búsquedas de una sola palabra y las consultas con `OR` mantienen
+el orden por fecha.
+
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` en Windows y Linux) también abre sitios. Según escribes, los que nombran tus
+palabras aparecen encima de la fila **Buscar «…» en el correo**: las vistas de la barra
+lateral, las pestañas de categoría y de categoría virtual de la bandeja de entrada, las cuentas, las carpetas
+de la cuenta activa, los filtros inteligentes, las lentes y las pestañas de Ajustes. Enter abre
+la fila resaltada y las flechas la mueven; cualquier otra cosa, y cualquier sintaxis de
+búsqueda, busca en el correo. Cada palabra debe empezar una palabra del nombre del sitio, en tu
+idioma o en inglés, así que una palabra que solo nombra un tipo de sitio («ajustes», «cuenta»)
+sigue buscando correo. Las cuentas muestran su color, y cada correo encontrado lleva a la
+izquierda el color de su cuenta.
+
 ## Correo basura y masivo {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -570,6 +608,12 @@ salvo si se abrió en un mensaje concreto desde un enlace, que se muestra como e
 predeterminada. La vista solo cambia lo
 que se ve: **Responder**, **Responder a todos** y **Reenviar** contestan, citan y adjuntan los mismos
 mensajes en las dos, y la elección se conserva entre reinicios.
+
+<!-- claim:feat-interface-9 -->
+En conversaciones de varios mensajes, el hilo anterior citado al final de una respuesta aparece
+plegado tras un botón `···` por defecto. Haz clic en `···` para mostrarlo u ocultarlo; al buscar
+dentro de la conversación, una cita plegada se abre sola cuando la coincidencia activa está dentro.
+Los mensajes reenviados, las respuestas intercaladas y los correos sueltos se muestran desplegados.
 
 ## Atajos de teclado {#keyboard-shortcuts}
 

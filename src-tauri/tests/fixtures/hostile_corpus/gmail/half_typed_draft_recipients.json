@@ -1,0 +1,6 @@
+{
+  "from": "sender@example.test",
+  "to": ["ana@exam", "valid@example.test"],
+  "subject": "Half-typed draft address test",
+  "body": "Hello from draft"
+}

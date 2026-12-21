@@ -176,6 +176,25 @@ einem intelligenten Filter und während einer Suche. Eine Unterhaltung, die Sie
 öffnen, bleibt in der Liste, bis diese neu geladen wird, und die Auswahl gilt, bis Sie EmailOps
 beenden.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Virtuelle Kategorien** fügen eigene Tabs neben der Kategorieleiste des Posteingangs hinzu, die
+jeweils Konversationen anzeigen, in denen mindestens eine Nachricht einen Tag aus der Gruppe
+trägt (`priority`, `intent`, `topic` oder `company`, mit Autovervollständigung für Unternehmen).
+**Newsletter** ist standardmäßig enthalten, und **Passende Konversationen aus Allgemein
+ausblenden** nimmt passende Konversationen aus **Allgemein** heraus, während **Alle** weiterhin
+alles zeigt; IMAP-Konten erhalten einen Tab **Allgemein**, sobald eine virtuelle Kategorie aktiv
+ist. Jede virtuelle Kategorie kann für **Alle Konten** oder **Ausgewählte Konten** gelten, und
+**Auch in Alle Konten anzeigen** (standardmäßig aktiv) zeigt sie auch in der vereinten Ansicht
+an — streng auf diese Konten gefiltert und mit einem Banner über der Liste, das sie nennt. Jeder
+Kategorie- und virtuelle Kategorie-Tab zeigt die Anzahl ungelesener Konversationen an, begrenzt
+auf `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+Eine einklappbare Tag-Filterleiste unter den Posteingangs-Tabs lässt Sie Tag-Chips anklicken, um
+den aktiven Tab direkt einzugrenzen — mit ODER innerhalb eines Tag-Typs und UND über mehrere
+Tag-Typen hinweg —, und **Als Tab speichern** macht aus den gewählten Chips eine dauerhafte
+virtuelle Kategorie.
+
 ## Zurückstellen {#snooze}
 
 <!-- claim:feat-snooze-1 -->
@@ -457,6 +476,23 @@ Nebeneinanderstehende Wörter müssen alle vorkommen und werden vor `OR` gruppie
 quittung märz` heißt Rechnung, oder Quittung und März. Operatoren werden großgeschrieben; ein
 kleingeschriebenes „or“ ist ein normales Wort.
 
+<!-- claim:feat-search-4 -->
+Bei Suchen mit mehreren Wörtern oder einer Wortfolge in Anführungszeichen werden Ergebnisse
+zuerst nach Trefferqualität sortiert — genaue Wortfolge in Betreff oder Absender, genaue
+Wortfolge im Text, alle Wörter in Betreff oder Absender, eng beieinanderstehende Wörter und
+schließlich verstreute Treffer — innerhalb jeder Stufe mit den neuesten Unterhaltungen zuerst.
+Filter, Einzelwortsuchen und `OR`-Abfragen bleiben nach Datum sortiert.
+
+<!-- claim:feat-search-5 -->
+`⌘K` (`Strg+K` unter Windows und Linux) öffnet auch Orte. Während du tippst, erscheinen die
+Orte, die deine Wörter nennen, über der Zeile **E-Mails nach „…“ durchsuchen**: Ansichten der
+Seitenleiste, Kategorie- und virtuelle Kategorie-Tabs des Posteingangs, Konten, die Ordner des
+aktiven Kontos, intelligente Filter, Linsen und die Tabs der Einstellungen. Enter öffnet die markierte
+Zeile, die Pfeiltasten bewegen sie; alles andere und jede Suchsyntax durchsucht die E-Mails.
+Jedes Wort muss ein Wort des Ortsnamens beginnen, in deiner Sprache oder auf Englisch — ein
+Wort, das nur eine Art von Ort nennt („Einstellungen“, „Konto“), durchsucht also weiter die
+E-Mails. Konten zeigen ihre Farbe, und jeder Treffer trägt links die Farbe seines Kontos.
+
 ## Junk und Massen-E-Mails {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -589,6 +625,13 @@ beim Öffnen oben, außer sie wurde über einen Link bei einer bestimmten Nachri
 der Standardansicht angezeigt wird. Die Ansicht ändert nur, was zu sehen ist: **Antworten**, **Allen antworten** und
 **Weiterleiten** beantworten, zitieren und hängen in beiden dieselben Nachrichten an, und die Wahl
 bleibt über Neustarts erhalten.
+
+<!-- claim:feat-interface-9 -->
+In Konversationen mit mehreren Nachrichten wird der am Ende einer Antwort zitierte bisherige Verlauf
+standardmäßig hinter einer `···`-Schaltfläche eingeklappt. Ein Klick auf `···` zeigt oder verbirgt
+ihn, und die Suche in der Konversation öffnet ein eingeklapptes Zitat automatisch, wenn der aktive
+Treffer darin liegt. Weitergeleitete Nachrichten, Inline-Antworten und einzelne E-Mails bleiben
+aufgeklappt.
 
 ## Tastenkombinationen {#keyboard-shortcuts}
 
