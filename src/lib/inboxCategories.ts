@@ -337,6 +337,18 @@ export function buildInboxQueryFilter(
   };
 }
 
+/** Dark-theme-safe text color classes per virtual category palette key. */
+export const VIRTUAL_CATEGORY_TAB_TEXT: Record<VirtualCategoryColor, string> = {
+  blue: 'text-blue-600',
+  emerald: 'text-emerald-600',
+  amber: 'text-amber-600',
+  purple: 'text-purple-600',
+  rose: 'text-rose-600',
+  cyan: 'text-cyan-600',
+  indigo: 'text-indigo-600',
+  orange: 'text-orange-600',
+};
+
 /** Dark-theme-safe active tab color classes per virtual category palette key. */
 export const VIRTUAL_CATEGORY_TAB_ACTIVE: Record<VirtualCategoryColor, string> = {
   blue: 'text-blue-600 border-blue-600',

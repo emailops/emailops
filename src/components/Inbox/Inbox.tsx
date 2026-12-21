@@ -10,6 +10,7 @@ import {
   resolveVisibleProviderCategories,
   VIRTUAL_CATEGORY_DOT,
   VIRTUAL_CATEGORY_TAB_ACTIVE,
+  VIRTUAL_CATEGORY_TAB_TEXT,
 } from '@/lib/inboxCategories';
 import {
   DEFAULT_LIST_COLUMNS,
@@ -118,6 +119,8 @@ interface InboxProps {
 
 interface CategoryTabConfig {
   key: EmailCategory;
+  /** Tailwind text color class kept on the tab label (active and inactive). */
+  textColor: string;
   /** Tailwind color classes for the active tab (text + bottom-border). */
   activeColor: string;
   icon: ReactNode;
@@ -126,6 +129,7 @@ interface CategoryTabConfig {
 const CATEGORIES: CategoryTabConfig[] = [
   {
     key: 'primary',
+    textColor: 'text-blue-600',
     activeColor: 'text-blue-600 border-blue-600',
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
@@ -139,6 +143,7 @@ const CATEGORIES: CategoryTabConfig[] = [
   },
   {
     key: 'social',
+    textColor: 'text-pink-600',
     activeColor: 'text-pink-600 border-pink-600',
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
@@ -152,6 +157,7 @@ const CATEGORIES: CategoryTabConfig[] = [
   },
   {
     key: 'updates',
+    textColor: 'text-amber-600',
     activeColor: 'text-amber-600 border-amber-600',
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
@@ -165,6 +171,7 @@ const CATEGORIES: CategoryTabConfig[] = [
   },
   {
     key: 'forums',
+    textColor: 'text-purple-600',
     activeColor: 'text-purple-600 border-purple-600',
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
@@ -178,6 +185,7 @@ const CATEGORIES: CategoryTabConfig[] = [
   },
   {
     key: 'promotions',
+    textColor: 'text-emerald-600',
     activeColor: 'text-emerald-600 border-emerald-600',
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
@@ -707,6 +715,7 @@ export function Inbox({
                 isActive={activeTab.kind === 'all'}
                 disabled={Boolean(searchQuery)}
                 onClick={() => handleSelectTab({ kind: 'all' })}
+                textColor="text-primary-600"
                 activeColor="text-primary-600 border-primary-600"
                 label={t('inbox:allCategories')}
                 icon={
@@ -716,12 +725,13 @@ export function Inbox({
                 }
               />
             )}
-            {visibleCategories.map(({ key, activeColor, icon }) => (
+            {visibleCategories.map(({ key, textColor, activeColor, icon }) => (
               <CategoryTab
                 key={key}
                 isActive={activeTab.kind === 'category' && activeTab.category === key}
                 disabled={Boolean(searchQuery)}
                 onClick={() => handleSelectTab({ kind: 'category', category: key })}
+                textColor={textColor}
                 activeColor={activeColor}
                 label={t(`inbox:categoryFilter.${key}` as const)}
                 icon={icon}
@@ -733,6 +743,7 @@ export function Inbox({
                 isActive={activeTab.kind === 'virtual' && activeTab.id === vc.id}
                 disabled={Boolean(searchQuery)}
                 onClick={() => handleSelectTab({ kind: 'virtual', id: vc.id })}
+                textColor={VIRTUAL_CATEGORY_TAB_TEXT[vc.color] ?? VIRTUAL_CATEGORY_TAB_TEXT.cyan}
                 activeColor={VIRTUAL_CATEGORY_TAB_ACTIVE[vc.color] ?? VIRTUAL_CATEGORY_TAB_ACTIVE.cyan}
                 label={virtualTabLabel(vc)}
                 icon={
@@ -868,28 +879,30 @@ interface CategoryTabProps {
   /** Set while a search is active: the search spans every category. */
   disabled: boolean;
   onClick: () => void;
+  /** Tailwind text color class applied even when the tab is inactive. */
+  textColor: string;
   /** Tailwind classes applied to text + border-bottom when active. */
   activeColor: string;
   label: string;
   icon: ReactNode;
 }
 
-function CategoryTab({ isActive, disabled, onClick, activeColor, label, icon }: CategoryTabProps) {
+function CategoryTab({ isActive, disabled, onClick, textColor, activeColor, label, icon }: CategoryTabProps) {
   return (
     <button
       role="tab"
       aria-selected={isActive}
       disabled={disabled}
       onClick={onClick}
-      className={`group relative flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 -mb-px transition-colors whitespace-nowrap disabled:cursor-default ${
+      className={`group relative flex items-center gap-1.5 px-3 py-2 text-xs border-b-2 -mb-px transition-colors whitespace-nowrap disabled:cursor-default ${
         isActive
-          ? `${activeColor} bg-white`
+          ? `${activeColor} font-semibold bg-white`
           : disabled
-            ? 'text-gray-400 border-transparent'
-            : 'text-gray-500 border-transparent hover:text-gray-800 hover:bg-gray-50'
+            ? 'font-medium text-gray-400 border-transparent'
+            : `${textColor} font-medium opacity-80 border-transparent hover:opacity-100 hover:bg-gray-50`
       }`}
     >
-      <span className={isActive ? '' : 'text-gray-400 group-hover:text-gray-600'}>{icon}</span>
+      <span>{icon}</span>
       <span>{label}</span>
     </button>
   );

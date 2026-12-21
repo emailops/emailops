@@ -126,7 +126,8 @@ describe('Inbox virtual category tabs & tag filter bar', () => {
       onSelectTab,
     });
 
-    const labels = tabs().map((t) => t.textContent);
+    const renderedTabs = tabs();
+    const labels = renderedTabs.map((t) => t.textContent);
     expect(labels).toEqual([
       'inbox:allCategories',
       'inbox:categoryFilter.primary',
@@ -135,7 +136,14 @@ describe('Inbox virtual category tabs & tag filter bar', () => {
       'Product',
     ]);
 
-    await act(async () => tabs()[4].click());
+    // Inactive tabs keep their own category text color; active tab adds its bottom border.
+    expect(renderedTabs[1].className).toContain('text-blue-600');
+    expect(renderedTabs[1].className).toContain('border-blue-600');
+    expect(renderedTabs[2].className).toContain('text-amber-600');
+    expect(renderedTabs[3].className).toContain('text-cyan-600');
+    expect(renderedTabs[4].className).toContain('text-purple-600');
+
+    await act(async () => renderedTabs[4].click());
     expect(onSelectTab).toHaveBeenCalledWith({ kind: 'virtual', id: 'vc-product' });
   });
 
