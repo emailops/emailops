@@ -210,7 +210,8 @@
     "afterHint": "AAAA-MM-JJ",
     "beforeHint": "AAAA-MM-JJ",
     "tagHint": "étiquette de classification",
-    "booleanHint": "expression exacte, l'un ou l'autre mot, sans un mot, regrouper"
+    "booleanHint": "expression exacte, l'un ou l'autre mot, sans un mot, regrouper",
+    "goToHint": "tapez une vue, un compte, un dossier, un filtre dynamique ou un paramètre pour y aller"
   },
   "translation": {
     "detectedLabel": "Cet e-mail est en {{language}}",
@@ -499,5 +500,17 @@
       "tagsRequired": "Ajoutez au moins une étiquette.",
       "accountsRequired": "Sélectionnez au moins un compte ou choisissez Tous les comptes."
     }
+  },
+  "palette": {
+    "kind": {
+      "view": "Vue",
+      "category": "Catégorie",
+      "account": "Compte",
+      "folder": "Dossier",
+      "lens": "Filtre dynamique",
+      "filter": "Filtre",
+      "settings": "Paramètres"
+    },
+    "searchMail": "Rechercher « {{query}} » dans les e-mails"
   }
 }

@@ -65,7 +65,15 @@ afterEach(() => {
 async function search() {
   act(() => {
     root.render(
-      <SearchBar accountId="acct" onSelectEmail={() => {}} onApplySearch={() => {}} view="inbox" onClose={() => {}} />,
+      <SearchBar
+        accountId="acct"
+        onSelectEmail={() => {}}
+        onApplySearch={() => {}}
+        view="inbox"
+        paletteItems={[]}
+        onNavigate={() => {}}
+        onClose={() => {}}
+      />,
     );
   });
   const input = container.querySelector('input') as HTMLInputElement;

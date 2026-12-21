@@ -39,7 +39,7 @@
     "goScheduled": "Scheduled",
     "goContacts": "Contacts",
     "search": "Search mail",
-    "searchPalette": "Open search",
+    "searchPalette": "Search or go to a view, account or setting",
     "help": "Show keyboard shortcuts"
   },
   "withKeys": "{{label}} ({{keys}})"

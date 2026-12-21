@@ -210,7 +210,8 @@
     "afterHint": "YYYY-MM-DD",
     "beforeHint": "YYYY-MM-DD",
     "tagHint": "classification tag",
-    "booleanHint": "exact phrase, either word, without a word, grouping"
+    "booleanHint": "exact phrase, either word, without a word, grouping",
+    "goToHint": "type a view, account, folder, lens or setting to go there"
   },
   "translation": {
     "detectedLabel": "This email is in {{language}}",
@@ -499,5 +500,17 @@
       "tagsRequired": "Add at least one tag to match.",
       "accountsRequired": "Select at least one account, or choose All accounts."
     }
+  },
+  "palette": {
+    "kind": {
+      "view": "View",
+      "category": "Category",
+      "account": "Account",
+      "folder": "Folder",
+      "lens": "Lens",
+      "filter": "Filter",
+      "settings": "Settings"
+    },
+    "searchMail": "Search mail for “{{query}}”"
   }
 }

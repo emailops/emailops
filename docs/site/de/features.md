@@ -475,6 +475,16 @@ Wortfolge im Text, alle Wörter in Betreff oder Absender, eng beieinanderstehend
 schließlich verstreute Treffer — innerhalb jeder Stufe mit den neuesten Unterhaltungen zuerst.
 Filter, Einzelwortsuchen und `OR`-Abfragen bleiben nach Datum sortiert.
 
+<!-- claim:feat-search-5 -->
+`⌘K` (`Strg+K` unter Windows und Linux) öffnet auch Orte. Während du tippst, erscheinen die
+Orte, die deine Wörter nennen, über der Zeile **E-Mails nach „…“ durchsuchen**: Ansichten der
+Seitenleiste, Kategorie- und virtuelle Kategorie-Tabs des Posteingangs, Konten, die Ordner des
+aktiven Kontos, intelligente Filter, Linsen und die Tabs der Einstellungen. Enter öffnet die markierte
+Zeile, die Pfeiltasten bewegen sie; alles andere und jede Suchsyntax durchsucht die E-Mails.
+Jedes Wort muss ein Wort des Ortsnamens beginnen, in deiner Sprache oder auf Englisch — ein
+Wort, das nur eine Art von Ort nennt („Einstellungen“, „Konto“), durchsucht also weiter die
+E-Mails. Konten zeigen ihre Farbe, und jeder Treffer trägt links die Farbe seines Kontos.
+
 ## Junk und Massen-E-Mails {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->

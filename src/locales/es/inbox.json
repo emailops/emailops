@@ -210,7 +210,8 @@
     "afterHint": "AAAA-MM-DD",
     "beforeHint": "AAAA-MM-DD",
     "tagHint": "etiqueta de clasificación",
-    "booleanHint": "frase exacta, una u otra palabra, sin una palabra, agrupar"
+    "booleanHint": "frase exacta, una u otra palabra, sin una palabra, agrupar",
+    "goToHint": "escribe una vista, cuenta, carpeta, lente o ajuste para ir allí"
   },
   "translation": {
     "detectedLabel": "Este correo está en {{language}}",
@@ -499,5 +500,17 @@
       "tagsRequired": "Añade al menos una etiqueta para filtrar.",
       "accountsRequired": "Selecciona al menos una cuenta o elige Todas las cuentas."
     }
+  },
+  "palette": {
+    "kind": {
+      "view": "Vista",
+      "category": "Categoría",
+      "account": "Cuenta",
+      "folder": "Carpeta",
+      "lens": "Lente",
+      "filter": "Filtro",
+      "settings": "Ajustes"
+    },
+    "searchMail": "Buscar «{{query}}» en el correo"
   }
 }

@@ -826,6 +826,12 @@ checks = [
   { tests = ['db::emails::list::tests::multi_word_search_ranks_whole_phrase_above_scattered_newer_matches', 'db::emails::list::tests::quoted_phrase_ranks_subject_matches_ahead_of_body_matches', 'db::emails::list::tests::ranked_cursor_walks_every_tier_without_skips_or_duplicates', 'db::emails::text_query::tests::single_word_and_boolean_or_stay_unranked'] },
 ]
 
+[feat-search-5]
+checks = [
+  { manual = 'The ranking (word starts, accents, English names, kind words and top-level domains staying with the mail search, Chinese word splitting), the places offered under the sidebar and Settings switches, the inbox category and virtual category tabs and the account colours are covered by src/lib/commandPalette.test.ts, src/components/Search/SearchBar.palette.test.tsx and src/components/Search/SearchBar.accountChip.test.tsx (vitest); the demo check is recorded in .claude/skills/verify-emailops/features/search.md.' },
+  { judge = "Press Cmd+K and type 'sen', then 'news', then 'set', then 'the' with All accounts selected. Does Sent list above a Search mail row and open on Enter, does the Newsletters virtual category open the inbox on that tab, does 'set' leave the Search mail row first, do account rows show their colour dot, and does each mail hit carry its account's colour band on the left?", evidence = ["file:src/lib/commandPalette.ts", "file:src/lib/commandPalette.test.ts", "file:src/components/Search/SearchBar.tsx", "file:src/components/Search/SearchBar.palette.test.tsx", "file:src/components/Search/SearchBar.accountChip.test.tsx"], visual = true },
+]
+
 [feat-junk-bulk-1]
 checks = [
   { app = true },

@@ -18,6 +18,7 @@ vi.mock('@/lib/api', () => ({
 
 import type { ThreadPage } from '@/lib/api';
 import * as api from '@/lib/api';
+import { accountColorClass } from '@/lib/colors';
 import { useAccountStore } from '@/stores/accountStore';
 import type { Account, Email } from '@/types';
 import { SearchBar } from './SearchBar';
@@ -93,6 +94,8 @@ async function searchFor(accountId: string | null, query: string) {
       <SearchBar
         accountId={accountId}
         view="inbox"
+        paletteItems={[]}
+        onNavigate={() => {}}
         onSelectEmail={() => {}}
         onApplySearch={() => {}}
         onClose={() => {}}
@@ -110,6 +113,12 @@ async function searchFor(accountId: string | null, query: string) {
   });
 }
 
+function bars() {
+  return Array.from(container.querySelectorAll('[data-testid="account-bar"]')).map(
+    (el) => (el.className.match(/bg-[a-z]+-\d+/) ?? [''])[0],
+  );
+}
+
 function chips() {
   return Array.from(container.querySelectorAll('[data-testid="account-chip"]')).map((el) => el.textContent);
 }
@@ -123,6 +132,23 @@ describe('SearchBar account chip', () => {
   it('searches every category, not only the selected inbox tab', async () => {
     await searchFor(null, 'invoice');
     expect(vi.mocked(api.listThreads).mock.calls[0]).toEqual([null, 'invoice', 'inbox', false, null, 50, false]);
+  });
+
+  it('marks each hit with its account colour on the left edge, as the mail list does', async () => {
+    useAccountStore.setState({
+      accounts: [
+        { ...account('acct-work', 'work@example.com'), color: 'emerald' },
+        { ...account('acct-home', 'home@example.com'), color: 'rose' },
+      ],
+    });
+    await searchFor(null, 'invoice');
+    expect(bars()).toEqual([
+      accountColorClass(useAccountStore.getState().accounts, 'acct-work'),
+      accountColorClass(useAccountStore.getState().accounts, 'acct-home'),
+    ]);
+    // Scoped to one account too: the band still names whose mail it is.
+    await searchFor('acct-work', 'invoice');
+    expect(bars()).toHaveLength(2);
   });
 
   it('shows no chip when the search is scoped to one account', async () => {

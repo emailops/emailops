@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **⌘K opens places, not only mail search.** Type in the ⌘K palette and the
+  places your words name list above a **Search mail for "…"** row: sidebar
+  views, inbox category and virtual category tabs, accounts, the active
+  account's folders, smart filters, lenses and Settings tabs. Enter opens the
+  highlighted row, the arrow keys move it, and anything else (or search syntax
+  such as `from:`, quotes or `-word`) searches mail as before. Matching works
+  word by word, ignores accents, accepts the English names in every language,
+  and leaves a lone kind word such as "settings" to the mail search. Accounts
+  show their colour, and every mail hit carries its account's colour band on
+  the left, in every account scope.
 - **Virtual inbox categories and secondary tag-filter chips.** Create custom
   inbox tabs backed by OR-groups of tags (`priority`, `intent`, `topic`,
   `company`, with company autocomplete that resolves domain stems) alongside
