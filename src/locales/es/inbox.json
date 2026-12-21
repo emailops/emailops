@@ -472,6 +472,7 @@
     "tagsHint": "Un hilo aparece en esta pestaña si algún mensaje tiene al menos una de estas etiquetas (OR).",
     "tagTypeAria": "Tipo de etiqueta",
     "tagValuePlaceholder": "Valor de etiqueta (p. ej. newsletter, bug, feedback)",
+    "companyValuePlaceholder": "Buscar empresas…",
     "templatesTitle": "Plantillas rápidas",
     "moveUp": "Subir",
     "moveDown": "Bajar",

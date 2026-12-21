@@ -97,6 +97,7 @@ import type {
   SmartFilterSuggestion,
   StorageStats,
   SyncStatus,
+  TagFilterType,
   TagPriority,
   TagStat,
   TaskConfig,
@@ -363,6 +364,21 @@ export async function saveVirtualCategories(categories: VirtualCategory[]): Prom
 /** Restore the built-in default virtual inbox categories (explicit recovery from corrupt config). */
 export async function resetVirtualCategories(): Promise<VirtualCategory[]> {
   return invoke('reset_virtual_categories');
+}
+
+/** Autocomplete observed tag values (e.g. `company`) matching `prefix`, optionally scoped to `accountIds`. */
+export async function autocompleteTagValues(
+  tagType: TagFilterType,
+  prefix: string,
+  accountIds?: string[],
+  limit?: number,
+): Promise<string[]> {
+  return invoke('autocomplete_tag_values', {
+    tagType,
+    prefix,
+    accountIds: accountIds && accountIds.length > 0 ? accountIds : undefined,
+    limit,
+  });
 }
 
 /** Custom folders of one account, sorted by display name. Empty for

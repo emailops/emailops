@@ -472,6 +472,7 @@
     "tagsHint": "Un fil apparaît dans cet onglet dès qu’un message porte au moins une de ces étiquettes (OU).",
     "tagTypeAria": "Type d’étiquette",
     "tagValuePlaceholder": "Valeur (ex. newsletter, bug, feedback)",
+    "companyValuePlaceholder": "Rechercher des entreprises…",
     "templatesTitle": "Modèles rapides",
     "moveUp": "Monter",
     "moveDown": "Descendre",

@@ -472,6 +472,7 @@
     "tagsHint": "A thread appears in this tab when any message carries at least one of these tags (OR).",
     "tagTypeAria": "Tag type",
     "tagValuePlaceholder": "Tag value (e.g. newsletter, bug, feedback)",
+    "companyValuePlaceholder": "Search companies…",
     "templatesTitle": "Quick templates",
     "moveUp": "Move up",
     "moveDown": "Move down",

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Modal } from '@/components/common/Modal';
 import { Select, type SelectOption } from '@/components/shared/Select';
@@ -78,6 +79,18 @@ export function VirtualCategoriesModal({
     intents: [],
     topics: [],
   });
+  const tagInputRef = useRef<HTMLInputElement>(null);
+  const companyReqRef = useRef(0);
+  const [companyDropdownOpen, setCompanyDropdownOpen] = useState(false);
+  const [companySuggestions, setCompanySuggestions] = useState<string[]>([]);
+  const [companySelectedIndex, setCompanySelectedIndex] = useState(0);
+  const [dropdownPos, setDropdownPos] = useState<{ top: number; left: number; width: number } | null>(null);
+
+  const updateDropdownPos = useCallback(() => {
+    const rect = tagInputRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setDropdownPos({ top: rect.bottom + 4, left: rect.left, width: rect.width });
+  }, []);
 
   // Load classification vocabulary when modal opens so users see all configured
   // intents & topics even before every tag has appeared in the mailbox.
@@ -103,9 +116,13 @@ export function VirtualCategoriesModal({
       setDraft(null);
       setFormError(null);
       setCustomTagValue('');
+      setCompanyDropdownOpen(false);
+      setCompanySuggestions([]);
       return;
     }
     setFormError(null);
+    setCompanyDropdownOpen(false);
+    setCompanySuggestions([]);
     if (initialTags && initialTags.length > 0) {
       setDraft({
         editingId: null,
@@ -123,6 +140,56 @@ export function VirtualCategoriesModal({
       setDraft(null);
     }
   }, [open, initialTags]);
+
+  // Live company autocomplete against `email_tags` while Company type is active.
+  const hasDraft = Boolean(draft);
+  const companyScopeKey = draft?.scopeMode === 'selected' ? draft.accountIds.join(',') : '';
+  useEffect(() => {
+    if (!open || !hasDraft || selectedTagType !== 'company' || !companyDropdownOpen) {
+      return;
+    }
+    updateDropdownPos();
+    const scopedIds = companyScopeKey ? companyScopeKey.split(',') : [];
+    const reqId = companyReqRef.current + 1;
+    companyReqRef.current = reqId;
+    api
+      .autocompleteTagValues('company', customTagValue, scopedIds, 12)
+      .then((results) => {
+        if (companyReqRef.current !== reqId) return;
+        setCompanySuggestions(results);
+        setCompanySelectedIndex(0);
+      })
+      .catch(() => {
+        if (companyReqRef.current === reqId) setCompanySuggestions([]);
+      });
+  }, [open, hasDraft, selectedTagType, companyDropdownOpen, customTagValue, companyScopeKey, updateDropdownPos]);
+
+  // Keep autocomplete popover anchored if the modal body scrolls or window resizes.
+  useEffect(() => {
+    if (!companyDropdownOpen) return;
+    window.addEventListener('scroll', updateDropdownPos, true);
+    window.addEventListener('resize', updateDropdownPos);
+    return () => {
+      window.removeEventListener('scroll', updateDropdownPos, true);
+      window.removeEventListener('resize', updateDropdownPos);
+    };
+  }, [companyDropdownOpen, updateDropdownPos]);
+
+  const visibleCompanySuggestions = useMemo(() => {
+    if (!draft || selectedTagType !== 'company') return [];
+    return companySuggestions.filter((value) => !hasTagCriterion(draft.tags, { tagType: 'company', tagValue: value }));
+  }, [draft, selectedTagType, companySuggestions]);
+
+  const activeCompanyIndex =
+    visibleCompanySuggestions.length > 0 ? Math.min(companySelectedIndex, visibleCompanySuggestions.length - 1) : 0;
+  const showCompanyAutocomplete = Boolean(
+    open &&
+      draft &&
+      selectedTagType === 'company' &&
+      companyDropdownOpen &&
+      visibleCompanySuggestions.length > 0 &&
+      dropdownPos,
+  );
 
   const tagTypeOptions: SelectOption<TagFilterType>[] = useMemo(
     () =>
@@ -285,6 +352,18 @@ export function VirtualCategoriesModal({
       setDraft({ ...draft, tags: [...draft.tags, candidate] });
     }
     setCustomTagValue('');
+    setCompanyDropdownOpen(false);
+  };
+
+  const handlePickCompanySuggestion = (value: string) => {
+    if (!draft) return;
+    const candidate: TagCriterion = { tagType: 'company', tagValue: value };
+    if (!hasTagCriterion(draft.tags, candidate)) {
+      setDraft({ ...draft, tags: [...draft.tags, candidate] });
+    }
+    setCustomTagValue('');
+    setCompanySelectedIndex(0);
+    setCompanyDropdownOpen(false);
   };
 
   const handleSaveDraft = async () => {
@@ -652,7 +731,14 @@ export function VirtualCategoriesModal({
                     <Select
                       value={selectedTagType}
                       options={tagTypeOptions}
-                      onChange={setSelectedTagType}
+                      onChange={(nextType) => {
+                        setSelectedTagType(nextType);
+                        setCompanySelectedIndex(0);
+                        if (nextType !== 'company') {
+                          setCompanyDropdownOpen(false);
+                          setCompanySuggestions([]);
+                        }
+                      }}
                       ariaLabel={t('inbox:virtualCategories.tagTypeAria')}
                       size="sm"
                       fullWidth
@@ -660,16 +746,64 @@ export function VirtualCategoriesModal({
                     />
                   </div>
                   <input
+                    ref={tagInputRef}
                     type="text"
                     value={customTagValue}
-                    onChange={(e) => setCustomTagValue(e.target.value)}
+                    autoComplete="off"
+                    aria-autocomplete={selectedTagType === 'company' ? 'list' : undefined}
+                    onFocus={() => {
+                      if (selectedTagType === 'company') {
+                        updateDropdownPos();
+                        setCompanyDropdownOpen(true);
+                      }
+                    }}
+                    onBlur={() => {
+                      setCompanyDropdownOpen(false);
+                    }}
+                    onChange={(e) => {
+                      setCustomTagValue(e.target.value);
+                      if (selectedTagType === 'company') {
+                        updateDropdownPos();
+                        setCompanyDropdownOpen(true);
+                      }
+                    }}
                     onKeyDown={(e) => {
+                      if (showCompanyAutocomplete) {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setCompanySelectedIndex((i) => (i + 1) % visibleCompanySuggestions.length);
+                          return;
+                        }
+                        if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setCompanySelectedIndex(
+                            (i) => (i - 1 + visibleCompanySuggestions.length) % visibleCompanySuggestions.length,
+                          );
+                          return;
+                        }
+                        if (e.key === 'Tab' || e.key === 'Enter') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handlePickCompanySuggestion(visibleCompanySuggestions[activeCompanyIndex]);
+                          return;
+                        }
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setCompanyDropdownOpen(false);
+                          return;
+                        }
+                      }
                       if (e.key === 'Enter') {
                         e.preventDefault();
                         handleAddCustomTag();
                       }
                     }}
-                    placeholder={t('inbox:virtualCategories.tagValuePlaceholder')}
+                    placeholder={
+                      selectedTagType === 'company'
+                        ? t('inbox:virtualCategories.companyValuePlaceholder')
+                        : t('inbox:virtualCategories.tagValuePlaceholder')
+                    }
                     data-testid="vc-tag-value-input"
                     className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100"
                   />
@@ -683,6 +817,44 @@ export function VirtualCategoriesModal({
                     {t('common:actions.add')}
                   </button>
                 </div>
+                {showCompanyAutocomplete &&
+                  dropdownPos &&
+                  createPortal(
+                    <div
+                      role="listbox"
+                      data-testid="vc-company-autocomplete"
+                      className="fixed z-[200] bg-white rounded-lg shadow-lg border border-gray-200 overflow-hidden"
+                      style={{ top: dropdownPos.top, left: dropdownPos.left, width: dropdownPos.width }}
+                    >
+                      <div className="max-h-48 overflow-y-auto">
+                        {visibleCompanySuggestions.map((company, idx) => (
+                          <button
+                            key={company}
+                            type="button"
+                            role="option"
+                            aria-selected={idx === activeCompanyIndex}
+                            data-testid={`vc-company-option-${company}`}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handlePickCompanySuggestion(company);
+                            }}
+                            onMouseEnter={() => setCompanySelectedIndex(idx)}
+                            className={`w-full text-left px-3 py-1.5 text-sm truncate transition-colors ${
+                              idx === activeCompanyIndex
+                                ? 'bg-primary-50 text-primary-700 font-medium'
+                                : 'text-gray-900 hover:bg-gray-50'
+                            }`}
+                          >
+                            {company}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="px-3 py-1 text-[10px] text-gray-400 border-t border-gray-100 bg-gray-50">
+                        {t('inbox:searchBox.autocompleteHint')}
+                      </div>
+                    </div>,
+                    document.body,
+                  )}
 
                 {/* Quick-pick suggestions for the chosen tag type */}
                 {suggestedValues.length > 0 && (

@@ -472,6 +472,7 @@
     "tagsHint": "只要会话中任意邮件带有以下任一标签（OR），就会显示在此标签页中。",
     "tagTypeAria": "标签类型",
     "tagValuePlaceholder": "标签值（例如 newsletter、bug、feedback）",
+    "companyValuePlaceholder": "搜索公司…",
     "templatesTitle": "快捷模板",
     "moveUp": "上移",
     "moveDown": "下移",

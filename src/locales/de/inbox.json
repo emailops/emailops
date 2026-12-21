@@ -472,6 +472,7 @@
     "tagsHint": "Eine Konversation erscheint in diesem Tab, wenn mindestens eine Nachricht einen dieser Tags trägt (ODER).",
     "tagTypeAria": "Tag-Typ",
     "tagValuePlaceholder": "Tag-Wert (z. B. newsletter, bug, feedback)",
+    "companyValuePlaceholder": "Unternehmen suchen…",
     "templatesTitle": "Schnellvorlagen",
     "moveUp": "Nach oben",
     "moveDown": "Nach unten",

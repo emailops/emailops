@@ -452,6 +452,23 @@ pub fn reset_virtual_categories(db: &Database) -> Result<Vec<VirtualCategory>> {
     Ok(defaults)
 }
 
+/// Autocomplete observed tag values for `tag_type` (e.g. `company`), optionally scoped to `account_ids`.
+pub fn autocomplete_tag_values(
+    db: &Database,
+    tag_type: &str,
+    prefix: &str,
+    account_ids: &[String],
+    limit: Option<i32>,
+) -> Result<Vec<String>> {
+    let clean_type = tag_type.trim().to_ascii_lowercase();
+    if !ALLOWED_TAG_TYPES.contains(&clean_type.as_str()) {
+        return Err(AppError::InvalidInput(format!("Unsupported tag type '{tag_type}'")));
+    }
+    let clean_accounts = normalize_account_ids(account_ids)?;
+    let clamped_limit = limit.unwrap_or(12).clamp(1, 50);
+    db.autocomplete_tag_values(&clean_type, prefix, &clean_accounts, clamped_limit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,5 +735,21 @@ mod tests {
             validate_virtual_categories(&[bad]),
             Err(AppError::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn autocomplete_tag_values_validates_type_and_accounts() {
+        let db = Database::new_for_testing().unwrap();
+        assert!(matches!(
+            autocomplete_tag_values(&db, "sender", "ac", &[], None),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            autocomplete_tag_values(&db, "company", "ac", &["   ".to_string()], None),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(autocomplete_tag_values(&db, "COMPANY", "ac", &[], Some(200))
+            .unwrap()
+            .is_empty());
     }
 }
