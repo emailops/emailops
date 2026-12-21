@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Virtual inbox categories and secondary tag-filter chips.** Create custom
+  inbox tabs backed by OR-groups of tags (`priority`, `intent`, `topic`,
+  `company`, with company autocomplete that resolves domain stems) alongside
+  provider category tabs. Each virtual category offers **Hide matching threads
+  from Primary** (on by default) so matching threads leave **Primary** while
+  **All** still shows everything; ships with a default **Newsletters** tab,
+  adds a **Primary** tab on IMAP accounts, and lets you scope a tab to **All
+  accounts** or **Selected accounts** (with **Also show in All accounts** on by
+  default and a top banner listing the accounts it applies to). A collapsible
+  tag-filter chip bar below the tabs applies ad-hoc secondary filters inside
+  the active tab and lets you promote a selection with **Save as tab**.
 - **Quoted thread history collapsed in conversations.** In multi-message threads,
   the quoted earlier correspondence included inside a reply is collapsed behind
   a compact `···` button by default, like Gmail. Click `···` to expand or fold
@@ -32,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Creating a classification rule from an email in All accounts targeted the
+  wrong account.** Choosing **Create classification rule…** on an email while in
+  the unified view now selects that email's account in **Settings →
+  Classification**, and the inbox refreshes automatically when background
+  reclassification finishes so virtual categories and **Primary** stay current.
 - **Dark mode could show dark-grey text over a dark canvas on some newsletters.**
   Light emails without an explicit page background (or with dark buttons/badges
   that outnumbered white backgrounds, or `@media (prefers-color-scheme: dark)`

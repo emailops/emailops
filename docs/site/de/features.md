@@ -176,6 +176,23 @@ einem intelligenten Filter und während einer Suche. Eine Unterhaltung, die Sie
 öffnen, bleibt in der Liste, bis diese neu geladen wird, und die Auswahl gilt, bis Sie EmailOps
 beenden.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Virtuelle Kategorien** fügen eigene Tabs neben der Kategorieleiste des Posteingangs hinzu, die
+jeweils Konversationen anzeigen, in denen mindestens eine Nachricht einen Tag aus der Gruppe
+trägt (`priority`, `intent`, `topic` oder `company`, mit Autovervollständigung für Unternehmen).
+**Newsletter** ist standardmäßig enthalten, und **Passende Konversationen aus Allgemein
+ausblenden** nimmt passende Konversationen aus **Allgemein** heraus, während **Alle** weiterhin
+alles zeigt; IMAP-Konten erhalten einen Tab **Allgemein**, sobald eine virtuelle Kategorie aktiv
+ist. Jede virtuelle Kategorie kann für **Alle Konten** oder **Ausgewählte Konten** gelten, und
+**Auch in Alle Konten anzeigen** (standardmäßig aktiv) zeigt sie auch in der vereinten Ansicht
+an — streng auf diese Konten gefiltert und mit einem Banner über der Liste, das sie nennt.
+
+<!-- claim:feat-organize-tag-chips -->
+Eine einklappbare Tag-Filterleiste unter den Posteingangs-Tabs lässt Sie Tag-Chips anklicken, um
+den aktiven Tab direkt einzugrenzen — mit ODER innerhalb eines Tag-Typs und UND über mehrere
+Tag-Typen hinweg —, und **Als Tab speichern** macht aus den gewählten Chips eine dauerhafte
+virtuelle Kategorie.
+
 ## Zurückstellen {#snooze}
 
 <!-- claim:feat-snooze-1 -->
