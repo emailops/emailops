@@ -418,6 +418,9 @@ export interface VirtualCategory {
   hideFromPrimary: boolean;
   color: VirtualCategoryColor;
   enabled: boolean;
+  /** Account IDs this virtual category applies to. Empty (`[]`) means All accounts;
+   *  non-empty means exclusive to those accounts (hidden in All accounts view). */
+  accountIds: string[];
 }
 
 export interface InboxTagFilter {

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Modal } from '@/components/common/Modal';
 import { Select, type SelectOption } from '@/components/shared/Select';
 import * as api from '@/lib/api';
+import { accountColorClass } from '@/lib/colors';
 import { errorText } from '@/lib/errors';
 import {
   BUILTIN_NEWSLETTERS_ID,
@@ -15,6 +16,7 @@ import {
   VIRTUAL_CATEGORY_PRESETS,
   type VirtualCategoryPreset,
 } from '@/lib/inboxCategories';
+import { isUnifiedMode, useAccountStore } from '@/stores/accountStore';
 import { useVirtualCategoryStore } from '@/stores/virtualCategoryStore';
 import type { SmartFilter, TagCriterion, TagFilterType, VirtualCategory, VirtualCategoryColor } from '@/types';
 
@@ -28,6 +30,8 @@ interface DraftCategory {
   hideFromPrimary: boolean;
   color: VirtualCategoryColor;
   enabled: boolean;
+  scopeMode: 'all' | 'selected';
+  accountIds: string[];
 }
 
 interface VirtualCategoriesModalProps {
@@ -61,6 +65,9 @@ export function VirtualCategoriesModal({
   const saveCategories = useVirtualCategoryStore((s) => s.saveCategories);
   const resetToDefaults = useVirtualCategoryStore((s) => s.resetToDefaults);
   const mutationsBlocked = isSaving || isLoading || Boolean(loadError);
+  const accounts = useAccountStore((s) => s.accounts);
+  const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const accountById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
   const [draft, setDraft] = useState<DraftCategory | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -106,6 +113,8 @@ export function VirtualCategoriesModal({
         hideFromPrimary: true,
         color: 'purple',
         enabled: true,
+        scopeMode: 'all',
+        accountIds: [],
       });
       setSelectedTagType(initialTags[0].tagType);
     } else {
@@ -165,6 +174,8 @@ export function VirtualCategoriesModal({
       hideFromPrimary: true,
       color: 'cyan',
       enabled: true,
+      scopeMode: 'all',
+      accountIds: [],
     });
   };
 
@@ -179,6 +190,8 @@ export function VirtualCategoriesModal({
       hideFromPrimary: preset.hideFromPrimary,
       color: preset.color,
       enabled: true,
+      scopeMode: 'all',
+      accountIds: [],
     });
   };
 
@@ -186,6 +199,7 @@ export function VirtualCategoriesModal({
     setFormError(null);
     setCustomTagValue('');
     setSelectedTagType(vc.tags[0]?.tagType ?? 'intent');
+    const existingIds = (vc.accountIds ?? []).filter((id) => accountById.has(id));
     setDraft({
       editingId: vc.id,
       name: displayName(vc),
@@ -193,7 +207,34 @@ export function VirtualCategoriesModal({
       hideFromPrimary: vc.hideFromPrimary,
       color: vc.color,
       enabled: vc.enabled,
+      scopeMode: (vc.accountIds ?? []).length === 0 ? 'all' : 'selected',
+      accountIds: existingIds,
     });
+  };
+
+  const switchScopeMode = (mode: 'all' | 'selected') => {
+    if (!draft) return;
+    if (mode === 'all') {
+      setDraft({ ...draft, scopeMode: 'all', accountIds: [] });
+      return;
+    }
+    const defaultIds =
+      draft.accountIds.length > 0
+        ? draft.accountIds
+        : activeAccountId && !isUnifiedMode(activeAccountId) && accountById.has(activeAccountId)
+          ? [activeAccountId]
+          : accounts[0]
+            ? [accounts[0].id]
+            : [];
+    setDraft({ ...draft, scopeMode: 'selected', accountIds: defaultIds });
+  };
+
+  const toggleDraftAccount = (accountId: string) => {
+    if (!draft) return;
+    const nextIds = draft.accountIds.includes(accountId)
+      ? draft.accountIds.filter((id) => id !== accountId)
+      : [...draft.accountIds, accountId];
+    setDraft({ ...draft, accountIds: nextIds });
   };
 
   const persistList = async (next: VirtualCategory[], created?: VirtualCategory) => {
@@ -252,6 +293,12 @@ export function VirtualCategoriesModal({
       setFormError(t('inbox:virtualCategories.errors.tagsRequired'));
       return;
     }
+    if (draft.scopeMode === 'selected' && draft.accountIds.length === 0) {
+      setFormError(t('inbox:virtualCategories.errors.accountsRequired'));
+      return;
+    }
+
+    const resolvedAccountIds = draft.scopeMode === 'all' ? [] : draft.accountIds;
 
     if (draft.editingId) {
       const next = categories.map((c) =>
@@ -263,6 +310,7 @@ export function VirtualCategoriesModal({
               hideFromPrimary: draft.hideFromPrimary,
               color: draft.color,
               enabled: draft.enabled,
+              accountIds: resolvedAccountIds,
             }
           : c,
       );
@@ -275,6 +323,7 @@ export function VirtualCategoriesModal({
         hideFromPrimary: draft.hideFromPrimary,
         color: draft.color,
         enabled: true,
+        accountIds: resolvedAccountIds,
       };
       if (await persistList([...categories, created], created)) {
         setDraft(null);
@@ -460,6 +509,82 @@ export function VirtualCategoriesModal({
                 </span>
               </label>
 
+              {/* Account scope selector */}
+              {accounts.length > 0 && (
+                <div className="space-y-2 p-3 rounded-lg border border-gray-200 bg-gray-50">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-medium text-gray-900">
+                      {t('inbox:virtualCategories.accountsLabel')}
+                    </span>
+                    <div
+                      className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5"
+                      role="group"
+                      aria-label={t('inbox:virtualCategories.accountsLabel')}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={draft.scopeMode === 'all'}
+                        data-testid="vc-scope-all-btn"
+                        onClick={() => switchScopeMode('all')}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                          draft.scopeMode === 'all'
+                            ? 'bg-primary-100 text-primary-700'
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                      >
+                        {t('inbox:virtualCategories.scopeAllAccounts')}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={draft.scopeMode === 'selected'}
+                        data-testid="vc-scope-selected-btn"
+                        onClick={() => switchScopeMode('selected')}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                          draft.scopeMode === 'selected'
+                            ? 'bg-primary-100 text-primary-700'
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
+                      >
+                        {t('inbox:virtualCategories.scopeSelectedAccounts')}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-gray-500">
+                    {draft.scopeMode === 'all'
+                      ? t('inbox:virtualCategories.scopeAllHint')
+                      : t('inbox:virtualCategories.scopeSelectedHint')}
+                  </p>
+                  {draft.scopeMode === 'selected' && (
+                    <div className="space-y-1.5 pt-1" data-testid="vc-account-checklist">
+                      {accounts.map((acc) => {
+                        const checked = draft.accountIds.includes(acc.id);
+                        return (
+                          <label
+                            key={acc.id}
+                            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-gray-200 bg-white cursor-pointer hover:bg-gray-50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              data-testid={`vc-account-checkbox-${acc.id}`}
+                              onChange={() => toggleDraftAccount(acc.id)}
+                              className="rounded border-gray-300"
+                            />
+                            <span
+                              className={`w-2 h-2 rounded-full flex-shrink-0 ${accountColorClass(accounts, acc.id)}`}
+                            />
+                            <span className="text-xs font-medium text-gray-900 truncate">{acc.name || acc.email}</span>
+                            {acc.name && acc.name !== acc.email && (
+                              <span className="text-xs text-gray-500 truncate">{acc.email}</span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Tags (OR group) */}
               <div className="space-y-2.5">
                 <div>
@@ -583,6 +708,28 @@ export function VirtualCategoriesModal({
                             <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-100 text-amber-800">
                               {t('inbox:virtualCategories.hiddenFromPrimaryBadge')}
                             </span>
+                          )}
+                          {(vc.accountIds ?? []).length === 0 ? (
+                            <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-gray-200 text-gray-700">
+                              {t('inbox:virtualCategories.scopeAllAccounts')}
+                            </span>
+                          ) : (
+                            (vc.accountIds ?? []).map((accId) => {
+                              const acc = accountById.get(accId);
+                              return (
+                                <span
+                                  key={accId}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded bg-gray-200 text-gray-700"
+                                >
+                                  {acc && (
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${accountColorClass(accounts, acc.id)}`}
+                                    />
+                                  )}
+                                  <span className="truncate max-w-[140px]">{acc ? acc.name || acc.email : accId}</span>
+                                </span>
+                              );
+                            })
                           )}
                         </div>
                         <div className="flex flex-wrap gap-1 mt-1.5">

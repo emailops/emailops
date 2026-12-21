@@ -4,7 +4,8 @@ use crate::db::Database;
 use crate::models::error::{AppError, Result};
 use crate::models::{
     InboxTagFilter, TagCriterion, VirtualCategory, ALLOWED_INBOX_CATEGORIES, ALLOWED_TAG_TYPES,
-    ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_EXCLUDE_TAGS, MAX_INCLUDE_GROUPS, MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES,
+    ALLOWED_VIRTUAL_CATEGORY_COLORS, MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY, MAX_EXCLUDE_TAGS, MAX_INCLUDE_GROUPS,
+    MAX_TAGS_PER_GROUP, MAX_VIRTUAL_CATEGORIES,
 };
 
 pub const VIRTUAL_CATEGORIES_PREF_KEY: &str = "virtual_categories";
@@ -22,7 +23,30 @@ pub fn default_virtual_categories() -> Vec<VirtualCategory> {
         hide_from_primary: true,
         color: "cyan".to_string(),
         enabled: true,
+        account_ids: Vec::new(),
     }]
+}
+
+fn normalize_account_ids(raw: &[String]) -> Result<Vec<String>> {
+    if raw.len() > MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY {
+        return Err(AppError::InvalidInput(format!(
+            "At most {MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY} accounts per virtual category are allowed"
+        )));
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(raw.len());
+    for raw_id in raw {
+        let id = raw_id.trim().to_string();
+        if id.is_empty() || id.chars().count() > 128 {
+            return Err(AppError::InvalidInput(
+                "Account id in virtual category must be between 1 and 128 characters".to_string(),
+            ));
+        }
+        if seen.insert(id.clone()) {
+            out.push(id);
+        }
+    }
+    Ok(out)
 }
 
 /// Validate and normalize a single `TagCriterion`.
@@ -201,6 +225,8 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
             "cyan".to_string()
         };
 
+        let account_ids = normalize_account_ids(&item.account_ids)?;
+
         normalized.push(VirtualCategory {
             id,
             name,
@@ -208,6 +234,7 @@ pub fn validate_virtual_categories(raw: &[VirtualCategory]) -> Result<Vec<Virtua
             hide_from_primary: item.hide_from_primary,
             color,
             enabled: item.enabled,
+            account_ids,
         });
     }
 
@@ -296,6 +323,23 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
             "cyan".to_string()
         };
 
+        let mut seen_accounts = HashSet::new();
+        let mut account_ids = Vec::new();
+        for raw_acc in &item.account_ids {
+            if account_ids.len() >= MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY {
+                issues += 1;
+                break;
+            }
+            let acc = raw_acc.trim().to_string();
+            if acc.is_empty() || acc.chars().count() > 128 {
+                issues += 1;
+                continue;
+            }
+            if seen_accounts.insert(acc.clone()) {
+                account_ids.push(acc);
+            }
+        }
+
         clean_list.push(VirtualCategory {
             id,
             name,
@@ -303,6 +347,7 @@ pub fn sanitize_stored_virtual_categories(raw: Vec<VirtualCategory>) -> (Vec<Vir
             hide_from_primary,
             color,
             enabled: item.enabled,
+            account_ids,
         });
     }
 
@@ -365,6 +410,7 @@ mod tests {
             hide_from_primary: true,
             color: "purple".to_string(),
             enabled: true,
+            account_ids: Vec::new(),
         }
     }
 
@@ -543,5 +589,29 @@ mod tests {
             Err(AppError::InvalidInput(_))
         ));
         assert!(validate_inbox_list_filters(Some("archive"), None, None).is_ok());
+    }
+
+    #[test]
+    fn account_ids_default_to_empty_on_legacy_json_and_deduplicate_on_save() {
+        let db = Database::new_for_testing().unwrap();
+        // Legacy stored JSON without `accountIds` must deserialize cleanly as [] (All accounts).
+        let legacy = r#"[{"id":"vc-old","name":"Old","tags":[{"tagType":"intent","tagValue":"newsletter"}],"hideFromPrimary":true,"color":"cyan","enabled":true}]"#;
+        db.set_preference(VIRTUAL_CATEGORIES_PREF_KEY, legacy).unwrap();
+        let loaded = get_virtual_categories(&db).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded[0].account_ids.is_empty());
+
+        // Saving account-scoped virtual categories trims & deduplicates accountIds and rejects blank ones.
+        let mut scoped = vc("vc-work", "Work", vec![tag("intent", "feedback")]);
+        scoped.account_ids = vec![" acc-1 ".to_string(), "acc-2".to_string(), "acc-1".to_string()];
+        let saved = save_virtual_categories(&db, &[scoped]).unwrap();
+        assert_eq!(saved[0].account_ids, vec!["acc-1", "acc-2"]);
+
+        let mut bad = vc("vc-bad", "Bad", vec![tag("intent", "bug")]);
+        bad.account_ids = vec!["   ".to_string()];
+        assert!(matches!(
+            validate_virtual_categories(&[bad]),
+            Err(AppError::InvalidInput(_))
+        ));
     }
 }

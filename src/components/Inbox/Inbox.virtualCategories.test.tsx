@@ -68,6 +68,7 @@ const newsletters: VirtualCategory = {
   hideFromPrimary: true,
   color: 'cyan',
   enabled: true,
+  accountIds: [],
 };
 
 const product: VirtualCategory = {
@@ -81,6 +82,7 @@ const product: VirtualCategory = {
   hideFromPrimary: true,
   color: 'purple',
   enabled: true,
+  accountIds: [],
 };
 
 async function mount(props: Partial<Parameters<typeof Inbox>[0]> = {}) {

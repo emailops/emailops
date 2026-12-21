@@ -20,12 +20,38 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import * as api from '@/lib/api';
+import { useAccountStore } from '@/stores/accountStore';
 import { useVirtualCategoryStore } from '@/stores/virtualCategoryStore';
-import type { VirtualCategory } from '@/types';
+import type { Account, VirtualCategory } from '@/types';
 import { VirtualCategoriesModal } from './VirtualCategoriesModal';
 
 let container: HTMLDivElement;
 let root: Root;
+
+const testAccounts: Account[] = [
+  {
+    id: 'acc-1',
+    provider: 'gmail',
+    email: 'work@example.com',
+    name: 'Work',
+    createdAt: 0,
+    sortOrder: 0,
+    enabled: true,
+    syncFromTimestamp: null,
+    color: 'blue',
+  },
+  {
+    id: 'acc-2',
+    provider: 'imap',
+    email: 'personal@example.com',
+    name: 'Personal',
+    createdAt: 0,
+    sortOrder: 1,
+    enabled: true,
+    syncFromTimestamp: null,
+    color: 'emerald',
+  },
+];
 
 const newsletters: VirtualCategory = {
   id: 'builtin-newsletters',
@@ -34,6 +60,7 @@ const newsletters: VirtualCategory = {
   hideFromPrimary: true,
   color: 'cyan',
   enabled: true,
+  accountIds: [],
 };
 
 beforeEach(() => {
@@ -41,6 +68,7 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
+  useAccountStore.setState({ accounts: testAccounts, activeAccountId: 'acc-1' });
   useVirtualCategoryStore.getState().reset();
   useVirtualCategoryStore.setState({ categories: [newsletters], loaded: true });
 });
@@ -191,5 +219,54 @@ describe('VirtualCategoriesModal', () => {
     expect(api.resetVirtualCategories).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-testid="vc-error-banner"]')).toBeNull();
     expect(useVirtualCategoryStore.getState().categories).toEqual([newsletters]);
+  });
+
+  it('allows scoping a virtual category to selected account(s) and rejects empty selection', async () => {
+    await act(async () => {
+      root.render(<VirtualCategoriesModal open onClose={vi.fn()} tagSuggestions={[]} />);
+    });
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-new-btn"]')?.click();
+    });
+
+    const nameInput = container.querySelector<HTMLInputElement>('[data-testid="vc-name-input"]');
+    const tagInput = container.querySelector<HTMLInputElement>('[data-testid="vc-tag-value-input"]');
+    const addBtn = container.querySelector<HTMLButtonElement>('[data-testid="vc-add-tag-btn"]');
+
+    await act(async () => {
+      if (nameInput) setInputValue(nameInput, 'Work Support');
+      if (tagInput) setInputValue(tagInput, 'feedback');
+    });
+    await act(async () => addBtn?.click());
+
+    // Switch to Selected accounts — active account `acc-1` is pre-checked.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-scope-selected-btn"]')?.click();
+    });
+    const cb1 = container.querySelector<HTMLInputElement>('[data-testid="vc-account-checkbox-acc-1"]');
+    const cb2 = container.querySelector<HTMLInputElement>('[data-testid="vc-account-checkbox-acc-2"]');
+    expect(cb1?.checked).toBe(true);
+    expect(cb2?.checked).toBe(false);
+
+    // Unchecking all accounts must block save with validation error.
+    await act(async () => cb1?.click());
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-save-btn"]')?.click();
+    });
+    expect(container.querySelector('[data-testid="vc-error-banner"]')?.textContent).toBe(
+      'inbox:virtualCategories.errors.accountsRequired',
+    );
+    expect(api.saveVirtualCategories).not.toHaveBeenCalled();
+
+    // Check acc-2 and save.
+    await act(async () => cb2?.click());
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="vc-save-btn"]')?.click();
+    });
+
+    expect(api.saveVirtualCategories).toHaveBeenCalledTimes(1);
+    const saved = vi.mocked(api.saveVirtualCategories).mock.calls[0][0];
+    expect(saved[1].accountIds).toEqual(['acc-2']);
   });
 });

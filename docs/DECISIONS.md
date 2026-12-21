@@ -5627,7 +5627,10 @@ OR-groups of classified tags (`priority`, `intent`, `topic`, `company`) rendered
 alongside provider categories, with a per-tab **"Hide from Primary"** option (default ON) that
 splits matching threads out of `Primary` while `All` still shows everything; ships pre-populated
 with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a `Primary` tab for
-IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; and
+IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; each
+virtual category can target **All accounts** (`accountIds: []`) or one/more specific accounts —
+account-scoped virtual categories appear (and apply `hideFromPrimary`) only inside their selected
+accounts and are deliberately hidden in the unified **All accounts** view; and
 (2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
 active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
 one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from

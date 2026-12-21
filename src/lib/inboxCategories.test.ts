@@ -12,6 +12,7 @@ import {
   serializeInboxTabKey,
   toggleTagCriterion,
   VIRTUAL_CATEGORY_PRESETS,
+  virtualCategoriesForScope,
 } from './inboxCategories';
 
 const tag = (tagType: TagCriterion['tagType'], tagValue: string): TagCriterion => ({ tagType, tagValue });
@@ -23,6 +24,7 @@ const newsletters: VirtualCategory = {
   hideFromPrimary: true,
   color: 'cyan',
   enabled: true,
+  accountIds: [],
 };
 
 const product: VirtualCategory = {
@@ -32,6 +34,7 @@ const product: VirtualCategory = {
   hideFromPrimary: true,
   color: 'purple',
   enabled: true,
+  accountIds: [],
 };
 
 const billingViewOnly: VirtualCategory = {
@@ -41,6 +44,7 @@ const billingViewOnly: VirtualCategory = {
   hideFromPrimary: false,
   color: 'emerald',
   enabled: true,
+  accountIds: [],
 };
 
 const disabledVc: VirtualCategory = {
@@ -50,6 +54,7 @@ const disabledVc: VirtualCategory = {
   hideFromPrimary: true,
   color: 'amber',
   enabled: false,
+  accountIds: [],
 };
 
 describe('parseInboxTabKey / serializeInboxTabKey', () => {
@@ -265,5 +270,30 @@ describe('VIRTUAL_CATEGORY_PRESETS', () => {
     expect(actionNeeded?.tags).toEqual([tag('priority', 'urgent')]);
     const notifications = VIRTUAL_CATEGORY_PRESETS.find((p) => p.key === 'notifications');
     expect(notifications?.hideFromPrimary).toBe(false);
+  });
+});
+
+describe('virtualCategoriesForScope', () => {
+  const onlyAcc1: VirtualCategory = { ...product, id: 'vc-acc1', accountIds: ['acc-1'] };
+  const acc1And2: VirtualCategory = { ...billingViewOnly, id: 'vc-12', accountIds: ['acc-1', 'acc-2'] };
+  const all = [newsletters, onlyAcc1, acc1And2];
+
+  it('shows global categories and matching account-scoped ones in single-account views', () => {
+    expect(virtualCategoriesForScope(all, 'acc-1', false).map((c) => c.id)).toEqual([
+      BUILTIN_NEWSLETTERS_ID,
+      'vc-acc1',
+      'vc-12',
+    ]);
+    expect(virtualCategoriesForScope(all, 'acc-2', false).map((c) => c.id)).toEqual([BUILTIN_NEWSLETTERS_ID, 'vc-12']);
+    expect(virtualCategoriesForScope(all, 'acc-3', false).map((c) => c.id)).toEqual([BUILTIN_NEWSLETTERS_ID]);
+  });
+
+  it('shows ONLY global (All-accounts) virtual categories in the unified All-accounts view', () => {
+    const unified = virtualCategoriesForScope(all, '__all__', true);
+    expect(unified.map((c) => c.id)).toEqual([BUILTIN_NEWSLETTERS_ID]);
+
+    // And Primary in All-accounts view only excludes tags from those global categories.
+    const filter = buildInboxQueryFilter({ kind: 'category', category: 'primary' }, unified, []);
+    expect(filter.tagFilter?.excludeTags).toEqual([tag('intent', 'newsletter')]);
   });
 });

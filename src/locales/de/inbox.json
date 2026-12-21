@@ -478,6 +478,11 @@
     "on": "An",
     "off": "Aus",
     "resetDefaults": "Auf Standard zurücksetzen",
+    "accountsLabel": "Konten",
+    "scopeAllAccounts": "Alle Konten",
+    "scopeSelectedAccounts": "Ausgewählte Konten",
+    "scopeAllHint": "In jedem Konto und in der Ansicht Alle Konten sichtbar.",
+    "scopeSelectedHint": "Nur sichtbar, wenn eines der ausgewählten Konten aktiv ist (in Alle Konten ausgeblendet).",
     "presets": {
       "newsletters": "Newsletter",
       "feedbackQuestions": "Feedback & Fragen",
@@ -487,7 +492,8 @@
     },
     "errors": {
       "nameRequired": "Gib einen Namen für diese virtuelle Kategorie ein.",
-      "tagsRequired": "Füge mindestens einen Tag hinzu."
+      "tagsRequired": "Füge mindestens einen Tag hinzu.",
+      "accountsRequired": "Wähle mindestens ein Konto oder Alle Konten."
     }
   }
 }

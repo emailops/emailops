@@ -478,6 +478,11 @@
     "on": "开启",
     "off": "关闭",
     "resetDefaults": "恢复默认设置",
+    "accountsLabel": "账户",
+    "scopeAllAccounts": "所有账户",
+    "scopeSelectedAccounts": "选定账户",
+    "scopeAllHint": "在每个账户以及“所有账户”统一视图中均可见。",
+    "scopeSelectedHint": "仅在查看所选账户时可见（在“所有账户”视图中隐藏）。",
     "presets": {
       "newsletters": "订阅通讯",
       "feedbackQuestions": "反馈与问题",
@@ -487,7 +492,8 @@
     },
     "errors": {
       "nameRequired": "请输入虚拟分类名称。",
-      "tagsRequired": "请至少添加一个匹配标签。"
+      "tagsRequired": "请至少添加一个匹配标签。",
+      "accountsRequired": "请至少选择一个账户，或选择“所有账户”。"
     }
   }
 }

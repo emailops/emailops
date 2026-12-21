@@ -182,6 +182,28 @@ export function parseInboxTabKey(raw: string): InboxTabKey | null {
 }
 
 /**
+ * Filter virtual categories to those applicable in the current account scope.
+ *
+ * - `accountIds.length === 0` → global ("All accounts"): applies in every
+ *   single-account view AND in the unified "All accounts" view.
+ * - `accountIds.length > 0` → exclusive to the listed account(s): applies ONLY
+ *   when one of those accounts is selected, and NEVER in the unified "All
+ *   accounts" view.
+ */
+export function virtualCategoriesForScope(
+  virtualCategories: readonly VirtualCategory[],
+  activeAccountId: string | null,
+  isUnified: boolean,
+): VirtualCategory[] {
+  return virtualCategories.filter((vc) => {
+    const ids = vc.accountIds ?? [];
+    if (ids.length === 0) return true;
+    if (isUnified || !activeAccountId) return false;
+    return ids.includes(activeAccountId);
+  });
+}
+
+/**
  * Provider category tabs visible in the Inbox.
  *
  * Gmail/Outlook accounts expose their synced provider categories. IMAP accounts

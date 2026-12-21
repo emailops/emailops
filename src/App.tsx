@@ -74,7 +74,12 @@ import { errorText } from '@/lib/errors';
 import { buildFeedbackEmail, type FeedbackType } from '@/lib/feedback';
 import { appendFilterToken, filterToken } from '@/lib/filterQuery';
 import { showGpuRuntimeNotice } from '@/lib/gpuRuntimeNotice';
-import { buildInboxQueryFilter, resolveActiveInboxTab, resolveVisibleProviderCategories } from '@/lib/inboxCategories';
+import {
+  buildInboxQueryFilter,
+  resolveActiveInboxTab,
+  resolveVisibleProviderCategories,
+  virtualCategoriesForScope,
+} from '@/lib/inboxCategories';
 import { mailboxTitle } from '@/lib/mailboxTitle';
 import { decideOnboarding, firstStep, type WizardStep, writeUndecided } from '@/lib/onboarding';
 import { restoredBodyHtml } from '@/lib/outbox';
@@ -574,6 +579,10 @@ function AppInner() {
   }, [activeAccountId, accountSettingsVersion, isUnified, enabledCategoryAccountsKey]);
   const availableCategoriesLoaded = !activeAccountId || availableCategoriesAccount === activeAccountId;
   const inboxReady = viewMode !== 'inbox' || (inboxTabLoaded && virtualCategoriesLoaded && availableCategoriesLoaded);
+  const scopedVirtualCategories = useMemo(
+    () => virtualCategoriesForScope(virtualCategories, activeAccountId, isUnified),
+    [virtualCategories, activeAccountId, isUnified],
+  );
   const showInboxCategoryFilter =
     (isUnified ? accounts.some((a) => a.enabled && a.provider !== 'imap') : activeAccount?.provider !== 'imap') &&
     viewMode === 'inbox';
@@ -581,17 +590,18 @@ function AppInner() {
     () =>
       resolveVisibleProviderCategories(
         showInboxCategoryFilter ? (availableCategories ?? undefined) : undefined,
-        viewMode === 'inbox' ? virtualCategories : [],
+        viewMode === 'inbox' ? scopedVirtualCategories : [],
       ),
-    [showInboxCategoryFilter, availableCategories, viewMode, virtualCategories],
+    [showInboxCategoryFilter, availableCategories, viewMode, scopedVirtualCategories],
   );
   const resolvedInboxTab = useMemo(
-    () => resolveActiveInboxTab(inboxActiveTab, visibleInboxProviderKeys, virtualCategories, null),
-    [inboxActiveTab, visibleInboxProviderKeys, virtualCategories],
+    () => resolveActiveInboxTab(inboxActiveTab, visibleInboxProviderKeys, scopedVirtualCategories, null),
+    [inboxActiveTab, visibleInboxProviderKeys, scopedVirtualCategories],
   );
   const inboxQueryFilter = useMemo(
-    () => (viewMode === 'inbox' ? buildInboxQueryFilter(resolvedInboxTab, virtualCategories, selectedTagChips) : null),
-    [viewMode, resolvedInboxTab, virtualCategories, selectedTagChips],
+    () =>
+      viewMode === 'inbox' ? buildInboxQueryFilter(resolvedInboxTab, scopedVirtualCategories, selectedTagChips) : null,
+    [viewMode, resolvedInboxTab, scopedVirtualCategories, selectedTagChips],
   );
 
   // Secondary tag chips belong to the account being viewed; clear on account switch.
@@ -2110,7 +2120,7 @@ function AppInner() {
                     availableCategories={availableCategories ?? undefined}
                     activeTab={resolvedInboxTab}
                     onSelectTab={handleSelectInboxTab}
-                    virtualCategories={virtualCategories}
+                    virtualCategories={scopedVirtualCategories}
                     onManageVirtualCategories={handleOpenVirtualCategoriesModal}
                     tagSuggestions={smartFilters}
                     selectedTagChips={selectedTagChips}

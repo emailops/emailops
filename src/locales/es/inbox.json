@@ -478,6 +478,11 @@
     "on": "Activa",
     "off": "Inactiva",
     "resetDefaults": "Restablecer valores por defecto",
+    "accountsLabel": "Cuentas",
+    "scopeAllAccounts": "Todas las cuentas",
+    "scopeSelectedAccounts": "Cuentas seleccionadas",
+    "scopeAllHint": "Visible en todas las cuentas y en la vista unificada Todas las cuentas.",
+    "scopeSelectedHint": "Solo visible al ver una de las cuentas seleccionadas (oculta en Todas las cuentas).",
     "presets": {
       "newsletters": "Newsletters",
       "feedbackQuestions": "Feedback y preguntas",
@@ -487,7 +492,8 @@
     },
     "errors": {
       "nameRequired": "Introduce un nombre para esta categoría virtual.",
-      "tagsRequired": "Añade al menos una etiqueta para filtrar."
+      "tagsRequired": "Añade al menos una etiqueta para filtrar.",
+      "accountsRequired": "Selecciona al menos una cuenta o elige Todas las cuentas."
     }
   }
 }

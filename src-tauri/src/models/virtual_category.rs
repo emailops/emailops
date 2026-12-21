@@ -25,6 +25,9 @@ pub const MAX_INCLUDE_GROUPS: usize = 10;
 /// Maximum number of excluded tags in a single `InboxTagFilter`.
 pub const MAX_EXCLUDE_TAGS: usize = 100;
 
+/// Maximum number of explicit account IDs on a single `VirtualCategory`.
+pub const MAX_ACCOUNTS_PER_VIRTUAL_CATEGORY: usize = 50;
+
 /// One `(tag_type, tag_value)` predicate used by virtual categories and inbox tag filter chips.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS), ts(export, export_to = "../src/types/generated/"))]
@@ -47,6 +50,12 @@ pub struct VirtualCategory {
     /// Palette key (`blue` | `emerald` | `amber` | `purple` | `rose` | `cyan` | `indigo` | `orange`).
     pub color: String,
     pub enabled: bool,
+    /// Account IDs this virtual category applies to.
+    /// Empty (`[]`) means **All accounts** (appears in every single account view and in the
+    /// unified "All accounts" view). Non-empty means exclusive to those accounts (hidden in
+    /// other accounts and in the unified "All accounts" view).
+    #[serde(default)]
+    pub account_ids: Vec<String>,
 }
 
 /// Thread-level tag filter passed to `get_emails` for inbox virtual categories and secondary chips.
