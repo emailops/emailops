@@ -36,6 +36,8 @@ pub mod ai;
 // The Tauri command layer. Gated so the crate can be built as a headless library
 // (`--no-default-features`) for the CLI and for server front ends.
 #[cfg(feature = "desktop")]
+mod background_shell;
+#[cfg(feature = "desktop")]
 pub mod commands;
 pub mod db;
 pub mod models;
@@ -243,6 +245,10 @@ macro_rules! app_commands {
             commands::preferences::autocomplete_tag_values,
             commands::preferences::get_auto_n_ctx,
             commands::preferences::show_main_window,
+            commands::system_integration::get_system_integration,
+            commands::system_integration::set_open_at_login,
+            commands::system_integration::request_default_mail_app,
+            commands::system_integration::take_mailto_requests,
             commands::preferences::get_system_locale,
             commands::preferences::get_system_region,
             commands::prompts::list_prompts,
@@ -627,6 +633,10 @@ pub fn run() {
                 app_data_dir.display()
             );
 
+            // Lossy: an argument that is not Unicode is neither of ours.
+            let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
+            let mailto_link = services::mailto_requests::link_from_args(&args);
+
             // Enforce single-instance: if another emailops process already holds the
             // lock file, log a warning and exit immediately so we don't accumulate zombies.
             // Retry briefly on AlreadyRunning to absorb OS lock release lag during
@@ -642,6 +652,12 @@ pub fn run() {
                 // Expected and benign: the user launched a second copy.
                 Err(util::instance_lock::LockError::AlreadyRunning) => {
                     eprintln!("[startup] Another instance of EmailOps is already running. Exiting.");
+                    // It may be hidden: have it show itself, and open the link.
+                    // macOS brings the running copy forward by itself.
+                    #[cfg(not(target_os = "macos"))]
+                    if let Err(e) = services::mailto_requests::leave_request(&app_data_dir, mailto_link.as_deref()) {
+                        eprintln!("[startup] Warning: could not reach the running instance: {e}");
+                    }
                     std::process::exit(0);
                 }
                 // The data directory is unusable (read-only, full, permissions).
@@ -771,6 +787,31 @@ pub fn run() {
             }
 
             let db = Arc::new(db);
+
+            let keep_running = services::background_mode::is_enabled(&db).unwrap_or_else(|e| {
+                eprintln!("[startup] Warning: cannot read the background setting: {e}");
+                false
+            });
+            if services::background_mode::starts_hidden(&args, keep_running) {
+                background_shell::start_hidden();
+            }
+            if let Some(link) = mailto_link {
+                services::mailto_requests::push(link);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                // Left while the previous copy was quitting: nobody waits for them now.
+                if let Err(e) = services::mailto_requests::take_requests(&app_data_dir) {
+                    eprintln!("[startup] Warning: cannot clear old launch requests: {e}");
+                }
+                background_shell::watch_second_launches(app.handle().clone(), app_data_dir.clone());
+            }
+            #[cfg(target_os = "windows")]
+            if let Err(e) = background_shell::create_tray(app.handle(), services::mail_notifications::ui_language(&db))
+            {
+                // Starting EmailOps again still brings a hidden window back.
+                services::logger::log("error", "system", format!("Could not create the tray icon: {e}"));
+            }
 
             // Back up in the background while the app is open: a first check
             // once the window can show the result in the Logs panel, then one
@@ -926,17 +967,26 @@ pub fn run() {
             // Show the window once the HTML page finishes loading in the webview.
             // The window starts hidden ("visible": false in tauri.conf.json) to
             // avoid the transparent-blank flash while the webview initialises.
-            if matches!(payload.event(), PageLoadEvent::Finished) {
+            // Not at sign-in: that copy waits in the background.
+            if matches!(payload.event(), PageLoadEvent::Finished) && !background_shell::stays_hidden() {
                 let _ = webview.window().show();
             }
         })
         .on_window_event(|window, event| {
-            // Closing the window would kill a research run that may have been
-            // reading for an hour: hold the close and let the user decide.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if services::chat::research::exit_decision() == services::chat::research::ExitDecision::Ask {
-                    api.prevent_close();
-                    emit_research_exit_requested();
+                use services::background_mode::CloseAction;
+                match background_shell::close_action(window.app_handle()) {
+                    CloseAction::Hide => {
+                        api.prevent_close();
+                        background_shell::hide(window.app_handle());
+                    }
+                    // Closing would kill a research run that may have been
+                    // reading for an hour: hold it and let the user decide.
+                    CloseAction::AskAboutResearch => {
+                        api.prevent_close();
+                        emit_research_exit_requested();
+                    }
+                    CloseAction::Quit => {}
                 }
             }
             if let tauri::WindowEvent::Destroyed = event {
@@ -949,7 +999,18 @@ pub fn run() {
         .invoke_handler(lock_guarded_handler(app_commands!(tauri::generate_handler)))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|_app_handle, event| {
+        .run(|app_handle, event| {
+            // The Dock icon (or opening the app again), and `mailto:` links.
+            #[cfg(target_os = "macos")]
+            match &event {
+                tauri::RunEvent::Reopen { .. } => background_shell::show(app_handle),
+                tauri::RunEvent::Opened { urls } => {
+                    for url in urls {
+                        background_shell::open_link(app_handle, url.to_string());
+                    }
+                }
+                _ => {}
+            }
             // Cmd+Q / app-menu Quit arrive here, not as a window close.
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
                 if services::chat::research::exit_decision() == services::chat::research::ExitDecision::Ask {
@@ -963,7 +1024,7 @@ pub fn run() {
             // returns and any cleanup written after `run(...)` is dead code —
             // this callback is the last point we control.
             if matches!(event, tauri::RunEvent::Exit) {
-                on_exit(_app_handle);
+                on_exit(app_handle);
             }
         });
 }

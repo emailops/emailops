@@ -57,6 +57,7 @@ import { useEmails } from '@/hooks/useEmails';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { useInboxActiveTab } from '@/hooks/useInboxActiveTab';
 import { useInboxTabUnreadCounts } from '@/hooks/useInboxTabUnreadCounts';
+import { useMailtoRequests } from '@/hooks/useMailtoRequests';
 import { usePersistedPref } from '@/hooks/usePersistedPref';
 import { useSmartFilters } from '@/hooks/useSmartFilters';
 import { i18n } from '@/i18n';
@@ -72,6 +73,7 @@ import { buildPaletteItems, type PaletteTarget } from '@/lib/commandPalette';
 import { plainTextToHtml, plainTextToParagraphsHtml } from '@/lib/composeHtml';
 import { newMessageAccountId } from '@/lib/composeSender';
 import { freshDraftToOpen } from '@/lib/draftOpen';
+import type { ParsedMailto } from '@/lib/emailFormatting';
 import { errorText } from '@/lib/errors';
 import { buildFeedbackEmail, type FeedbackType } from '@/lib/feedback';
 import { appendFilterToken, filterToken } from '@/lib/filterQuery';
@@ -936,6 +938,19 @@ function AppInner() {
       console.error('Re-authentication failed:', error);
     }
   }, [signInAgainPlan, accounts, reauthenticateAccount, clearError, syncAccount, addLog]);
+
+  const openMailto = useCallback(
+    (accountId: string, mailto: ParsedMailto) => {
+      setViewMode('inbox');
+      openComposeTab(accountId, mailto.to, mailto.subject, mailto.body ? plainTextToHtml(mailto.body) : '', {
+        ccAddresses: mailto.cc,
+        bccAddresses: mailto.bcc,
+        insertSignature: true,
+      });
+    },
+    [openComposeTab],
+  );
+  useMailtoRequests(newMessageAccount, openMailto);
 
   // Open a compose tab pre-filled with a feedback email in the current UI
   // language. Runtime facts (app version, OS, AI provider) are gathered here

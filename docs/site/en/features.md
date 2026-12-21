@@ -195,7 +195,7 @@ closed comes back the next time you open it.
 <!-- claim:feat-send-1 -->
 After you press **Send**, the message waits for a few seconds with an **Undo** notice; Undo
 takes it back and reopens it for editing. The wait is set in **Settings → Appearance → Undo
-send**: off, 5, 10, 20 or 30 seconds, 10 by default. EmailOps has to stay open until the message
+send**: off, 5, 10, 20 or 30 seconds, 10 by default. EmailOps has to keep running until the message
 has gone.
 
 <!-- claim:feat-send-2 -->
@@ -204,7 +204,7 @@ morning, or a date and time you pick.
 
 <!-- claim:feat-send-3 -->
 Messages waiting to go out are listed under **Scheduled** in the sidebar, where you can **Send
-now**, **Edit** or **Delete** each one. A scheduled message only goes out while EmailOps is open;
+now**, **Edit** or **Delete** each one. A scheduled message only goes out while EmailOps is running;
 one whose time passed while the app was closed is sent the next time you open it. A message
 that could not be sent stays there marked **Not sent**, with **Retry**: EmailOps never resends
 on its own.
@@ -495,6 +495,29 @@ content** (sender and subject, or **Hide content**, which shows only the account
 when EmailOps is not focused**; all are on by default, with sender and subject shown. The message
 text is never shown, and while the app is locked with the main password neither are the sender
 and subject.
+
+## Background, sign-in and email links {#background-sign-in-and-email-links}
+
+<!-- claim:feat-system-1 -->
+On macOS and Windows, closing the window leaves EmailOps running, so new mail, notifications and
+scheduled messages keep working; the first time, a notification says so. Click the Dock icon, or
+the tray icon on Windows, to bring the window back. To quit, use **Quit** in the app menu on macOS
+or **Quit EmailOps** in the tray icon's menu. **Settings → System → Keep running when the window is
+closed** turns this off. On Linux, closing the window quits EmailOps.
+
+<!-- claim:feat-system-2 -->
+If you set a main password, EmailOps asks for it again after you close the window. While it is
+locked, meeting reminders wait.
+
+<!-- claim:feat-system-3 -->
+**Open EmailOps when you sign in to your computer** is off until you turn it on. EmailOps then
+starts in the background on macOS and Windows, and with its window on Linux.
+
+<!-- claim:feat-system-4 -->
+**Use EmailOps for email links** makes `mailto:` links on websites and in other apps open a new
+message in EmailOps, with the recipients, subject and text the link carries. Nothing is sent until
+you press **Send**. On Windows the button opens Windows Settings, where you pick EmailOps for
+`mailto`. On Linux it needs the `.deb` package.
 
 ## Privacy and security controls {#privacy-and-security-controls}
 

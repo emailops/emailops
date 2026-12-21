@@ -8,6 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
+const events = vi.hoisted(() => new Map<string, () => void>());
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async (name: string, handler: () => void) => {
+    events.set(name, handler);
+    return () => events.delete(name);
+  }),
+}));
 vi.mock('@/lib/api', () => ({
   hasMainPassword: vi.fn(),
   verifyMainPassword: vi.fn(),
@@ -48,6 +55,14 @@ describe('LockGate', () => {
     vi.mocked(api.hasMainPassword).mockResolvedValue(false);
     await mount();
     expect(container.textContent).toBe('mailbox');
+  });
+
+  it('asks for the password again when the backend locks the app', async () => {
+    vi.mocked(api.hasMainPassword).mockResolvedValue(false);
+    await mount();
+    await act(async () => events.get('app-locked')?.());
+    expect(container.textContent).not.toContain('mailbox');
+    expect(container.textContent).toContain('auth:lock.title');
   });
 
   it('asks for the password when one is set', async () => {

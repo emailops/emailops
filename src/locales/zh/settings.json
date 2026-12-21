@@ -3,6 +3,8 @@
   "tabs": {
     "appearance": "外观",
     "appearanceDesc": "主题、语言、收件箱布局和侧边栏密度",
+    "system": "系统",
+    "systemDesc": "后台运行、登录启动和邮件链接",
     "signatures": "签名",
     "signaturesDesc": "按账户设置邮件签名",
     "notifications": "通知",
@@ -854,5 +856,15 @@
     "website": "官网",
     "sourceCode": "GitHub 上的源代码",
     "sponsor": "赞助这个项目 ♥"
+  },
+  "system": {
+    "keepRunning": "关闭窗口后继续运行",
+    "keepRunningHelp": "新邮件、通知和定时发送会继续工作。要退出，请使用 macOS 的应用菜单或 Windows 的托盘图标。如果设置了主密码，EmailOps 会再次要求输入。",
+    "openAtLogin": "登录电脑时打开 EmailOps",
+    "openAtLoginHelp": "如果可以在后台运行，则在后台启动。",
+    "emailLinks": "邮件链接",
+    "emailLinksHelp": "在 EmailOps 中打开网页和其他应用的 mailto: 链接。",
+    "emailLinksOn": "EmailOps 会打开你的邮件链接。",
+    "emailLinksButton": "用 EmailOps 打开邮件链接"
   }
 }

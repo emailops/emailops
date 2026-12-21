@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as api from '@/lib/api';
@@ -25,6 +26,14 @@ export function LockGate({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(check, [check]);
+
+  // Closing the window to the background locks the app again.
+  useEffect(() => {
+    const unlisten = listen('app-locked', () => setStatus('locked'));
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
 
   if (status === 'checking') return null;
   if (status === 'locked') return <LockScreen onUnlock={() => setStatus('open')} />;

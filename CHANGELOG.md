@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **EmailOps keeps running when you close the window** (macOS and Windows). New
+  mail, notifications and scheduled messages no longer stop with the window; the
+  first time, a notification says so. The Dock icon, or a new tray icon on
+  Windows, brings it back, and **Quit** still quits. A main password is asked
+  for again after closing. **Settings → System** turns it off.
+- **Open EmailOps when you sign in to your computer**, off by default, in
+  **Settings → System**.
+- **`mailto:` links open in EmailOps.** Links on websites and in other apps can
+  start a new message, with the link's recipients (Cc and Bcc included), subject
+  and text. **Settings → System → Use EmailOps for email links** asks the system
+  to send them here. Links inside an email now keep their Cc and Bcc too.
+- Opening EmailOps again on Windows or Linux while it is running brings its
+  window forward instead of doing nothing.
 - **⌘K opens places, not only mail search.** Type in the ⌘K palette and the
   places your words name list above a **Search mail for "…"** row: sidebar
   views, inbox category and virtual category tabs, accounts, the active

@@ -188,6 +188,16 @@ pub fn mark_session_unlocked() {
     SESSION_UNLOCKED.store(true, std::sync::atomic::Ordering::Release);
 }
 
+/// Ask for the main password again, as a fresh start would. Returns false, and
+/// changes nothing, when no password is set.
+pub fn lock_session() -> bool {
+    if HAS_PASSWORD_CACHE.load(std::sync::atomic::Ordering::Acquire) != HAS_PASSWORD_YES {
+        return false;
+    }
+    SESSION_UNLOCKED.store(false, std::sync::atomic::Ordering::Release);
+    true
+}
+
 /// Update the in-memory main-password presence cache when a password is set or
 /// removed at runtime.
 pub fn set_has_password_cache(has_password: bool) {
@@ -285,6 +295,23 @@ mod lock_state_tests {
         assert!(super::is_pref_allowed_while_locked("ui_language"));
         assert!(super::is_pref_allowed_while_locked("ui_theme"));
         assert!(!super::is_pref_allowed_while_locked("openai_compatible_base_url"));
+    }
+
+    #[test]
+    fn locking_the_session_asks_for_the_password_again() {
+        let _guard = super::locked_session_for_testing();
+        super::set_has_password_cache(true);
+        super::mark_session_unlocked();
+        assert!(super::lock_session());
+        assert!(super::is_app_locked_fast());
+    }
+
+    #[test]
+    fn a_session_without_a_password_is_never_locked() {
+        let _guard = super::locked_session_for_testing();
+        super::set_has_password_cache(false);
+        assert!(!super::lock_session());
+        assert!(!super::is_app_locked_fast());
     }
 
     #[test]

@@ -32,6 +32,7 @@ const CHECKED_FILES = [
   'shared_docs.rs',
   'skills.rs',
   'system.rs',
+  'system_integration.rs',
   'translation.rs',
   'trusted_senders.rs',
 ];

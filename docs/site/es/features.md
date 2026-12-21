@@ -209,7 +209,7 @@ marcha; una cuya hora pasó con la app cerrada vuelve la próxima vez que la abr
 Al pulsar **Enviar**, el mensaje espera unos segundos con un aviso de **Deshacer**; Deshacer lo
 retira y lo vuelve a abrir para editarlo. La espera se ajusta en **Ajustes → Apariencia →
 Deshacer envío**: desactivado, 5, 10, 20 o 30 segundos, 10 por defecto. EmailOps tiene que seguir
-abierto hasta que el mensaje haya salido.
+en marcha hasta que el mensaje haya salido.
 
 <!-- claim:feat-send-2 -->
 La flecha junto a **Enviar** abre **Programar envío**: mañana por la mañana, mañana por la tarde,
@@ -218,7 +218,7 @@ lunes por la mañana, o la fecha y hora que indiques.
 <!-- claim:feat-send-3 -->
 Los mensajes pendientes de salir aparecen en **Programados**, en la barra lateral, donde puedes
 **Enviar ahora**, **Editar** o **Eliminar** cada uno. Un mensaje programado solo sale mientras
-EmailOps está abierto; uno cuya hora pasó con la app cerrada se envía la próxima vez que la
+EmailOps está en marcha; uno cuya hora pasó con la app cerrada se envía la próxima vez que la
 abras. Un mensaje que no se pudo enviar se queda ahí marcado como **No enviado**, con
 **Reintentar**: EmailOps nunca lo reenvía por su cuenta.
 ## Firmas {#signatures}
@@ -525,6 +525,30 @@ notificación** (remitente y asunto, u **Ocultar contenido**, que solo muestra l
 cuando EmailOps no está en primer plano**; todo viene activado por defecto, con remitente y asunto
 visibles. El texto del mensaje no se muestra nunca, y mientras la app está bloqueada con la
 contraseña principal tampoco el remitente ni el asunto.
+
+## Segundo plano, inicio de sesión y enlaces de correo {#background-sign-in-and-email-links}
+
+<!-- claim:feat-system-1 -->
+En macOS y Windows, al cerrar la ventana EmailOps sigue en marcha, así que el correo nuevo, las
+notificaciones y los envíos programados siguen funcionando; la primera vez, una notificación lo
+avisa. Haz clic en el icono del Dock, o en el de la bandeja en Windows, para recuperar la ventana.
+Para salir, usa **Salir** en el menú de la app en macOS o **Salir de EmailOps** en el menú del icono
+de la bandeja. **Ajustes → Sistema → Seguir abierto al cerrar la ventana** lo desactiva. En Linux,
+cerrar la ventana cierra EmailOps.
+
+<!-- claim:feat-system-2 -->
+Si tienes una contraseña principal, EmailOps la vuelve a pedir después de cerrar la ventana.
+Mientras está bloqueado, los avisos de reuniones esperan.
+
+<!-- claim:feat-system-3 -->
+**Abrir EmailOps al iniciar sesión en el ordenador** está desactivado hasta que lo actives.
+Entonces EmailOps arranca en segundo plano en macOS y Windows, y con su ventana en Linux.
+
+<!-- claim:feat-system-4 -->
+**Usar EmailOps para los enlaces de correo** hace que los enlaces `mailto:` de webs y otras apps
+abran un mensaje nuevo en EmailOps, con los destinatarios, el asunto y el texto del enlace. No se
+envía nada hasta que pulsas **Enviar**. En Windows, el botón abre la Configuración de Windows, donde
+eliges EmailOps para `mailto`. En Linux hace falta el paquete `.deb`.
 
 ## Controles de privacidad y seguridad {#privacy-and-security-controls}
 

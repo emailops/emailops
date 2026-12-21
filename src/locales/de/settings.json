@@ -3,6 +3,8 @@
   "tabs": {
     "appearance": "Erscheinungsbild",
     "appearanceDesc": "Farbschema, Sprache, Layout des Posteingangs und Dichte der Seitenleiste",
+    "system": "System",
+    "systemDesc": "Hintergrund, Anmeldung und E-Mail-Links",
     "signatures": "Signaturen",
     "signaturesDesc": "E-Mail-Signatur je Konto",
     "notifications": "Benachrichtigungen",
@@ -854,5 +856,15 @@
     "website": "Website",
     "sourceCode": "Quellcode auf GitHub",
     "sponsor": "Projekt unterstützen ♥"
+  },
+  "system": {
+    "keepRunning": "Beim Schließen des Fensters weiterlaufen",
+    "keepRunningHelp": "Neue E-Mails, Benachrichtigungen und geplante Nachrichten funktionieren weiter. Beenden Sie EmailOps über das App-Menü (macOS) oder das Symbol im Infobereich (Windows). Mit Hauptpasswort fragt EmailOps erneut danach.",
+    "openAtLogin": "EmailOps bei der Anmeldung am Computer öffnen",
+    "openAtLoginHelp": "Startet im Hintergrund, wenn EmailOps dort weiterlaufen kann.",
+    "emailLinks": "E-Mail-Links",
+    "emailLinksHelp": "mailto:-Links aus Websites und anderen Apps in EmailOps öffnen.",
+    "emailLinksOn": "EmailOps öffnet Ihre E-Mail-Links.",
+    "emailLinksButton": "EmailOps für E-Mail-Links verwenden"
   }
 }

@@ -219,7 +219,7 @@ deren Zeitpunkt bei geschlossener App verstrichen ist, kommt beim nächsten Öff
 Nach einem Klick auf **Senden** wartet die Nachricht ein paar Sekunden mit einem Hinweis
 **Rückgängig**; Rückgängig holt sie zurück und öffnet sie wieder zum Bearbeiten. Die Wartezeit
 stellen Sie unter **Einstellungen → Erscheinungsbild → Senden rückgängig machen** ein: aus, 5, 10,
-20 oder 30 Sekunden, standardmäßig 10. EmailOps muss geöffnet bleiben, bis die Nachricht
+20 oder 30 Sekunden, standardmäßig 10. EmailOps muss weiterlaufen, bis die Nachricht
 verschickt ist.
 
 <!-- claim:feat-send-2 -->
@@ -229,7 +229,7 @@ oder ein selbst gewähltes Datum mit Uhrzeit.
 <!-- claim:feat-send-3 -->
 Nachrichten, die noch verschickt werden sollen, stehen unter **Geplant** in der Seitenleiste, wo
 Sie jede einzelne **Jetzt senden**, **Bearbeiten** oder **Löschen** können. Eine geplante Nachricht
-geht nur raus, solange EmailOps geöffnet ist; eine, deren Zeitpunkt bei geschlossener App
+geht nur raus, solange EmailOps läuft; eine, deren Zeitpunkt bei geschlossener App
 verstrichen ist, wird beim nächsten Öffnen gesendet. Eine Nachricht, die nicht gesendet werden
 konnte, bleibt dort als **Nicht gesendet** markiert, mit **Erneut versuchen**: EmailOps sendet
 nie von sich aus erneut.
@@ -538,6 +538,31 @@ Benachrichtigung holt EmailOps in den Vordergrund; die Nachricht öffnet er nich
 zeigt) und **Nur wenn EmailOps nicht im Vordergrund ist**; alles ist standardmäßig an, mit
 sichtbarem Absender und Betreff. Der Nachrichtentext wird nie gezeigt, und solange die App mit dem
 Hauptpasswort gesperrt ist, auch Absender und Betreff nicht.
+
+## Hintergrund, Anmeldung und E-Mail-Links {#background-sign-in-and-email-links}
+
+<!-- claim:feat-system-1 -->
+Unter macOS und Windows läuft EmailOps nach dem Schließen des Fensters weiter, sodass neue E-Mails,
+Benachrichtigungen und geplante Nachrichten weiter funktionieren; beim ersten Mal weist eine
+Benachrichtigung darauf hin. Ein Klick auf das Dock-Symbol, unter Windows auf das Symbol im
+Infobereich, holt das Fenster zurück. Zum Beenden nutzen Sie **Beenden** im App-Menü (macOS) oder
+**EmailOps beenden** im Menü des Symbols im Infobereich. **Einstellungen → System → Beim Schließen
+des Fensters weiterlaufen** schaltet das aus. Unter Linux beendet das Schließen des Fensters
+EmailOps.
+
+<!-- claim:feat-system-2 -->
+Mit Hauptpasswort fragt EmailOps nach dem Schließen des Fensters erneut danach. Solange es gesperrt
+ist, warten Besprechungserinnerungen.
+
+<!-- claim:feat-system-3 -->
+**EmailOps bei der Anmeldung am Computer öffnen** ist aus, bis Sie es einschalten. EmailOps startet
+dann unter macOS und Windows im Hintergrund und unter Linux mit seinem Fenster.
+
+<!-- claim:feat-system-4 -->
+**EmailOps für E-Mail-Links verwenden** sorgt dafür, dass `mailto:`-Links auf Websites und in anderen
+Apps eine neue Nachricht in EmailOps öffnen, mit den Empfängern, dem Betreff und dem Text des Links.
+Nichts wird gesendet, bevor Sie auf **Senden** klicken. Unter Windows öffnet die Schaltfläche die
+Windows-Einstellungen, wo Sie EmailOps für `mailto` auswählen. Unter Linux ist das `.deb`-Paket nötig.
 
 ## Datenschutz- und Sicherheitseinstellungen {#privacy-and-security-controls}
 

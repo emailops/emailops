@@ -831,7 +831,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
   },
 
   openComposeTab: (accountId, toAddresses = [], subject = '', bodyHtml = '', opts) => {
-    const id = `compose-${Date.now()}`;
+    const id = `compose-${crypto.randomUUID()}`;
     const newTab: ComposeTab = {
       type: 'compose',
       id,

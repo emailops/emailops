@@ -222,7 +222,7 @@ tant qu'EmailOps est ouvert ; une conversation dont l'heure est passée pendant 
 Après un clic sur **Envoyer**, le message attend quelques secondes avec un avis **Annuler** ;
 Annuler le reprend et le rouvre pour modification. Le délai se règle dans **Paramètres →
 Apparence → Annuler l’envoi** : désactivé, 5, 10, 20 ou 30 secondes, 10 par défaut. EmailOps doit
-rester ouvert jusqu'à ce que le message soit parti.
+rester en marche jusqu'à ce que le message soit parti.
 
 <!-- claim:feat-send-2 -->
 La flèche à côté d'**Envoyer** ouvre **Programmer l’envoi** : demain matin, demain après-midi,
@@ -231,7 +231,7 @@ lundi matin, ou la date et l'heure de votre choix.
 <!-- claim:feat-send-3 -->
 Les messages en attente d'envoi sont listés sous **Programmés** dans la barre latérale, où vous
 pouvez **Envoyer maintenant**, **Modifier** ou **Supprimer** chacun d'eux. Un message programmé ne
-part que si EmailOps est ouvert ; un message dont l'heure est passée pendant que l'application
+part que si EmailOps est en marche ; un message dont l'heure est passée pendant que l'application
 était fermée est envoyé à sa prochaine ouverture. Un message qui n'a pas pu être envoyé y reste,
 marqué **Non envoyé**, avec **Réessayer** : EmailOps ne le renvoie jamais de lui-même.
 ## Signatures {#signatures}
@@ -547,6 +547,31 @@ notification met EmailOps au premier plan ; cela n'ouvre pas le message.
 le compte) et **Seulement quand EmailOps n'est pas au premier plan** ; tout est activé par défaut,
 avec l'expéditeur et l'objet affichés. Le texte du message n'est jamais affiché et, tant que
 l'application est verrouillée par le mot de passe principal, l'expéditeur et l'objet non plus.
+
+## Arrière-plan, ouverture de session et liens e-mail {#background-sign-in-and-email-links}
+
+<!-- claim:feat-system-1 -->
+Sur macOS et Windows, fermer la fenêtre laisse EmailOps en marche : le nouveau courrier, les
+notifications et les envois programmés continuent ; la première fois, une notification le signale.
+Cliquez sur l'icône du Dock, ou sur celle de la zone de notification sous Windows, pour retrouver la
+fenêtre. Pour quitter, utilisez **Quitter** dans le menu de l'app sur macOS ou **Quitter EmailOps**
+dans le menu de l'icône de la zone de notification. **Paramètres → Système → Rester ouvert quand la
+fenêtre est fermée** désactive ce comportement. Sous Linux, fermer la fenêtre quitte EmailOps.
+
+<!-- claim:feat-system-2 -->
+Si vous avez un mot de passe principal, EmailOps le redemande après la fermeture de la fenêtre. Tant
+qu'il est verrouillé, les rappels de réunion attendent.
+
+<!-- claim:feat-system-3 -->
+**Ouvrir EmailOps à l’ouverture de session** est désactivé jusqu'à ce que vous l'activiez. EmailOps
+démarre alors en arrière-plan sur macOS et Windows, et avec sa fenêtre sous Linux.
+
+<!-- claim:feat-system-4 -->
+**Utiliser EmailOps pour les liens e-mail** fait que les liens `mailto:` des sites web et des autres
+apps ouvrent un nouveau message dans EmailOps, avec les destinataires, l'objet et le texte du lien.
+Rien n'est envoyé avant que vous cliquiez sur **Envoyer**. Sous Windows, le bouton ouvre les
+Paramètres de Windows, où vous choisissez EmailOps pour `mailto`. Sous Linux, il faut le paquet
+`.deb`.
 
 ## Contrôles de confidentialité et de sécurité {#privacy-and-security-controls}
 
