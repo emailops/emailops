@@ -17,6 +17,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import * as api from '@/lib/api';
+import { accountColorSwatchClass } from '@/lib/colors';
 import type { PaletteItem } from '@/lib/commandPalette';
 import { SearchBar } from './SearchBar';
 
@@ -198,6 +199,26 @@ describe('SearchBar navigation rows', () => {
     expect(rows()[0].className).toContain('bg-primary-50');
     press('Enter');
     expect(onApplySearch).toHaveBeenCalledWith('se');
+  });
+
+  it('shows an account in its colour, as the mail list does', () => {
+    render([
+      ...ITEMS,
+      {
+        id: 'account:acc-1',
+        kind: 'account',
+        label: 'ulises@example.com',
+        hint: 'Account',
+        keywords: [],
+        color: 'emerald',
+        target: { type: 'account', accountId: 'acc-1' },
+      },
+    ]);
+    type('ulises');
+    const dot = rows()[0].querySelector('[data-testid="palette-account-color"]');
+    expect(dot?.className).toContain(accountColorSwatchClass('emerald'));
+    type('sent');
+    expect(rows()[0].querySelector('[data-testid="palette-account-color"]')).toBeNull();
   });
 
   it('shows no places for search syntax', () => {

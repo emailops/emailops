@@ -47,6 +47,8 @@
     "src/lib/commandPalette.test.ts::offers no category tab when the inbox shows none (an IMAP account)": "Sin pestañas de categoría en el inbox (una cuenta IMAP), ⌘K no ofrece ninguna.",
     "src/lib/commandPalette.test.ts::offers the enabled virtual categories, opening their tab": "⌘K ofrece las categorías virtuales activas de la cuenta y al elegir una abre su pestaña; las desactivadas no salen.",
     "src/lib/commandPalette.test.ts::names the built-in newsletters tab as the inbox does": "La categoría virtual de boletines incluida de serie sale traducida, salvo que el usuario la haya renombrado.",
-    "src/lib/commandPalette.test.ts::finds an inbox category, also by its English name, and a virtual one": "«promo», «updates» (en cualquier idioma) o una palabra del nombre de una categoría virtual la abren; «categoría» sola sigue buscando correo."
+    "src/lib/commandPalette.test.ts::finds an inbox category, also by its English name, and a virtual one": "«promo», «updates» (en cualquier idioma) o una palabra del nombre de una categoría virtual la abren; «categoría» sola sigue buscando correo.",
+    "src/lib/commandPalette.test.ts::carries each account colour, and none for All accounts": "Cada cuenta de ⌘K lleva el color que tiene en la lista de correos; Todas las cuentas y los demás sitios no llevan.",
+    "src/components/Search/SearchBar.palette.test.tsx::shows an account in its colour, as the mail list does": "Una cuenta en ⌘K se pinta con un punto de su color, como en la lista de correos y la barra lateral."
   }
 }

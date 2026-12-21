@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { TagChips } from '@/components/common/TagChips';
 import type { MailboxView, ParsedSearchQuery, SenderSuggestion, ThreadPage } from '@/lib/api';
 import * as api from '@/lib/api';
-import { accountColorClass } from '@/lib/colors';
+import { accountColorClass, accountColorSwatchClass } from '@/lib/colors';
 import { type PaletteItem, type PaletteRow, type PaletteTarget, rankPalette } from '@/lib/commandPalette';
 import { errorText } from '@/lib/errors';
 import { formatDate as formatDateIntl, formatTime as formatTimeIntl } from '@/lib/intl';
@@ -472,6 +472,13 @@ export function SearchBar({
                     </span>
                   ) : (
                     <>
+                      {row.item.color && (
+                        <span
+                          data-testid="palette-account-color"
+                          className={`w-2 h-2 rounded-full flex-shrink-0 ${accountColorSwatchClass(row.item.color)}`}
+                          aria-hidden="true"
+                        />
+                      )}
                       <span className="flex-1 truncate text-gray-900">{row.item.label}</span>
                       <span className="flex-shrink-0 max-w-[50%] truncate text-xs text-gray-500">{row.item.hint}</span>
                     </>

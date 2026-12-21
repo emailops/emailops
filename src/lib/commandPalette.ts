@@ -11,7 +11,15 @@ import type { Folder } from '@/lib/api';
 import { folderLabel } from '@/lib/folderDisplay';
 import { BUILTIN_NEWSLETTERS_ID } from '@/lib/inboxCategories';
 import { ALL_ACCOUNTS_ID } from '@/stores/accountStore';
-import type { Account, ActiveFilter, EmailCategory, InboxTabKey, SmartFilter, VirtualCategory } from '@/types';
+import type {
+  Account,
+  AccountColor,
+  ActiveFilter,
+  EmailCategory,
+  InboxTabKey,
+  SmartFilter,
+  VirtualCategory,
+} from '@/types';
 
 export type PaletteTarget =
   | { type: 'view'; view: ViewMode }
@@ -38,6 +46,8 @@ export interface PaletteItem {
   /** Matched like the label: the English name and id, so `sent` finds Sent in
    *  any language, and an account's name. */
   keywords: string[];
+  /** An account's colour, shown as in the mail list and the sidebar. */
+  color?: AccountColor;
   target: PaletteTarget;
 }
 
@@ -195,6 +205,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       label: a.email,
       hint: hint.filter(Boolean).join(' · '),
       keywords: named ? [a.name] : [],
+      color: a.color,
       target: { type: 'account', accountId: a.id },
     });
   }

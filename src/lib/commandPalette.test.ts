@@ -245,6 +245,15 @@ describe('buildPaletteItems labels', () => {
     expect(hints[1]).toContain('topic');
   });
 
+  it('carries each account colour, and none for All accounts', () => {
+    const two = [account({ color: 'emerald' }), account({ id: 'acc-2', email: 'second@example.org', color: 'orange' })];
+    const items = buildPaletteItems(ctx({ accounts: two }));
+    expect(items.find((i) => i.id === 'account:acc-1')?.color).toBe('emerald');
+    expect(items.find((i) => i.id === 'account:acc-2')?.color).toBe('orange');
+    expect(items.find((i) => i.id === `account:${ALL_ACCOUNTS_ID}`)?.color).toBeUndefined();
+    expect(items.find((i) => i.id === 'view:sent')?.color).toBeUndefined();
+  });
+
   it('marks a disabled account, as the sidebar does', () => {
     const items = buildPaletteItems(ctx({ accounts: [account({ enabled: false })] }));
     expect(items.find((i) => i.id === 'account:acc-1')?.hint).toContain('accountDisabledSuffix');
