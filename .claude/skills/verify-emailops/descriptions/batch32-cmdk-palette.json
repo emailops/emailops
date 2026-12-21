@@ -42,6 +42,11 @@
     "src/components/Search/SearchBar.palette.test.tsx::opens a place on click, not on the press alone": "Una fila se abre con el clic completo, no al pulsar: arrastrar fuera la cancela y el clic derecho no navega.",
     "src/components/Search/SearchBar.palette.test.tsx::keeps the places when a sender lookup answers after the query moved on": "Si la sugerencia de remitente de un «from:» llega tarde, no tapa las filas de ⌘K ni secuestra Enter.",
     "src/lib/commandPalette.test.ts::keeps a kind word below the search row when a label is made of it": "Con varias cuentas, «cuenta», «account» o «账户» solos siguen buscando correo; «todas» o «all accounts» abren Todas las cuentas.",
-    "src/lib/commandPalette.test.ts::finds a dot-delimited IMAP subfolder by its last name": "Una subcarpeta IMAP con punto como separador («Clients.Acme») se abre escribiendo su último nombre («acme»)."
+    "src/lib/commandPalette.test.ts::finds a dot-delimited IMAP subfolder by its last name": "Una subcarpeta IMAP con punto como separador («Clients.Acme») se abre escribiendo su último nombre («acme»).",
+    "src/lib/commandPalette.test.ts::offers the category tabs the inbox shows, opening that tab": "⌘K ofrece las categorías del proveedor que muestra el inbox (Principal, Promociones…) y al elegir una abre esa pestaña.",
+    "src/lib/commandPalette.test.ts::offers no category tab when the inbox shows none (an IMAP account)": "Sin pestañas de categoría en el inbox (una cuenta IMAP), ⌘K no ofrece ninguna.",
+    "src/lib/commandPalette.test.ts::offers the enabled virtual categories, opening their tab": "⌘K ofrece las categorías virtuales activas de la cuenta y al elegir una abre su pestaña; las desactivadas no salen.",
+    "src/lib/commandPalette.test.ts::names the built-in newsletters tab as the inbox does": "La categoría virtual de boletines incluida de serie sale traducida, salvo que el usuario la haya renombrado.",
+    "src/lib/commandPalette.test.ts::finds an inbox category, also by its English name, and a virtual one": "«promo», «updates» (en cualquier idioma) o una palabra del nombre de una categoría virtual la abren; «categoría» sola sigue buscando correo."
   }
 }

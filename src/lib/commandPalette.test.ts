@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { resources, SUPPORTED_LANGUAGES } from '@/i18n/resources';
 import type { Folder } from '@/lib/api';
+import { BUILTIN_NEWSLETTERS_ID } from '@/lib/inboxCategories';
 import { ALL_ACCOUNTS_ID } from '@/stores/accountStore';
-import type { Account } from '@/types';
+import type { Account, VirtualCategory } from '@/types';
 import {
   buildPaletteItems,
   type PaletteContext,
@@ -23,6 +24,11 @@ const ES: Record<string, string> = {
   'settings:tabs.appearance': 'Apariencia',
   'settings:tabs.classification': 'Clasificación',
   'inbox:palette.kind.account': 'Cuenta',
+  'inbox:palette.kind.category': 'Categoría',
+  'inbox:categoryFilter.primary': 'Principal',
+  'inbox:categoryFilter.promotions': 'Promociones',
+  'inbox:categoryFilter.updates': 'Actualizaciones',
+  'inbox:virtualCategories.presets.newsletters': 'Boletines',
   'inbox:palette.kind.folder': 'Carpeta',
 };
 const lastSegment = (key: string) => key.split(/[:.]/).pop() ?? key;
@@ -33,6 +39,7 @@ const EN: Record<string, string> = {
   'sidebar:allAccounts': 'All accounts',
   'settings:tabs.externalTools': 'External tools',
   'settings:tabs.aitranslation': 'AI Translation',
+  'inbox:categoryFilter.updates': 'Updates',
 };
 const en = (key: string) => EN[key] ?? lastSegment(key);
 
@@ -58,6 +65,18 @@ const folder = (serverPath: string, accountId = 'acc-1'): Folder => ({
   delimiter: '/',
 });
 
+const virtual = (over: Partial<VirtualCategory> = {}): VirtualCategory => ({
+  id: 'vc-1',
+  name: 'Clientes VIP',
+  tags: [{ tagType: 'company', tagValue: 'acme' }],
+  hideFromPrimary: false,
+  color: 'cyan',
+  enabled: true,
+  accountIds: [],
+  showInAllAccounts: true,
+  ...over,
+});
+
 const ctx = (over: Partial<PaletteContext> = {}): PaletteContext => ({
   t,
   en,
@@ -74,6 +93,8 @@ const ctx = (over: Partial<PaletteContext> = {}): PaletteContext => ({
   folders: [],
   smartFilters: [],
   lenses: [],
+  inboxCategories: ['primary', 'updates', 'promotions'],
+  virtualCategories: [],
   ...over,
 });
 
@@ -168,6 +189,47 @@ describe('buildPaletteItems', () => {
   });
 });
 
+describe('buildPaletteItems inbox tabs', () => {
+  it('offers the category tabs the inbox shows, opening that tab', () => {
+    const items = buildPaletteItems(ctx({ inboxCategories: ['primary', 'promotions'] }));
+    expect(ids(items).filter((id) => id.startsWith('category:'))).toEqual(['category:primary', 'category:promotions']);
+    expect(items.find((i) => i.id === 'category:promotions')).toMatchObject({
+      label: 'Promociones',
+      target: { type: 'inboxTab', tab: { kind: 'category', category: 'promotions' } },
+    });
+  });
+
+  it('offers no category tab when the inbox shows none (an IMAP account)', () => {
+    const items = buildPaletteItems(ctx({ inboxCategories: [] }));
+    expect(ids(items).some((id) => id.startsWith('category:'))).toBe(false);
+  });
+
+  it('offers the enabled virtual categories, opening their tab', () => {
+    const items = buildPaletteItems(
+      ctx({ virtualCategories: [virtual(), virtual({ id: 'vc-2', name: 'Off', enabled: false })] }),
+    );
+    expect(ids(items)).toContain('virtual:vc-1');
+    expect(ids(items)).not.toContain('virtual:vc-2');
+    expect(items.find((i) => i.id === 'virtual:vc-1')).toMatchObject({
+      label: 'Clientes VIP',
+      target: { type: 'inboxTab', tab: { kind: 'virtual', id: 'vc-1' } },
+    });
+  });
+
+  it('names the built-in newsletters tab as the inbox does', () => {
+    const builtin = virtual({ id: BUILTIN_NEWSLETTERS_ID, name: 'Newsletters' });
+    const renamed = virtual({ id: BUILTIN_NEWSLETTERS_ID, name: 'Mis boletines' });
+    expect(
+      buildPaletteItems(ctx({ virtualCategories: [builtin] })).find(
+        (i) => i.kind === 'category' && i.id.startsWith('virtual:'),
+      )?.label,
+    ).toBe('Boletines');
+    expect(
+      buildPaletteItems(ctx({ virtualCategories: [renamed] })).find((i) => i.id.startsWith('virtual:'))?.label,
+    ).toBe('Mis boletines');
+  });
+});
+
 describe('buildPaletteItems labels', () => {
   it('names the filter type of a tag filter, as the sidebar heading does', () => {
     const items = buildPaletteItems(
@@ -208,6 +270,8 @@ describe('buildPaletteItems labels', () => {
             { type: 'company', value: 'Acme', count: 1 },
           ],
           lenses: [{ id: 'l', name: 'L' }],
+          inboxCategories: ['primary', 'social', 'updates', 'forums', 'promotions'],
+          virtualCategories: [virtual({ id: BUILTIN_NEWSLETTERS_ID, name: 'Newsletters' })],
         }),
       );
       const missing = items.flatMap((i) => [i.label, i.hint, ...i.keywords]).filter((s) => s.includes('MISSING'));
@@ -284,6 +348,15 @@ describe('rankPalette', () => {
     const zh = buildPaletteItems(ctx({ t: (key) => ZH[key] ?? lastSegment(key), accounts: two }));
     expect(rankPalette(zh, '账户')[0]).toEqual({ type: 'search' });
     expect(rowIds(rankPalette(zh, '全部'))[0]).toBe(`account:${ALL_ACCOUNTS_ID}`);
+  });
+
+  it('finds an inbox category, also by its English name, and a virtual one', () => {
+    const tabs = buildPaletteItems(ctx({ virtualCategories: [virtual()] }));
+    expect(rowIds(rankPalette(tabs, 'promo'))[0]).toBe('category:promotions');
+    expect(rowIds(rankPalette(tabs, 'updates'))[0]).toBe('category:updates');
+    expect(rowIds(rankPalette(tabs, 'vip'))[0]).toBe('virtual:vc-1');
+    // The kind word alone names every tab: Enter still searches mail.
+    expect(rankPalette(tabs, 'categoria')[0]).toEqual({ type: 'search' });
   });
 
   it('finds a dot-delimited IMAP subfolder by its last name', () => {

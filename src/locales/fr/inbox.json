@@ -504,6 +504,7 @@
   "palette": {
     "kind": {
       "view": "Vue",
+      "category": "Catégorie",
       "account": "Compte",
       "folder": "Dossier",
       "lens": "Filtre dynamique",

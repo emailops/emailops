@@ -1615,6 +1615,17 @@ function AppInner() {
   // one goes through the same handler the sidebar uses.
   const paletteFolders = useFolderStore((s) => s.folders);
   const paletteLenses = useLensStore((s) => s.lenses);
+  // The category tabs the inbox shows, whichever view is open now (the inbox's
+  // own list is only computed while it is the view).
+  const paletteInboxCategories = useMemo(() => {
+    const providerTabs = isUnified
+      ? accounts.some((a) => a.enabled && a.provider !== 'imap')
+      : activeAccount?.provider !== 'imap';
+    return resolveVisibleProviderCategories(
+      providerTabs ? (availableCategories ?? undefined) : undefined,
+      scopedVirtualCategories,
+    );
+  }, [isUnified, accounts, activeAccount, availableCategories, scopedVirtualCategories]);
   const paletteItems = useMemo(
     () =>
       isSearchOpen
@@ -1634,6 +1645,8 @@ function AppInner() {
             folders: paletteFolders,
             smartFilters,
             lenses: paletteLenses,
+            inboxCategories: paletteInboxCategories,
+            virtualCategories: scopedVirtualCategories,
           })
         : [],
     [
@@ -1652,7 +1665,21 @@ function AppInner() {
       paletteFolders,
       smartFilters,
       paletteLenses,
+      paletteInboxCategories,
+      scopedVirtualCategories,
     ],
+  );
+
+  const handleSelectInboxTab = useCallback(
+    (tab: InboxTabKey) => {
+      setInboxActiveTab(tab);
+      if (tab.kind === 'category') {
+        setSelectedCategories(new Set([tab.category]));
+      } else {
+        setSelectedCategories(new Set(VALID_CATEGORIES));
+      }
+    },
+    [setInboxActiveTab, setSelectedCategories],
   );
 
   const runPaletteTarget = useCallback(
@@ -1679,9 +1706,14 @@ function AppInner() {
         case 'settings':
           setSettingsTab(target.tab);
           return;
+        case 'inboxTab':
+          // Leaving another view resets the inbox filters; the tab is set after.
+          handleSetViewMode('inbox');
+          handleSelectInboxTab(target.tab);
+          return;
       }
     },
-    [handleSetViewMode, openRightDock, handleSelectAccount, applySmartFilterQuery],
+    [handleSetViewMode, openRightDock, handleSelectAccount, applySmartFilterQuery, handleSelectInboxTab],
   );
 
   // Chat "show in list": an `id:` search over the emails an answer cites. The
@@ -1788,18 +1820,6 @@ function AppInner() {
       }
     },
     [setSelectedCategories, setInboxActiveTab],
-  );
-
-  const handleSelectInboxTab = useCallback(
-    (tab: InboxTabKey) => {
-      setInboxActiveTab(tab);
-      if (tab.kind === 'category') {
-        setSelectedCategories(new Set([tab.category]));
-      } else {
-        setSelectedCategories(new Set(VALID_CATEGORIES));
-      }
-    },
-    [setInboxActiveTab, setSelectedCategories],
   );
 
   const handleOpenVirtualCategoriesModal = useCallback((prefillTags?: TagCriterion[]) => {

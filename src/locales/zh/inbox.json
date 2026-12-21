@@ -504,6 +504,7 @@
   "palette": {
     "kind": {
       "view": "视图",
+      "category": "分类",
       "account": "账户",
       "folder": "文件夹",
       "lens": "AI 视图",

@@ -9,8 +9,9 @@ import { type SettingsTab, visibleSettingsTabs } from '@/components/Settings/set
 import type { ViewMode } from '@/components/Sidebar/Sidebar';
 import type { Folder } from '@/lib/api';
 import { folderLabel } from '@/lib/folderDisplay';
+import { BUILTIN_NEWSLETTERS_ID } from '@/lib/inboxCategories';
 import { ALL_ACCOUNTS_ID } from '@/stores/accountStore';
-import type { Account, ActiveFilter, SmartFilter } from '@/types';
+import type { Account, ActiveFilter, EmailCategory, InboxTabKey, SmartFilter, VirtualCategory } from '@/types';
 
 export type PaletteTarget =
   | { type: 'view'; view: ViewMode }
@@ -20,9 +21,11 @@ export type PaletteTarget =
   | { type: 'account'; accountId: string }
   | { type: 'lens'; lensId: string }
   | { type: 'filter'; filter: ActiveFilter }
-  | { type: 'settings'; tab: SettingsTab };
+  | { type: 'settings'; tab: SettingsTab }
+  /** A tab of the inbox: a provider category or a virtual one. */
+  | { type: 'inboxTab'; tab: InboxTabKey };
 
-export type PaletteKind = 'view' | 'account' | 'folder' | 'lens' | 'filter' | 'settings';
+export type PaletteKind = 'view' | 'category' | 'account' | 'folder' | 'lens' | 'filter' | 'settings';
 
 export interface PaletteItem {
   id: string;
@@ -56,6 +59,10 @@ export interface PaletteContext {
   folders: Folder[];
   smartFilters: SmartFilter[];
   lenses: { id: string; name: string }[];
+  /** The provider category tabs the inbox shows for this account scope. */
+  inboxCategories: EmailCategory[];
+  /** The virtual categories of this account scope (`virtualCategoriesForScope`). */
+  virtualCategories: VirtualCategory[];
 }
 
 /** A row of the palette: a target, or "search mail for the query". */
@@ -135,6 +142,34 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       hint: viewKind,
       keywords: [en('sidebar:calendar')],
       target: { type: 'calendar' },
+    });
+  }
+
+  // The inbox's tabs, as its tab strip shows them: provider categories, then
+  // the enabled virtual ones.
+  const categoryKind = kind('category');
+  for (const category of ctx.inboxCategories) {
+    const key = `inbox:categoryFilter.${category}`;
+    items.push({
+      id: `category:${category}`,
+      kind: 'category',
+      label: t(key),
+      hint: categoryKind,
+      keywords: [category, en(key)],
+      target: { type: 'inboxTab', tab: { kind: 'category', category } },
+    });
+  }
+  for (const vc of ctx.virtualCategories.filter((v) => v.enabled)) {
+    // The built-in tab keeps a translated name until the user renames it.
+    const builtin = vc.id === BUILTIN_NEWSLETTERS_ID && vc.name === 'Newsletters';
+    const key = 'inbox:virtualCategories.presets.newsletters';
+    items.push({
+      id: `virtual:${vc.id}`,
+      kind: 'category',
+      label: builtin ? t(key) : vc.name,
+      hint: categoryKind,
+      keywords: builtin ? [en(key)] : [],
+      target: { type: 'inboxTab', tab: { kind: 'virtual', id: vc.id } },
     });
   }
 
@@ -231,7 +266,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   return items;
 }
 
-const KIND_ORDER: PaletteKind[] = ['view', 'account', 'folder', 'lens', 'filter', 'settings'];
+const KIND_ORDER: PaletteKind[] = ['view', 'category', 'account', 'folder', 'lens', 'filter', 'settings'];
 
 /** Lower-case, accents stripped: `Clasificación` → `clasificacion`. */
 function fold(s: string): string {

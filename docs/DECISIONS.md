@@ -5659,8 +5659,9 @@ scrolling through hundreds of messages).
 
 ## 2026-12-20 — cmd+k is one box for places and mail search
 
-**Decision:** The cmd+k palette lists the places the query names (sidebar views, accounts,
-custom folders of the active account, smart filters, lenses, Settings tabs) above a
+**Decision:** The cmd+k palette lists the places the query names (sidebar views, inbox
+category tabs, provider and virtual, accounts, custom folders of the active account, smart
+filters, lenses, Settings tabs) above a
 *Search mail for "…"* row and the mail hits. Enter runs the highlighted row: a place when
 every query word starts a word of its label or English name, the mail search otherwise; the
 kind shown beside a place ("Settings", "Account") or a top-level domain ("com") does not

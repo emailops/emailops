@@ -504,6 +504,7 @@
   "palette": {
     "kind": {
       "view": "Ansicht",
+      "category": "Kategorie",
       "account": "Konto",
       "folder": "Ordner",
       "lens": "Linse",
