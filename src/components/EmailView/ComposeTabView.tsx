@@ -21,6 +21,7 @@ import type {
   RecipientSuggestion,
 } from '@/lib/api';
 import * as api from '@/lib/api';
+import { useBeforeLock } from '@/lib/beforeLock';
 import {
   type ComposeDraftState,
   canSend,
@@ -238,6 +239,36 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
     const debounced = debouncedRef.current;
     return () => debounced.cancel();
   }, []);
+
+  // The lock screen unmounts this tab: it must come back as it is now, on the
+  // same draft. The text goes first, as the save may outlast the lock.
+  useBeforeLock(async () => {
+    if (sent || isDiscarding) return;
+    const { toAddresses, ccAddresses, bccAddresses } = draftState();
+    const keep = () =>
+      useEmailStore.getState().updateComposeTab(tab.id, {
+        accountId: fromAccountId,
+        toAddresses,
+        ccAddresses,
+        bccAddresses,
+        subject,
+        bodyHtml,
+        draftId: autosaverRef.current?.currentId(),
+        attachments: draftFiles.files.map((f) => ({
+          id: f.filePath,
+          draftId: autosaverRef.current?.currentId() ?? '',
+          filePath: f.filePath,
+          filename: f.filename ?? '',
+          mimeType: f.mimeType ?? '',
+        })),
+        fileAttachments: attachments,
+        insertSignature: false,
+      });
+    keep();
+    debouncedRef.current.flushPending();
+    await autosaverRef.current?.flush();
+    keep();
+  });
 
   const recipientFields = {
     to: { list: toRecipients, setList: setToRecipients, setInput: setToInput },

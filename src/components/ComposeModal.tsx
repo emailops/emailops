@@ -24,6 +24,7 @@ import type {
   RecipientSuggestion,
 } from '@/lib/api';
 import * as api from '@/lib/api';
+import { useBeforeLock } from '@/lib/beforeLock';
 import {
   type ComposeDraftState,
   canSend,
@@ -398,6 +399,11 @@ export function ComposeModal({
     const debounced = debouncedRef.current;
     return () => debounced.flushPending();
   }, []);
+  // Nor must the lock screen, after which nothing can be saved.
+  useBeforeLock(async () => {
+    debouncedRef.current.flushPending();
+    await autosaverRef.current?.flush();
+  });
 
   const handleMaximize = async () => {
     if (!onMaximize) return;

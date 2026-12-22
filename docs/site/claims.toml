@@ -1106,7 +1106,7 @@ checks = [
 
 [feat-system-2]
 checks = [
-  { tests = ['services::password::lock_state_tests::locking_the_session_asks_for_the_password_again'], covers = ["If you set a main password, EmailOps asks for it again after you close the window."] },
+  { tests = ['services::password::lock_state_tests::locking_the_session_asks_for_the_password_again', 'services::password::lock_state_tests::the_time_limit_does_not_lock_a_session_unlocked_in_between'], covers = ["If you set a main password, EmailOps asks for it again after you close the window."] },
   { manual = 'The meeting reminder loop skips its pass while is_app_locked (services/sync_scheduler.rs); no test drives the loop.', covers = ["While it is locked, meeting reminders wait."] },
 ]
 

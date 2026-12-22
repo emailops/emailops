@@ -14,6 +14,7 @@ import { useFormatters } from '@/hooks/useFormatters';
 import { useSenderOptions } from '@/hooks/useSenderOptions';
 import type { DraftSource, EmailAttachment, RecipientSuggestion } from '@/lib/api';
 import * as api from '@/lib/api';
+import { useBeforeLock } from '@/lib/beforeLock';
 import {
   type ComposeDraftState,
   canSend,
@@ -595,6 +596,11 @@ export function ReplyCompose({
     const debounced = debouncedRef.current;
     return () => debounced.flushPending();
   }, []);
+  // Nor must the lock screen, after which nothing can be saved.
+  useBeforeLock(async () => {
+    debouncedRef.current.flushPending();
+    await autosaverRef.current?.flush();
+  });
 
   /** Stop autosaving and return the id of the draft saved so far, if any. */
   const settleDraft = async (): Promise<string | undefined> => {

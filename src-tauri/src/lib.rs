@@ -248,6 +248,7 @@ macro_rules! app_commands {
             commands::system_integration::get_system_integration,
             commands::system_integration::set_open_at_login,
             commands::system_integration::request_default_mail_app,
+            commands::system_integration::finish_locking,
             commands::system_integration::take_mailto_requests,
             commands::preferences::get_system_locale,
             commands::preferences::get_system_region,
@@ -673,6 +674,14 @@ pub fn run() {
                 t.elapsed().as_secs_f64() * 1000.0
             );
 
+            // Left while the previous copy was quitting: nobody waits for them now.
+            // Cleared before the database opens, so a link clicked during a slow
+            // start is kept.
+            #[cfg(not(target_os = "macos"))]
+            if let Err(e) = services::mailto_requests::take_requests(&app_data_dir) {
+                eprintln!("[startup] Warning: cannot clear old launch requests: {e}");
+            }
+
             let t = std::time::Instant::now();
             let db = match Database::new(app_data_dir.clone()) {
                 Ok(db) => db,
@@ -799,13 +808,7 @@ pub fn run() {
                 services::mailto_requests::push(link);
             }
             #[cfg(not(target_os = "macos"))]
-            {
-                // Left while the previous copy was quitting: nobody waits for them now.
-                if let Err(e) = services::mailto_requests::take_requests(&app_data_dir) {
-                    eprintln!("[startup] Warning: cannot clear old launch requests: {e}");
-                }
-                background_shell::watch_second_launches(app.handle().clone(), app_data_dir.clone());
-            }
+            background_shell::watch_second_launches(app.handle().clone(), app_data_dir.clone());
             #[cfg(target_os = "windows")]
             if let Err(e) = background_shell::create_tray(app.handle(), services::mail_notifications::ui_language(&db))
             {
@@ -1003,6 +1006,9 @@ pub fn run() {
             // The Dock icon (or opening the app again), and `mailto:` links.
             #[cfg(target_os = "macos")]
             match &event {
+                tauri::RunEvent::Ready if background_shell::stays_hidden() => {
+                    background_shell::wait_hidden(app_handle);
+                }
                 tauri::RunEvent::Reopen { .. } => background_shell::show(app_handle),
                 tauri::RunEvent::Opened { urls } => {
                     for url in urls {
@@ -1013,7 +1019,7 @@ pub fn run() {
             }
             // Cmd+Q / app-menu Quit arrive here, not as a window close.
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
-                if services::chat::research::exit_decision() == services::chat::research::ExitDecision::Ask {
+                if background_shell::exit_decision() == services::chat::research::ExitDecision::Ask {
                     api.prevent_exit();
                     emit_research_exit_requested();
                 }

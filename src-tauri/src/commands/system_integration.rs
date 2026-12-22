@@ -4,7 +4,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::commands::run_blocking;
 use crate::models::error::{AppError, Result};
-use crate::services::{background_mode, mailto_requests};
+use crate::services::{background_mode, logger, mailto_requests};
 use crate::util::{autostart, default_mail_app};
 use crate::AppState;
 
@@ -33,7 +33,11 @@ pub async fn get_system_integration(app: AppHandle, state: State<'_, AppState>) 
                 .transpose()?
                 .map(|pref| pref.as_deref() != Some("false")),
             open_at_login: autostart::is_enabled(&home, &config)?,
-            default_mail_app: default_mail_app::is_default()?,
+            // `xdg-settings` missing or refusing must not take the other switches away.
+            default_mail_app: default_mail_app::is_default().unwrap_or_else(|e| {
+                logger::log("warn", "system", format!("Could not read the default mail app: {e}"));
+                None
+            }),
         })
     })
     .await
@@ -48,6 +52,13 @@ pub async fn set_open_at_login(app: AppHandle, enabled: bool) -> Result<()> {
 #[tauri::command]
 pub async fn request_default_mail_app() -> Result<()> {
     run_blocking(default_mail_app::request).await
+}
+
+/// The UI saved its work after `app-locking`.
+#[tauri::command]
+pub async fn finish_locking() -> Result<()> {
+    crate::background_shell::finish_locking();
+    Ok(())
 }
 
 /// The `mailto:` links waiting to be opened, each handed out once.

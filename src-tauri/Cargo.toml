@@ -431,4 +431,4 @@ webkit2gtk = { version = "2.0", optional = true }
 # The tray icon a hidden EmailOps is reopened from. Windows only: macOS has the
 # Dock, and Linux would need libappindicator at run time.
 tauri = { version = "2", features = ["tray-icon"], optional = true }
-windows-sys = { version = "0.101.0", features = ["Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Registry"] }

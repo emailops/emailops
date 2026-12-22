@@ -18,9 +18,11 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@/lib/api', () => ({
   hasMainPassword: vi.fn(),
   verifyMainPassword: vi.fn(),
+  finishLocking: vi.fn(async () => {}),
 }));
 
 import * as api from '@/lib/api';
+import { onBeforeLock } from '@/lib/beforeLock';
 import { useLogStore } from '@/stores/logStore';
 import { LockGate } from './LockGate';
 
@@ -63,6 +65,21 @@ describe('LockGate', () => {
     await act(async () => events.get('app-locked')?.());
     expect(container.textContent).not.toContain('mailbox');
     expect(container.textContent).toContain('auth:lock.title');
+  });
+
+  it('saves unsaved work, covered, before letting the backend lock', async () => {
+    vi.mocked(api.hasMainPassword).mockResolvedValue(false);
+    await mount();
+    let saved: () => void = () => {};
+    const stop = onBeforeLock(() => new Promise<void>((resolve) => (saved = resolve)));
+
+    await act(async () => events.get('app-locking')?.());
+    expect(container.querySelector('[data-testid=locking-cover]')).not.toBeNull();
+    expect(api.finishLocking).not.toHaveBeenCalled();
+
+    await act(async () => saved());
+    expect(api.finishLocking).toHaveBeenCalledTimes(1);
+    stop();
   });
 
   it('asks for the password when one is set', async () => {

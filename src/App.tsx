@@ -64,6 +64,7 @@ import { i18n } from '@/i18n';
 import type { ChatToolApprovalClosedEvent, OutboxUpdated } from '@/lib/api';
 import * as api from '@/lib/api';
 import { sanitizeAvailableUpdate, type UpdateAvailablePayload } from '@/lib/appUpdate';
+import { onBeforeLock } from '@/lib/beforeLock';
 import { DEFAULT_CATEGORIES, VALID_CATEGORIES } from '@/lib/categories';
 import { deriveChatContext } from '@/lib/chatContext';
 import { type ChatToolEffectPayload, handleChatToolEffect } from '@/lib/chatToolEffects';
@@ -219,7 +220,12 @@ function App() {
   useEffect(() => {
     const flush = () => void pendingThreadActions.flushAll();
     window.addEventListener('beforeunload', flush);
-    return () => window.removeEventListener('beforeunload', flush);
+    // Locking refuses every command, so it waits for them too.
+    const stop = onBeforeLock(() => pendingThreadActions.flushAll());
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      stop();
+    };
   }, []);
 
   return (

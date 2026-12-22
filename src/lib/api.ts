@@ -2458,6 +2458,11 @@ export async function requestDefaultMailApp(): Promise<void> {
   return invoke('request_default_mail_app');
 }
 
+/** Lock the app now that unsaved work is saved (see `app-locking`). */
+export async function finishLocking(): Promise<void> {
+  return invoke('finish_locking');
+}
+
 /** The `mailto:` links waiting to be opened, each handed out once. */
 export async function takeMailtoRequests(): Promise<string[]> {
   return invoke('take_mailto_requests');

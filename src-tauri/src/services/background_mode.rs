@@ -51,6 +51,16 @@ pub fn plan_close(keep_running: bool, exit: ExitDecision) -> CloseAction {
     }
 }
 
+/// Whether quitting must first ask about running research. A locked app cannot
+/// ask: the question lives behind the lock screen, and Quit must always work.
+pub fn exit_decision(research: ExitDecision, locked: bool) -> ExitDecision {
+    if locked {
+        ExitDecision::Allow
+    } else {
+        research
+    }
+}
+
 pub fn starts_hidden(args: &[String], keep_running: bool) -> bool {
     keep_running && args.iter().skip(1).any(|arg| arg == HIDDEN_ARG)
 }
@@ -137,6 +147,13 @@ mod tests {
         assert_eq!(plan_close(true, ExitDecision::Ask), CloseAction::Hide);
         assert_eq!(plan_close(false, ExitDecision::Ask), CloseAction::AskAboutResearch);
         assert_eq!(plan_close(false, ExitDecision::Allow), CloseAction::Quit);
+    }
+
+    #[test]
+    fn quit_asks_about_research_unless_the_app_is_locked() {
+        assert_eq!(exit_decision(ExitDecision::Ask, false), ExitDecision::Ask);
+        assert_eq!(exit_decision(ExitDecision::Ask, true), ExitDecision::Allow);
+        assert_eq!(exit_decision(ExitDecision::Allow, false), ExitDecision::Allow);
     }
 
     #[test]

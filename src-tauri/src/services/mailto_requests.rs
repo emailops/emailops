@@ -62,7 +62,8 @@ pub fn leave_request(data_dir: &Path, link: Option<&str>) -> std::io::Result<()>
 }
 
 /// First copy: collect and delete the requests left since the last call.
-/// `None` asks only for the window.
+/// `None` asks only for the window. A file that cannot be deleted now is left
+/// for the next call, or it would open twice; it never holds up the others.
 pub fn take_requests(data_dir: &Path) -> std::io::Result<Vec<Option<String>>> {
     let entries = match std::fs::read_dir(request_dir(data_dir)) {
         Ok(entries) => entries,
@@ -70,15 +71,21 @@ pub fn take_requests(data_dir: &Path) -> std::io::Result<Vec<Option<String>>> {
         Err(e) => return Err(e),
     };
     let mut requests = Vec::new();
+    let mut failure = None;
     for entry in entries {
         let path = entry?.path();
         if path.extension().is_some_and(|ext| ext == "request") {
             let text = std::fs::read_to_string(&path);
-            std::fs::remove_file(&path)?;
-            requests.push(text.ok().filter(|t| is_mailto(t)));
+            match std::fs::remove_file(&path) {
+                Ok(()) => requests.push(text.ok().filter(|t| is_mailto(t))),
+                Err(e) => failure = Some(e),
+            }
         }
     }
-    Ok(requests)
+    match failure {
+        Some(e) if requests.is_empty() => Err(e),
+        _ => Ok(requests),
+    }
 }
 
 #[cfg(test)]
@@ -123,6 +130,19 @@ mod tests {
             vec![Some("mailto:ana@example.com".to_string())]
         );
         assert!(take_requests(tmp.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_request_that_cannot_be_deleted_does_not_hold_up_the_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        leave_request(tmp.path(), Some("mailto:ana@example.com")).unwrap();
+        // A folder: `remove_file` refuses it on every system.
+        std::fs::create_dir(request_dir(tmp.path()).join("0.request")).unwrap();
+        assert_eq!(
+            take_requests(tmp.path()).unwrap(),
+            vec![Some("mailto:ana@example.com".to_string())]
+        );
+        assert!(take_requests(tmp.path()).is_err());
     }
 
     #[test]

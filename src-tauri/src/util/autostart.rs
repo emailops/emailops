@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn the_registry_round_trips_a_quoted_value() {
         let key = r"HKCU\Software\EmailOpsTests\Autostart";
-        let value = run_value(Path::new(r"C:\a b\emailops.exe"));
+        let value = run_value(Path::new(r"C:\Users\Zoë Ñu\emailops.exe"));
         crate::util::registry::set(key, Some("EmailOps"), &value).unwrap();
         assert_eq!(
             crate::util::registry::get(key, "EmailOps").unwrap().as_deref(),

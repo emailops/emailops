@@ -171,8 +171,8 @@ pub fn verify_main_password(db: &Database, password: &str, now: i64) -> Result<b
 }
 
 /// Whether the user has proven, in this process, that they know the main
-/// password (unlocked the lock screen, or set/changed the password). The lock
-/// screen is only shown at start-up, so once true it stays true until quit.
+/// password (unlocked the lock screen, or set/changed the password). False at
+/// start-up and again once the window is closed to the background.
 static SESSION_UNLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const HAS_PASSWORD_UNKNOWN: u8 = 0;
@@ -188,14 +188,29 @@ pub fn mark_session_unlocked() {
     SESSION_UNLOCKED.store(true, std::sync::atomic::Ordering::Release);
 }
 
-/// Ask for the main password again, as a fresh start would. Returns false, and
-/// changes nothing, when no password is set.
-pub fn lock_session() -> bool {
-    if HAS_PASSWORD_CACHE.load(std::sync::atomic::Ordering::Acquire) != HAS_PASSWORD_YES {
-        return false;
+/// A lock was asked for and the UI is still saving its work.
+static LOCK_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Start asking for the main password again, as a fresh start would. A locked
+/// session refuses every command, so the UI first saves what it holds; then
+/// [`finish_locking`]. False, and nothing to do, when no password is set or the
+/// app is locked already.
+pub fn begin_locking() -> bool {
+    let unlocked = SESSION_UNLOCKED.load(std::sync::atomic::Ordering::Acquire);
+    let has_password = HAS_PASSWORD_CACHE.load(std::sync::atomic::Ordering::Acquire) == HAS_PASSWORD_YES;
+    let begins = has_password && unlocked;
+    LOCK_DUE.store(begins, std::sync::atomic::Ordering::Release);
+    begins
+}
+
+/// Lock now. True once per [`begin_locking`]: the UI and the time limit both
+/// call it, and the later one must not lock a session unlocked in between.
+pub fn finish_locking() -> bool {
+    let due = LOCK_DUE.swap(false, std::sync::atomic::Ordering::AcqRel);
+    if due {
+        SESSION_UNLOCKED.store(false, std::sync::atomic::Ordering::Release);
     }
-    SESSION_UNLOCKED.store(false, std::sync::atomic::Ordering::Release);
-    true
+    due
 }
 
 /// Update the in-memory main-password presence cache when a password is set or
@@ -302,7 +317,30 @@ mod lock_state_tests {
         let _guard = super::locked_session_for_testing();
         super::set_has_password_cache(true);
         super::mark_session_unlocked();
-        assert!(super::lock_session());
+        assert!(super::begin_locking());
+        assert!(!super::is_app_locked_fast(), "the UI is still saving");
+        assert!(super::finish_locking());
+        assert!(super::is_app_locked_fast());
+    }
+
+    #[test]
+    fn the_time_limit_does_not_lock_a_session_unlocked_in_between() {
+        let _guard = super::locked_session_for_testing();
+        super::set_has_password_cache(true);
+        super::mark_session_unlocked();
+        super::begin_locking();
+        super::finish_locking();
+        super::mark_session_unlocked();
+        assert!(!super::finish_locking());
+        assert!(!super::is_app_locked_fast());
+    }
+
+    #[test]
+    fn closing_an_already_locked_window_starts_nothing() {
+        let _guard = super::locked_session_for_testing();
+        super::set_has_password_cache(true);
+        assert!(!super::begin_locking());
+        assert!(!super::finish_locking());
         assert!(super::is_app_locked_fast());
     }
 
@@ -310,7 +348,8 @@ mod lock_state_tests {
     fn a_session_without_a_password_is_never_locked() {
         let _guard = super::locked_session_for_testing();
         super::set_has_password_cache(false);
-        assert!(!super::lock_session());
+        assert!(!super::begin_locking());
+        assert!(!super::finish_locking());
         assert!(!super::is_app_locked_fast());
     }
 

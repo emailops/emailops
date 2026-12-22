@@ -2,8 +2,10 @@ import { listen } from '@tauri-apps/api/event';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as api from '@/lib/api';
+import { saveBeforeLock } from '@/lib/beforeLock';
 import { errorText } from '@/lib/errors';
 import { useLogStore } from '@/stores/logStore';
+import { useOverlay } from '@/stores/overlayStore';
 import { LockScreen } from './LockScreen';
 
 /**
@@ -13,6 +15,9 @@ import { LockScreen } from './LockScreen';
 export function LockGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation(['auth', 'common']);
   const [status, setStatus] = useState<'checking' | 'locked' | 'open' | 'failed'>('checking');
+
+  const [isLocking, setIsLocking] = useState(false);
+  useOverlay(isLocking);
 
   const check = useCallback(() => {
     setStatus('checking');
@@ -27,11 +32,25 @@ export function LockGate({ children }: { children: ReactNode }) {
 
   useEffect(check, [check]);
 
-  // Closing the window to the background locks the app again.
+  // Closing the window to the background locks the app again, once unsaved work
+  // is saved. The backend locks by itself if this takes too long.
   useEffect(() => {
-    const unlisten = listen('app-locked', () => setStatus('locked'));
+    const unlisteners = [
+      listen('app-locking', () => {
+        setIsLocking(true);
+        void saveBeforeLock()
+          .then(api.finishLocking)
+          .catch((err) =>
+            useLogStore.getState().addLog('debug', 'system', `The app was already locked: ${errorText(err)}`),
+          );
+      }),
+      listen('app-locked', () => {
+        setIsLocking(false);
+        setStatus('locked');
+      }),
+    ];
     return () => {
-      void unlisten.then((stop) => stop());
+      for (const unlisten of unlisteners) void unlisten.then((stop) => stop());
     };
   }, []);
 
@@ -51,5 +70,10 @@ export function LockGate({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  return children;
+  return (
+    <>
+      {children}
+      {isLocking && <div data-testid="locking-cover" className="fixed inset-0 z-[9999] bg-gray-50" />}
+    </>
+  );
 }

@@ -21,6 +21,26 @@ pub fn stays_hidden() -> bool {
     STARTED_HIDDEN.load(Ordering::Relaxed)
 }
 
+/// How long the UI has to save its work before the app locks without waiting.
+const LOCK_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether quitting now must ask first.
+pub fn exit_decision() -> research::ExitDecision {
+    background_mode::exit_decision(research::exit_decision(), password::is_app_locked_fast())
+}
+
+/// macOS, at a hidden start: hide the application and leave its window in
+/// place, so ⌘Tab and a notification click bring it up like any hidden app.
+#[cfg(target_os = "macos")]
+pub fn wait_hidden(app: &AppHandle) {
+    let hidden = app
+        .hide()
+        .and_then(|()| app.webview_windows().values().try_for_each(|window| window.show()));
+    if let Err(e) = hidden {
+        logger::log("error", "system", format!("Could not start hidden: {e}"));
+    }
+}
+
 /// What closing the window does right now. A preference that cannot be read
 /// quits, as closing always did.
 pub fn close_action(app: &AppHandle) -> background_mode::CloseAction {
@@ -30,7 +50,7 @@ pub fn close_action(app: &AppHandle) -> background_mode::CloseAction {
             false
         })
     });
-    background_mode::plan_close(keep_running, research::exit_decision())
+    background_mode::plan_close(keep_running, exit_decision())
 }
 
 /// Hide the app. A main password is asked for again on the way back, as it was
@@ -40,8 +60,12 @@ pub fn hide(app: &AppHandle) {
         logger::log("error", "system", format!("Could not hide the window: {e}"));
         return;
     }
-    if password::lock_session() {
-        events::emit("app-locked", ());
+    if password::begin_locking() {
+        events::emit("app-locking", ());
+        std::thread::spawn(|| {
+            std::thread::sleep(LOCK_TIME_LIMIT);
+            finish_locking();
+        });
     }
     logger::log(
         "info",
@@ -58,6 +82,13 @@ pub fn hide(app: &AppHandle) {
                 format!("Could not record the background notice: {e}"),
             ),
         }
+    }
+}
+
+/// Lock the app, unless it was done already since the window was closed.
+pub fn finish_locking() {
+    if password::finish_locking() {
+        events::emit("app-locked", ());
     }
 }
 
@@ -153,7 +184,7 @@ pub fn create_tray(app: &AppHandle, language: crate::services::i18n::Language) -
             "open" => show(app),
             // The research question, if one is due, needs the window.
             "quit" => {
-                if research::exit_decision() == research::ExitDecision::Ask {
+                if exit_decision() == research::ExitDecision::Ask {
                     show(app);
                 }
                 app.exit(0);
