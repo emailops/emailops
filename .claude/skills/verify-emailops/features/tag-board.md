@@ -57,5 +57,4 @@ Plus the layers that do not need the app: the ranking score, recency decay and t
 - Custom dates must be typed as the local calendar day; `toISOString()` shifts a local midnight to the previous UTC day.
 - The ⋮ block menu only shows on hover; click it through the DOM, not through `waitForClickable`.
 - With the chat panel docked the board is a single column; density has nothing to change.
-- Priority tags do not exist in the demo DB, so those cases report n/a.
 - Classification needs the chat model only for what the rules do not decide. With AI on and the model still downloading, rules keep tagging, the mail waiting for the model is not counted as an error (one log line when classification pauses, one when it resumes), and the download's end queues classification for the enabled accounts (`services::classification::tests::without_the_chat_model_rules_still_classify_and_the_rest_waits_quietly`, `services::emails::sync::classification_after_download_tests`). The demo has its model, so the board never shows the pause.

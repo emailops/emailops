@@ -7,7 +7,7 @@ Reads .claude/skills/verify-emailops/verified.json (last verified commit) unless
 commit is given, lists the touched files per feature through features.json, and,
 when a *-full run exists, which test layers that feature has today.
 """
-import json, pathlib, subprocess, sys, collections
+import json, pathlib, re, subprocess, sys, collections
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 SKILL = REPO / ".claude/skills/verify-emailops"
@@ -21,7 +21,8 @@ staged = subprocess.run(["git", "status", "--short"], cwd=REPO, capture_output=T
 files += [l.split()[-1] for l in staged if l.strip()]
 
 def rust_module(path):
-    return path.replace("src-tauri/src/", "").replace(".rs", "").replace("/mod", "").replace("/", "::")
+    # Only a final `/mod` is dropped: `ai/model_manager` keeps its name.
+    return re.sub(r"/mod$", "", re.sub(r"\.rs$", "", path).replace("src-tauri/src/", "")).replace("/", "::")
 def feature_of(path):
     if any(path.startswith(pref) for pref in manifest.get("transversal", {}).get("paths", [])):
         return "Transversal (compartido por todas las funciones)"
