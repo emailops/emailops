@@ -1013,6 +1013,12 @@ checks = [
   { manual = 'Turning the switch off changes only what is sent from then on; nothing rewrites a message already in Sent, and the demo cannot send to show it.', covers = ["messages already sent keep their footer"] },
 ]
 
+[feat-signatures-5]
+checks = [
+  { tests = ['services::signatures::tests::inspect_reports_clean_linked_image_table_with_no_warnings', 'services::signatures::tests::inspect_collects_only_remote_img_srcs_and_not_anchor_hrefs', 'services::signatures::tests::inspect_warns_about_unresolved_cid_images_and_stripped_relative_img_src', 'services::emails::html_sanitizer::tests::diagnostics_report_stripped_tags_attributes_styles_and_unsafe_urls'], covers = ["upfront warnings for unsupported tags, styles, unsafe URLs, or unresolved cid: images"] },
+  { judge = "Check Settings -> Signatures and the compose editor schema. Can users switch between Visual and HTML views with a live Preview where remote images stay blocked until Load remote images in preview is clicked, and do linked inline images keep their own links, dimensions, and table layout?", evidence = ["file:src/components/Settings/SignaturesSettings.tsx", "file:src/components/Settings/SignaturesSettings.test.tsx", "file:src/lib/composeEditorExtensions.ts", "file:src/lib/composeEditorExtensions.test.ts"], covers = ["You can switch between Visual and HTML views to paste or edit signature markup directly, with a live Preview of the cleaned signature", "Images keep their own links, dimensions, and side-by-side table layout; remote images stay blocked in the preview until you click Load remote images in preview."] },
+]
+
 [feat-interface-3]
 checks = [
   { judge = "Open Settings → About. Does it show the running version and links to the website, the source code on GitHub and Sponsor the project ♥, and does the sponsor link point at the project's GitHub Sponsors page?", evidence = ["file:src/components/Settings/AboutSettings.tsx", "file:src/locales/en/settings.json"], covers = ["Settings → About shows the version you are running, with links to the website, the source code on GitHub and Sponsor the project ♥, which opens the project's GitHub Sponsors page."] },

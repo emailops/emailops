@@ -108,6 +108,21 @@ describe('htmlToPlainText', () => {
     expect(htmlToPlainText('see <img src="cid:x"> here')).toBe('see [image] here');
   });
 
+  it('keeps image alt text and destination for linked images (#406)', () => {
+    expect(htmlToPlainText('<a href="https://example.com/a"><img src="cid:1" alt="GitHub"></a>')).toBe(
+      '[image: GitHub] (https://example.com/a)',
+    );
+    expect(htmlToPlainText('<a href="https://example.com/b"><img src="cid:2"></a>')).toBe(
+      '[image] (https://example.com/b)',
+    );
+    expect(htmlToPlainText('<a href="https://example.com/c"><img src="cid:3" alt="Icon"> Visit</a>')).toBe(
+      '[image: Icon] Visit (https://example.com/c)',
+    );
+    expect(htmlToPlainText('<a href="https://example.com/d"></a>')).toBe('https://example.com/d');
+    expect(htmlToPlainText('<a><img src="cid:4" alt="Only"></a>')).toBe('[image: Only]');
+    expect(htmlToPlainText('see<a href="https://example.com"> foo</a>')).toBe('see foo (https://example.com)');
+  });
+
   it('flattens nested formatting cleanly', () => {
     expect(htmlToPlainText('<p>hello <strong>bold</strong> world</p>')).toBe('hello bold world');
   });

@@ -795,15 +795,43 @@ await step('Firmas', 'imagen no válida', '«Add image» con un SVG muestra el m
 });
 await step('Firmas', 'imagen aceptada y reducida', 'un PNG de 1600 px se reduce a 600 px, entra en la firma y «Save signature» la guarda como data:image/png', async () => {
   await pickSignatureImage('png'); await sleep(2500);
-  const width = await js(() => document.querySelector('[data-testid="signatures-settings"] [contenteditable="true"] img')?.naturalWidth ?? null);
+  const width = await js(() => document.querySelector('[data-testid="signatures-settings"] [contenteditable="true"] img:not(.ProseMirror-separator)')?.naturalWidth ?? null);
   if (!(await saveSignature())) { await closeSettings(); return 'FAIL: no hay botón «Save signature»'; }
   await sleep(1500);
   const row = signatureRow(); await closeSettings();
   return ok(width === 600 && /<img[^>]+src="data:image\/png;base64,/.test(row?.html || ''), `imagen de ${width} px guardada en account_signatures`, `ancho=${width}, BD=${(row?.html || '').slice(0, 120)}`);
 });
+const setSignatureHtml = (val) => js((v) => {
+  const ta = document.querySelector('[data-testid="signature-html-source"]');
+  if (!ta) return false;
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  setter?.call(ta, v);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}, val);
+await step('Firmas', 'modo HTML, vista previa e iconos enlazados', 'en modo HTML se guarda una tabla con dos iconos enlazados, se ve la vista previa y los enlaces sobreviven al abrir Compose', async () => {
+  const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const htmlSig = `<table><tbody><tr><td><a href="https://example.com/one"><img src="${dot}" width="16" height="16" alt="One"></a></td><td><a href="https://example.com/two"><img src="${dot}" width="16" height="16" alt="Two"></a></td></tr></tbody></table>`;
+  await openSignaturesTab();
+  await click('[data-testid="signature-mode-html"]'); await sleep(400);
+  if (!(await setSignatureHtml(htmlSig))) { await closeSettings(); return 'FAIL: falta el textarea HTML de firmas'; }
+  await sleep(700);
+  const hasPreview = await js(() => Boolean(document.querySelector('[data-testid="signatures-settings"] iframe[title="Signature preview"]')));
+  if (!(await saveSignature())) { await closeSettings(); return 'FAIL: no hay botón «Save signature»'; }
+  await sleep(1500);
+  await closeSettings();
+  await click('button=Compose'); await sleep(1800);
+  const hrefs = await js(() => [...document.querySelectorAll('[contenteditable="true"] [data-emailops-signature] a img:not(.ProseMirror-separator)')].map((img) => img.closest('a')?.getAttribute('href')));
+  if (await exists('button=Cancel')) { await click('button=Cancel'); await sleep(800); }
+  if (await exists('input[placeholder^="Email subject"]')) { await b.keys('Escape'); await sleep(600); }
+  return ok(hasPreview && hrefs.length === 2 && hrefs[0] === 'https://example.com/one' && hrefs[1] === 'https://example.com/two', `preview=${hasPreview}, enlaces=${hrefs.join(', ')}`, `preview=${hasPreview}, hrefs=${JSON.stringify(hrefs)}`);
+});
 await step('Firmas', 'borrar la firma', 'vaciar el editor y guardar deja la firma vacía (el estado de partida de la BD demo)', async () => {
   await openSignaturesTab();
-  await js(() => { const ed = document.querySelector('[data-testid="signatures-settings"] [contenteditable="true"]'); ed.focus(); document.execCommand('selectAll'); document.execCommand('delete'); }); await sleep(400);
+  // HTML mode clears a root <table> signature cleanly (WebKit execCommand selectAll+delete leaves the table in place).
+  await click('[data-testid="signature-mode-html"]'); await sleep(400);
+  if (!(await setSignatureHtml(''))) { await closeSettings(); return 'FAIL: falta el textarea HTML de firmas'; }
+  await sleep(400);
   await saveSignature(); await sleep(1500);
   const row = signatureRow();
   await closeSettings();

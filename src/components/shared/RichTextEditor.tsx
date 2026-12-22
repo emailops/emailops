@@ -27,13 +27,14 @@
  * reset its content when `value` changes externally (e.g. AI draft arrived).
  */
 
+import { NodeSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { type Editor, EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Select } from '@/components/shared/Select';
 import { currentPlatform } from '@/lib/api';
-import { composeEditorExtensions, styleProperty } from '@/lib/composeEditorExtensions';
+import { composeEditorExtensions, serializeDocHtml, styleProperty } from '@/lib/composeEditorExtensions';
 import { formatShortcut } from '@/lib/platform';
 
 export interface RichTextEditorProps {
@@ -68,7 +69,7 @@ export function RichTextEditor({
     content: value,
     editable: !disabled,
     onUpdate({ editor }) {
-      onChange(editor.getHTML());
+      onChange(serializeDocHtml(editor.state.doc, editor.schema));
     },
     editorProps: {
       attributes: {
@@ -107,7 +108,7 @@ export function RichTextEditor({
     if (!editor) return;
     if (value === lastExternalValue.current) return;
     lastExternalValue.current = value;
-    if (editor.getHTML() !== value) {
+    if (serializeDocHtml(editor.state.doc, editor.schema) !== value) {
       editor.commands.setContent(value, { emitUpdate: false });
     }
   }, [editor, value]);
@@ -208,6 +209,35 @@ function offered(style: string | null, property: string, options: readonly { val
   return options.some((option) => option.value === current) ? (current as string) : '';
 }
 
+/** Return the `link` mark attrs on a selected inline `image` node, if any. */
+function selectedImageLinkAttrs(editor: Editor): Record<string, unknown> | null {
+  const { selection } = editor.state;
+  if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'image') return null;
+  const linkMark = selection.node.marks.find((m) => m.type.name === 'link');
+  return linkMark ? { ...linkMark.attrs } : null;
+}
+
+/** Normalize a URL entered in the link popover; return null for disallowed or relative inputs. */
+export function normalizePopoverLinkUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return '';
+  // Reject relative paths, protocol-relative URLs, and in-document fragments
+  // (`UrlRelative::Deny` strips them on save/send).
+  if (trimmed.startsWith('/') || trimmed.startsWith('#') || trimmed.startsWith('?')) return null;
+  // Bare email address -> `mailto:` (exclude `:` and `/` so `mailto:` and
+  // `https://...@handle` URLs are never misclassified as bare addresses).
+  if (/^[^\s@:/]+@[^\s@:/]+\.[^\s@:/]+$/.test(trimmed)) return `mailto:${trimmed}`;
+  // Host with explicit port (e.g. `localhost:3000`, `example.com:8080/x`) -> not a URL scheme.
+  if (/^localhost:\d+(?:[/?#]|$)/i.test(trimmed)) return `http://${trimmed}`;
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+:\d+(?:[/?#]|$)/i.test(trimmed)) return `https://${trimmed}`;
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    return scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel' ? trimmed : null;
+  }
+  return `https://${trimmed}`;
+}
+
 interface ToolbarProps {
   editor: Editor;
   disabled: boolean;
@@ -223,6 +253,9 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
     editor,
     selector: ({ editor }) => {
       const style = (editor.getAttributes('textStyle').style as string | null) ?? null;
+      const isImageNodeSelected =
+        editor.state.selection instanceof NodeSelection && editor.state.selection.node.type.name === 'image';
+      const linkActive = isImageNodeSelected ? selectedImageLinkAttrs(editor) !== null : editor.isActive('link');
       return {
         bold: editor.isActive('bold'),
         italic: editor.isActive('italic'),
@@ -231,7 +264,7 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
         bulletList: editor.isActive('bulletList'),
         orderedList: editor.isActive('orderedList'),
         blockquote: editor.isActive('blockquote'),
-        link: editor.isActive('link'),
+        link: linkActive,
         font: offered(style, 'font-family', FONTS),
         size: offered(style, 'font-size', FONT_SIZES),
         color: offered(style, 'color', TEXT_COLORS),
@@ -242,7 +275,12 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
   // case), so the Link button toggles an inline popover instead.
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+  // When opening the link popover on an inline image `NodeSelection`, capture
+  // its exact position so focusing the URL input never collapses or bleeds the
+  // link onto adjacent icons or text.
+  const selectedImageRangeRef = useRef<{ from: number; to: number } | null>(null);
 
   // Focus the URL input when the popover opens. We avoid the `autoFocus`
   // attribute (a11y lint blocks it because it can disorient screen readers);
@@ -254,20 +292,71 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
     }
   }, [linkPopoverOpen]);
 
+  const closeLinkPopover = () => {
+    selectedImageRangeRef.current = null;
+    setLinkError(null);
+    setLinkPopoverOpen(false);
+  };
+
   const openLinkPopover = () => {
-    const prev = (editor.getAttributes('link').href as string | undefined) ?? '';
-    setLinkUrl(prev);
+    setLinkError(null);
+    const { selection } = editor.state;
+    if (selection instanceof NodeSelection && selection.node.type.name === 'image') {
+      selectedImageRangeRef.current = { from: selection.from, to: selection.to };
+      const attrs = selectedImageLinkAttrs(editor);
+      setLinkUrl(typeof attrs?.href === 'string' ? attrs.href : '');
+    } else {
+      selectedImageRangeRef.current = null;
+      const prev = (editor.getAttributes('link').href as string | undefined) ?? '';
+      setLinkUrl(prev);
+    }
     setLinkPopoverOpen(true);
   };
 
-  const applyLink = () => {
-    const url = linkUrl.trim();
+  const setOrUnsetLinkOnSelectedImage = (url: string): boolean => {
+    const range = selectedImageRangeRef.current;
+    if (!range) return false;
+    const node = editor.state.doc.nodeAt(range.from);
+    if (node?.type.name !== 'image') return false;
+    const linkType = editor.schema.marks.link;
+    if (!linkType) return false;
+    const tr = editor.state.tr;
     if (url === '') {
+      tr.removeMark(range.from, range.to, linkType);
+    } else {
+      const existing = node.marks.find((m) => m.type === linkType);
+      tr.addMark(range.from, range.to, linkType.create({ ...(existing?.attrs ?? {}), href: url }));
+    }
+    editor.view.dispatch(tr);
+    editor.view.focus();
+    return true;
+  };
+
+  const applyLink = () => {
+    const normalized = normalizePopoverLinkUrl(linkUrl);
+    if (normalized === null) {
+      setLinkError(t('compose:invalidLinkUrl'));
+      return;
+    }
+    if (setOrUnsetLinkOnSelectedImage(normalized)) {
+      closeLinkPopover();
+      return;
+    }
+    if (normalized === '') {
       editor.chain().focus().extendMarkRange('link').unsetLink().run();
     } else {
-      editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+      editor.chain().focus().extendMarkRange('link').setLink({ href: normalized }).run();
     }
-    setLinkPopoverOpen(false);
+    closeLinkPopover();
+  };
+
+  const removeLink = () => {
+    if (setOrUnsetLinkOnSelectedImage('')) {
+      closeLinkPopover();
+      return;
+    }
+    editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    closeLinkPopover();
   };
 
   // Tooltip modifier: ⌘ on macOS, Ctrl elsewhere. (The surrounding tooltip text
@@ -357,51 +446,58 @@ function Toolbar({ editor, disabled }: ToolbarProps) {
       )}
 
       {linkPopoverOpen && (
-        <div className="absolute top-full left-2 z-20 mt-1 flex items-center gap-1 rounded-lg border border-gray-200 bg-white p-1.5 shadow-lg">
-          <input
-            type="url"
-            ref={linkInputRef}
-            value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                applyLink();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                setLinkPopoverOpen(false);
-              }
-            }}
-            placeholder="https://example.com" // i18n-ignore: example URL the user replaces with their own link
-            className="w-64 rounded border border-gray-300 px-2 py-1 text-xs outline-none focus:border-primary-500"
-          />
-          <button
-            type="button"
-            onClick={applyLink}
-            className="rounded bg-primary-600 px-2 py-1 text-xs font-medium text-white hover:bg-primary-700"
-          >
-            Apply
-          </button>
-          {format.link && (
+        <div className="absolute top-full left-2 z-20 mt-1 flex flex-col gap-1 rounded-lg border border-gray-200 bg-white p-1.5 shadow-lg">
+          <div className="flex items-center gap-1">
+            <input
+              type="url"
+              ref={linkInputRef}
+              value={linkUrl}
+              onChange={(e) => {
+                setLinkUrl(e.target.value);
+                if (linkError) setLinkError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  applyLink();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  closeLinkPopover();
+                }
+              }}
+              placeholder="https://example.com" // i18n-ignore: example URL the user replaces with their own link
+              className="w-64 rounded border border-gray-300 px-2 py-1 text-xs outline-none focus:border-primary-500"
+            />
             <button
               type="button"
-              onClick={() => {
-                editor.chain().focus().extendMarkRange('link').unsetLink().run();
-                setLinkPopoverOpen(false);
-              }}
-              className="rounded border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100"
+              onClick={applyLink}
+              className="rounded bg-primary-600 px-2 py-1 text-xs font-medium text-white hover:bg-primary-700"
             >
-              Remove
+              Apply
             </button>
+            {format.link && (
+              <button
+                type="button"
+                onClick={removeLink}
+                className="rounded border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100"
+              >
+                Remove
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={closeLinkPopover}
+              className="rounded px-1.5 py-1 text-xs text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+              title={t('common:actions.close')}
+            >
+              ×
+            </button>
+          </div>
+          {linkError && (
+            <p role="alert" className="text-xs text-red-600 px-0.5">
+              {linkError}
+            </p>
           )}
-          <button
-            type="button"
-            onClick={() => setLinkPopoverOpen(false)}
-            className="rounded px-1.5 py-1 text-xs text-gray-400 hover:bg-gray-100 hover:text-gray-700"
-            title={t('common:actions.close')}
-          >
-            ×
-          </button>
         </div>
       )}
     </div>
@@ -429,8 +525,13 @@ function splitFiles(files: FileList | null | undefined): { images: File[]; other
 function insertImages(view: EditorView, images: File[]) {
   for (const file of images) {
     void readFileAsDataUrl(file).then((dataUrl) => {
+      if (view.isDestroyed) return;
+      // Do not inherit marks (such as a surrounding Link mark) onto a pasted/dropped image.
       view.dispatch(
-        view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({ src: dataUrl, alt: file.name })),
+        view.state.tr.replaceSelectionWith(
+          view.state.schema.nodes.image.create({ src: dataUrl, alt: file.name }),
+          false,
+        ),
       );
     });
   }
