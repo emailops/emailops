@@ -6,6 +6,7 @@ import { RichTextEditor } from '@/components/shared/RichTextEditor';
 import { Select } from '@/components/shared/Select';
 import * as api from '@/lib/api';
 import { normalizeComposeHtml } from '@/lib/composeEditorExtensions';
+import { planEmailScheme } from '@/lib/emailScheme';
 import { errorText } from '@/lib/errors';
 import {
   browserSignatureImageDeps,
@@ -25,6 +26,7 @@ import {
 } from '@/lib/signaturePreview';
 import { useLogStore } from '@/stores/logStore';
 import { useSignatureStore } from '@/stores/signatureStore';
+import { useThemeStore } from '@/stores/themeStore';
 import type { Account, AccountSignature, SignatureImageIssue, SignatureInput, SignatureInspection } from '@/types';
 import { SentFooterSetting } from './SentFooterSetting';
 
@@ -105,6 +107,7 @@ function hasSanitizerRemovals(inspection: SignatureInspection): boolean {
  */
 export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
   const { t } = useTranslation(['settings']);
+  const appScheme = useThemeStore((s) => s.scheme);
   const addLog = useLogStore((s) => s.addLog);
   const load = useSignatureStore((s) => s.load);
   const save = useSignatureStore((s) => s.save);
@@ -252,6 +255,12 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
       currentInspection ? detectComposerNormalization(currentInspection.sanitizedHtml, normalizedPreviewHtml) : false,
     [currentInspection, normalizedPreviewHtml],
   );
+
+  const visualSignatureScheme: 'light' | 'dark' | 'dark-invert' = useMemo(() => {
+    if (appScheme === 'light') return 'light';
+    if (!/style\s*=|bgcolor\s*=|<table\b|<font\b/i.test(visualSeedHtml)) return 'dark';
+    return planEmailScheme(visualSeedHtml, 'dark').invert ? 'dark-invert' : 'dark';
+  }, [appScheme, visualSeedHtml]);
 
   const frameHtml = useMemo(() => {
     const sized = honorHeightOnlyPreviewImages(normalizedPreviewHtml);
@@ -596,7 +605,11 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
           </div>
 
           {mode === 'visual' ? (
-            <div className="bg-white rounded border border-gray-300 text-gray-900 overflow-hidden">
+            <div
+              className="bg-white rounded border border-gray-300 text-gray-900 overflow-hidden"
+              data-signature-scheme={visualSignatureScheme}
+              data-testid="signature-visual-container"
+            >
               <RichTextEditor
                 key={accountId}
                 value={visualSeedHtml}
@@ -652,7 +665,10 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
                   </p>
                 )}
 
-                <div className="rounded border border-gray-200 bg-white p-3 max-h-72 overflow-y-auto">
+                <div
+                  className="rounded border border-gray-200 bg-white p-3 max-h-72 overflow-y-auto"
+                  data-signature-scheme={appScheme === 'light' ? 'light' : 'dark'}
+                >
                   {frameHtml.trim() ? (
                     <EmailHtmlFrame
                       html={frameHtml}

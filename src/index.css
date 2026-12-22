@@ -1718,31 +1718,47 @@ body {
   color: oklch(58% 0.027 262);
 }
 
-/* Styled HTML signatures are authored for a light email page, so on the dark
- * theme we adapt them the same way `EmailHtmlFrame` adapts light messages:
- * keep the dark canvas and apply hue-preserving luminance inversion, undone on
- * images and remote-image placeholders. Plain-text signatures stay untouched. */
+/* Styled HTML signatures are adapted via `planEmailScheme` — identical to
+ * `EmailHtmlFrame`. Inside the always-dark Settings `.theme-chrome` dialog,
+ * light-theme editing gets a light email canvas (`data-signature-scheme="light"`),
+ * while dark-theme editing keeps the dark canvas and inverts only light designs
+ * (`data-signature-scheme="dark-invert"` / `data-signature-dark="invert"`), leaving
+ * already-dark and plain-text signatures untouched. */
 .ProseMirror td[bgcolor],
 .ProseMirror td[style*="background-color"],
 .ProseMirror [data-emailops-signature] td,
 .ProseMirror [data-emailops-signature] th {
   outline: none;
 }
-.dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table),
-.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) {
+[data-signature-scheme="light"] .signature-visual-editor,
+[data-signature-scheme="light"]:not(:has(.signature-visual-editor)) {
+  background-color: #ffffff;
+  color: #1f2937;
+}
+[data-signature-scheme="light"] .signature-visual-editor a {
+  color: #0284c7;
+}
+[data-signature-scheme="light"] .signature-visual-editor [data-remote-image-placeholder] {
+  background-color: #f9fafb;
+  border-color: #d1d5db;
+  color: #6b7280;
+}
+[data-signature-scheme="light"] .signature-visual-editor p.is-editor-empty:first-child::before,
+[data-signature-scheme="light"] .signature-visual-editor[data-placeholder]:empty::before {
+  color: #9ca3af;
+}
+[data-signature-scheme="dark-invert"] .signature-visual-editor,
+.dark .ProseMirror [data-emailops-signature][data-signature-dark="invert"] {
   color: #1f2937;
   filter: invert(1) hue-rotate(180deg);
 }
-.dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table) a,
-.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) a {
+[data-signature-scheme="dark-invert"] .signature-visual-editor a,
+.dark .ProseMirror [data-emailops-signature][data-signature-dark="invert"] a {
   color: #2563eb;
 }
-.dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table) img,
-.dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table) [data-remote-image-placeholder],
-.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) img,
-.dark
-  .ProseMirror
-  [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table)
-  [data-remote-image-placeholder] {
+[data-signature-scheme="dark-invert"] .signature-visual-editor img,
+[data-signature-scheme="dark-invert"] .signature-visual-editor [data-remote-image-placeholder],
+.dark .ProseMirror [data-emailops-signature][data-signature-dark="invert"] img,
+.dark .ProseMirror [data-emailops-signature][data-signature-dark="invert"] [data-remote-image-placeholder] {
   filter: invert(1) hue-rotate(180deg);
 }

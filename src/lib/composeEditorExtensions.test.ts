@@ -840,13 +840,14 @@ describe('composeEditorExtensions — linked images and HTML signatures (#405, #
       '<span style="color: rgb(95, 87, 79)"> · </span>' +
       '<a href="mailto:alex@acme.example" style="color: rgb(95, 87, 79); text-decoration: none">alex@acme.example</a></div>' +
       '</td><!--EndFragment-->';
-    const pasteEvent = new Event('paste') as ClipboardEvent;
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
     Object.defineProperty(pasteEvent, 'clipboardData', {
       value: {
         getData: (type: string) => (type === 'text/html' ? orphanCells : ''),
+        files: [],
       },
     });
-    editor.view.pasteHTML(orphanCells, pasteEvent);
+    editor.view.dom.dispatchEvent(pasteEvent);
     const root = parse(editor.getHTML());
 
     // 3-column table layout survived intact instead of flattening into vertical paragraphs.
@@ -869,6 +870,98 @@ describe('composeEditorExtensions — linked images and HTML signatures (#405, #
     // Plain brand text "Acme.ai" was NOT turned into an unwanted hyperlink.
     expect(links.some((a) => a.textContent?.includes('Acme.ai'))).toBe(false);
     editor.destroy();
+  });
+
+  it('keeps plain-text URL/email auto-linking and links unlinked https:// URLs in HTML pastes (C1)', () => {
+    const pasteWithData = (data: { text?: string; html?: string }) => {
+      const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+      const ev = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(ev, 'clipboardData', {
+        value: {
+          getData: (type: string) => {
+            if (type === 'text/html') return data.html ?? '';
+            if (type === 'text/plain') return data.text ?? '';
+            return '';
+          },
+          files: [],
+        },
+      });
+      editor.view.dom.dispatchEvent(ev);
+      const html = editor.getHTML();
+      editor.destroy();
+      return parse(html);
+    };
+
+    // Plain text: bare domain, explicit URL + email, mixed brand + explicit URL all link.
+    const bare = pasteWithData({ text: 'example.com' });
+    expect(bare.querySelectorAll('a')).toHaveLength(1);
+
+    const urlAndEmail = pasteWithData({ text: 'https://example.com/a and ana@example.com' });
+    expect(Array.from(urlAndEmail.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+      'https://example.com/a',
+      'mailto:ana@example.com',
+    ]);
+
+    const mixed = pasteWithData({ text: 'See Acme.ai at https://example.com/a' });
+    expect(mixed.querySelectorAll('a')).toHaveLength(2);
+
+    // HTML paste: unlinked explicit https:// URL still links, while styled <a> keeps its style.
+    const htmlWithRawUrl = pasteWithData({
+      html: '<p><a href="https://example.com/styled" style="color: rgb(31, 32, 33); text-decoration: none">https://example.com/styled</a> and https://example.com/raw</p>',
+    });
+    const htmlLinks = Array.from(htmlWithRawUrl.querySelectorAll('a'));
+    expect(htmlLinks.map((a) => a.getAttribute('href'))).toEqual([
+      'https://example.com/styled',
+      'https://example.com/raw',
+    ]);
+    expect(htmlLinks[0].getAttribute('style')).toContain('text-decoration: none');
+  });
+
+  it('preserves Windows CF_HTML orphan table cells wrapped in <html><body><!--StartFragment--> (C5)', () => {
+    const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+    const cfHtml = '<html><body><!--StartFragment--><td>A</td><td>B</td><!--EndFragment--></body></html>';
+    const ev = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(ev, 'clipboardData', {
+      value: {
+        getData: (type: string) => (type === 'text/html' ? cfHtml : ''),
+        files: [],
+      },
+    });
+    editor.view.dom.dispatchEvent(ev);
+    const cells = parse(editor.getHTML()).querySelectorAll('table tr > td');
+    expect(cells).toHaveLength(2);
+    expect(cells[0].textContent).toBe('A');
+    expect(cells[1].textContent).toBe('B');
+    editor.destroy();
+  });
+
+  it('sets data-signature-dark on live compose signatures using planEmailScheme without polluting serialized HTML (C4)', () => {
+    const inspectDarkAttr = (signatureInnerHtml: string) => {
+      const mount = document.createElement('div');
+      const editor = new Editor({
+        element: mount,
+        extensions: composeEditorExtensions,
+        content: `<p>Hi</p><div data-emailops-signature="">${signatureInnerHtml}</div>`,
+      });
+      const attr = mount.querySelector('[data-emailops-signature]')?.getAttribute('data-signature-dark') ?? null;
+      const serialized = editor.getHTML();
+      editor.destroy();
+      return { attr, serialized };
+    };
+
+    const plain = inspectDarkAttr('<p>Ana Lopez</p>');
+    expect(plain.attr).toBeNull();
+    expect(plain.serialized).not.toContain('data-signature-dark');
+
+    const lightDesigned = inspectDarkAttr('<p style="color: rgb(31, 32, 33)">Alex Rivera</p>');
+    expect(lightDesigned.attr).toBe('invert');
+    expect(lightDesigned.serialized).not.toContain('data-signature-dark');
+
+    const alreadyDark = inspectDarkAttr(
+      '<table><tbody><tr><td bgcolor="#111827" style="background-color: #111827; color: #ffffff"><p style="color: #ffffff">Alex</p></td></tr></tbody></table>',
+    );
+    expect(alreadyDark.attr).toBe('native');
+    expect(alreadyDark.serialized).not.toContain('data-signature-dark');
   });
 
   it('normalizes HTML headlessly over an inert document without creating <img> on window.document', () => {

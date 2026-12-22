@@ -22,20 +22,34 @@ const PAGE_LUMINANCE = 1;
 /**
  * Parse a clipboard HTML fragment without letting the HTML5 parser discard
  * leading table-internal elements (`<td>`, `<tr>`, `<tbody>`, etc.) that
- * WebKit/Blink place on the clipboard when a user drags a selection inside a
- * rendered table.
+ * WebKit/Blink/Windows CF_HTML place on the clipboard when a user drags a
+ * selection inside a rendered table.
  */
 export function parsePastedHtmlFragment(html: string): Document {
-  const leading = html.replace(
+  // Windows CF_HTML and some browsers wrap fragments in `<html><body>...</body></html>`;
+  // unwrap that outer shell first so leading `<td>`/`<tr>`/`<tbody>` tags are detected.
+  let inner = html;
+  const bodyOpen = /<body\b[^>]*>/i.exec(inner);
+  if (bodyOpen) {
+    const start = bodyOpen.index + bodyOpen[0].length;
+    const bodyClose = inner.toLowerCase().lastIndexOf('</body>');
+    inner = bodyClose > start ? inner.slice(start, bodyClose) : inner.slice(start);
+  } else {
+    inner = inner
+      .replace(/^\s*(?:<!doctype\b[^>]*>\s*)?(?:<html\b[^>]*>\s*)?(?:<head\b[^>]*>[\s\S]*?<\/head>\s*)?/i, '')
+      .replace(/\s*<\/html>\s*$/i, '');
+  }
+
+  const leading = inner.replace(
     /^(?:\s|<!--[\s\S]*?-->|<meta\b[^>]*>|<link\b[^>]*>|<style\b[\s\S]*?<\/style>|<span\b[^>]*class=["']?Apple-interchange-newline["']?[^>]*><\/span>|<br\b[^>]*class=["']?Apple-interchange-newline["']?[^>]*>)+/i,
     '',
   );
   const firstTag = /^<([a-z0-9]+)/i.exec(leading)?.[1]?.toLowerCase() ?? '';
-  let wrapped = `<body>${html}</body>`;
+  let wrapped = `<body>${inner}</body>`;
   if (firstTag === 'td' || firstTag === 'th') {
-    wrapped = `<body><table><tbody><tr>${html}</tr></tbody></table></body>`;
+    wrapped = `<body><table><tbody><tr>${inner}</tr></tbody></table></body>`;
   } else if (firstTag === 'tr') {
-    wrapped = `<body><table><tbody>${html}</tbody></table></body>`;
+    wrapped = `<body><table><tbody>${inner}</tbody></table></body>`;
   } else if (
     firstTag === 'tbody' ||
     firstTag === 'thead' ||
@@ -43,7 +57,7 @@ export function parsePastedHtmlFragment(html: string): Document {
     firstTag === 'colgroup' ||
     firstTag === 'caption'
   ) {
-    wrapped = `<body><table>${html}</table></body>`;
+    wrapped = `<body><table>${inner}</table></body>`;
   }
   return new DOMParser().parseFromString(wrapped, 'text/html');
 }

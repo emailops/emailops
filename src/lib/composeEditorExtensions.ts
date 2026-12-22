@@ -36,6 +36,7 @@ import {
   PasteRule,
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import { planEmailScheme } from './emailScheme';
 import { dropUnreadableColors, parsePastedHtmlFragment } from './pastedColors';
 
 /**
@@ -306,6 +307,46 @@ const Center = Node.create({
  * an AI draft replaces the text. Ranked above the paragraph rule, which would
  * otherwise read a text-only `<div>` as a plain paragraph.
  */
+/**
+ * Syncs `data-signature-dark` on live `[data-emailops-signature]` DOM wrappers
+ * using `planEmailScheme(..., 'dark')` so Compose's dark theme adapts styled
+ * HTML signatures identically to `EmailHtmlFrame` (inverting light designs,
+ * leaving already-dark and plain-text signatures alone) without writing any
+ * attribute into the ProseMirror document or serialized email HTML.
+ */
+function syncComposeSignatureDarkScheme(root: HTMLElement): void {
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-emailops-signature]'))) {
+    const hasStyledContent = Boolean(el.querySelector('[style*="color"], [bgcolor], font[color], table'));
+    if (!hasStyledContent) {
+      el.removeAttribute('data-signature-dark');
+      continue;
+    }
+    const mode = planEmailScheme(el.innerHTML, 'dark').invert ? 'invert' : 'native';
+    if (el.getAttribute('data-signature-dark') !== mode) {
+      el.setAttribute('data-signature-dark', mode);
+    }
+  }
+}
+
+const SignatureDarkScheme = Extension.create({
+  name: 'signatureDarkScheme',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('signatureDarkScheme'),
+        view(editorView) {
+          syncComposeSignatureDarkScheme(editorView.dom);
+          return {
+            update(view) {
+              syncComposeSignatureDarkScheme(view.dom);
+            },
+          };
+        },
+      }),
+    ];
+  },
+});
+
 const Signature = Node.create({
   name: 'signature',
   group: 'block',
@@ -825,18 +866,30 @@ export const composeEditorExtensions: Extensions = [
     addPasteRules() {
       const rules = this.parent?.() ?? [];
       const linkType = this.type;
-      return rules.map(
-        (rule) =>
-          new PasteRule({
-            find: rule.find,
-            handler(props) {
-              if (props.pasteEvent?.clipboardData?.getData('text/html')) return null;
-              if (props.state.doc.rangeHasMark(props.range.from, props.range.to, linkType)) return null;
-              if (!/^(?:https?:\/\/|mailto:)/i.test((props.match[0] ?? '').trim())) return null;
-              return rule.handler(props);
-            },
-          }),
-      );
+      return rules.map((rule) => {
+        const origFind = rule.find;
+        return new PasteRule({
+          find:
+            typeof origFind === 'function'
+              ? (text, event) => {
+                  const matches = origFind(text, event);
+                  if (!matches) return matches;
+                  const isHtmlPaste = Boolean(event?.clipboardData?.getData('text/html'));
+                  if (!isHtmlPaste) return matches;
+                  // On HTML pastes, link explicit unlinked schemes (https://, http://, mailto:)
+                  // without turning plain brand names like "Acme.ai" into links.
+                  return matches.filter((m) => /^(?:https?:\/\/|mailto:)/i.test(m.text.trim()));
+                }
+              : origFind,
+          handler(props) {
+            // Skip individual ranges that already carry a styled `<a>` mark without
+            // returning `null` (which Tiptap's PasteRule runner treats as aborting the
+            // entire paste rule for all other matches in the same paste).
+            if (props.state.doc.rangeHasMark(props.range.from, props.range.to, linkType)) return;
+            return rule.handler(props);
+          },
+        });
+      });
     },
     addProseMirrorPlugins() {
       const plugins = this.parent?.() ?? [];
@@ -975,6 +1028,7 @@ export const composeEditorExtensions: Extensions = [
   inlineTagMark('small', 'small'),
   Center,
   Signature,
+  SignatureDarkScheme,
   PreservedAttributes,
 ];
 

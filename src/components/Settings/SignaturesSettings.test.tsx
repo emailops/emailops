@@ -53,6 +53,7 @@ import { initI18n } from '@/i18n';
 import * as api from '@/lib/api';
 import { useLogStore } from '@/stores/logStore';
 import { useSignatureStore } from '@/stores/signatureStore';
+import { useThemeStore } from '@/stores/themeStore';
 import type { Account, AccountSignature, SignatureInspection } from '@/types';
 import { SignaturesSettings } from './SignaturesSettings';
 
@@ -479,5 +480,52 @@ describe('SignaturesSettings — HTML source mode, preview and feedback (#405)',
     });
     await selectAccount(imap.email);
     expect(container.querySelector('[data-testid="signature-other-unsaved"]')).toBeNull();
+
+    // Edit IMAP, switch to Gmail, switch back to IMAP and Discard — banner and edits clear.
+    await editHtmlSource('<p>IMAP unsaved edit</p>');
+    await selectAccount(gmail.email);
+    expect(container.querySelector('[data-testid="signature-other-unsaved"]')?.textContent).toContain(imap.email);
+    await selectAccount(imap.email);
+    expect(htmlSource()?.value).toBe('<p>IMAP unsaved edit</p>');
+    await act(async () => {
+      button('Discard changes')?.click();
+      await Promise.resolve();
+    });
+    expect(htmlSource()?.value).toBe('<p>IMAP saved</p>');
+    await selectAccount(gmail.email);
+    expect(container.querySelector('[data-testid="signature-other-unsaved"]')).toBeNull();
+  });
+
+  it('sets data-signature-scheme consistently for light theme, dark light-ink signatures, and already-dark signatures (C2, C4)', async () => {
+    const prevScheme = useThemeStore.getState().scheme;
+    try {
+      // Light theme: Visual editor uses light email paper (overriding Settings' dark theme-chrome).
+      useThemeStore.setState({ scheme: 'light' });
+      vi.mocked(api.getAccountSignature).mockResolvedValue(
+        stored(gmail.id, '<p style="color: rgb(31, 32, 33)">Alex Rivera</p>'),
+      );
+      await render([gmail]);
+      expect(
+        container.querySelector('[data-testid="signature-visual-container"]')?.getAttribute('data-signature-scheme'),
+      ).toBe('light');
+
+      // Dark theme + light-ink signature: inverts like EmailHtmlFrame.
+      await act(async () => {
+        useThemeStore.setState({ scheme: 'dark' });
+      });
+      expect(
+        container.querySelector('[data-testid="signature-visual-container"]')?.getAttribute('data-signature-scheme'),
+      ).toBe('dark-invert');
+
+      // Dark theme + already-dark signature: stays dark without inversion, matching EmailHtmlFrame.
+      await edit(
+        '<table bgcolor="#111827"><tbody><tr><td style="background-color:#111827;color:#ffffff">Alex</td></tr></tbody></table>',
+      );
+      expect(
+        container.querySelector('[data-testid="signature-visual-container"]')?.getAttribute('data-signature-scheme'),
+      ).toBe('dark');
+    } finally {
+      useThemeStore.setState({ scheme: prevScheme });
+    }
   });
 });
