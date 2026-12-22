@@ -968,7 +968,7 @@ checks = [
 checks = [
   { app = true },
   { tests = ['services::outbox::tests::undo_send_waits_one_of_the_offered_delays', 'services::outbox::tests::undo_wins_before_the_pass_and_loses_after_it_claimed_the_row', 'db::outbox::tests::cancel_returns_the_message_once_and_loses_to_a_claim'], covers = ["After you press Send, the message waits for a few seconds with an Undo notice; Undo takes it back and reopens it for editing."] },
-  { manual = 'Sending needs the app running (the dispatcher is a loop in the app); the demo cannot send, and the case does not compose mail on the shared demo DB. make verify (Envío/enviar y deshacer) drives Send + Undo end to end.', covers = ["EmailOps has to stay open until the message has gone."] },
+  { manual = 'Sending needs the app running (the dispatcher is a loop in the app); the demo cannot send, and the case does not compose mail on the shared demo DB. make verify (Envío/enviar y deshacer) drives Send + Undo end to end.', covers = ["EmailOps has to keep running until the message has gone."] },
 ]
 
 [feat-send-2]
@@ -1011,6 +1011,12 @@ checks = [
   { app = true },
   { tests = ['services::outbox::tests::the_app_footer_follows_the_switch_at_delivery_time', 'sync::mime_builder::tests::without_footer_suppresses_the_footer'], covers = ["decides whether the messages you send end with that line"] },
   { manual = 'Turning the switch off changes only what is sent from then on; nothing rewrites a message already in Sent, and the demo cannot send to show it.', covers = ["messages already sent keep their footer"] },
+]
+
+[feat-signatures-5]
+checks = [
+  { tests = ['services::signatures::tests::inspect_reports_clean_linked_image_table_with_no_warnings', 'services::signatures::tests::inspect_collects_only_remote_img_srcs_and_not_anchor_hrefs', 'services::signatures::tests::inspect_warns_about_unresolved_cid_images_and_stripped_relative_img_src', 'services::emails::html_sanitizer::tests::diagnostics_report_stripped_tags_attributes_styles_and_unsafe_urls'], covers = ["upfront warnings for unsupported tags, styles, unsafe URLs, or unresolved cid: images"] },
+  { judge = "Check Settings -> Signatures and the compose editor schema. Can users switch between Visual and HTML views with a live Preview where remote images stay blocked until Load remote images in preview is clicked, and do linked inline images keep their own links, dimensions, and table layout?", evidence = ["file:src/components/Settings/SignaturesSettings.tsx", "file:src/components/Settings/SignaturesSettings.test.tsx", "file:src/lib/composeEditorExtensions.ts", "file:src/lib/composeEditorExtensions.test.ts"], covers = ["You can switch between Visual and HTML views to paste or edit signature markup directly, with a live Preview of the cleaned signature", "Images keep their own links, dimensions, and side-by-side table layout; remote images stay blocked in the preview until you click Load remote images in preview."] },
 ]
 
 [feat-interface-3]
@@ -1096,6 +1102,29 @@ checks = [
   { app = true },
   { tests = ['services::mail_notifications::tests::hidden_mode_reveals_only_the_account'], covers = ["or Hide content, which shows only the account"] },
   { tests = ['services::mail_notifications::tests::a_locked_app_hides_content_whatever_the_setting', 'services::mail_notifications::tests::a_new_unread_inbox_message_notifies_with_sender_and_subject'], covers = ["The message text is never shown, and while the app is locked with the main password neither are the sender and subject."] },
+]
+
+[feat-system-1]
+checks = [
+  { tests = ['services::background_mode::tests::stays_running_unless_turned_off_unsupported_or_not_set_up', 'services::background_mode::tests::a_hidden_window_never_interrupts_research_but_quitting_asks', 'services::background_mode::tests::the_notice_is_due_once'], covers = ["On macOS and Windows, closing the window leaves EmailOps running, so new mail, notifications and scheduled messages keep working; the first time, a notification says so.", "On Linux, closing the window quits EmailOps."] },
+  { manual = 'The Dock icon, the app menu and the Windows tray icon are native UI the docs check cannot drive.', covers = ["Click the Dock icon, or the tray icon on Windows, to bring the window back.", "To quit, use Quit in the app menu on macOS or Quit EmailOps in the tray icon's menu.", "Settings → System → Keep running when the window is closed turns this off."] },
+]
+
+[feat-system-2]
+checks = [
+  { tests = ['services::password::lock_state_tests::locking_the_session_asks_for_the_password_again', 'services::password::lock_state_tests::the_time_limit_does_not_lock_a_session_unlocked_in_between'], covers = ["If you set a main password, EmailOps asks for it again after you close the window."] },
+  { manual = 'The meeting reminder loop skips its pass while is_app_locked (services/sync_scheduler.rs); no test drives the loop.', covers = ["While it is locked, meeting reminders wait."] },
+]
+
+[feat-system-3]
+checks = [
+  { tests = ['util::autostart::tests::turning_the_entry_file_on_and_off_leaves_nothing_behind', 'util::autostart::tests::launch_agent_runs_the_app_hidden_at_login', 'services::background_mode::tests::starts_hidden_only_when_asked_and_able_to_stay_in_the_background'], covers = ["Open EmailOps when you sign in to your computer is off until you turn it on.", "EmailOps then starts in the background on macOS and Windows, and with its window on Linux."] },
+]
+
+[feat-system-4]
+checks = [
+  { tests = ['services::mailto_requests::tests::finds_the_link_among_the_launch_arguments', 'services::mailto_requests::tests::a_second_launch_reaches_the_first_once', 'util::default_mail_app::tests::windows_registration_never_touches_the_shared_mailto_class'] },
+  { manual = 'Changing the default mail app of the machine that runs the check is not acceptable. What a link fills in is src/hooks/useMailtoRequests.test.tsx and src/lib/emailFormatting.test.ts (vitest).' },
 ]
 
 # ── ai-features.md ────────────────────────────────────────────────────

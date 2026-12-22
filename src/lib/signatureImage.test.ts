@@ -8,6 +8,7 @@ import {
   prepareSignatureImage,
   type SignatureImageDeps,
   signatureImageHtml,
+  signatureInlineImageHtml,
 } from './signatureImage';
 
 describe('planSignatureImage', () => {
@@ -74,6 +75,8 @@ describe('prepareSignatureImage', () => {
     expect(await prepareSignatureImage(file('image/png', 1000), deps())).toEqual({
       ok: true,
       dataUrl: 'data:image/png;base64,AAAA',
+      width: 300,
+      height: 100,
     });
   });
 
@@ -90,7 +93,7 @@ describe('prepareSignatureImage', () => {
       }),
     );
     expect(calls).toEqual([[600, 150, 'image/jpeg']]);
-    expect(out).toEqual({ ok: true, dataUrl: 'data:image/jpeg;base64,CCCC' });
+    expect(out).toEqual({ ok: true, dataUrl: 'data:image/jpeg;base64,CCCC', width: 600, height: 150 });
   });
 
   it('refuses an SVG without reading it', async () => {
@@ -134,6 +137,12 @@ describe('signatureImageHtml', () => {
   it('escapes the file name used as the alt text', () => {
     expect(signatureImageHtml('data:image/png;base64,AA==', 'a"b<c>.png')).toBe(
       '<p><img src="data:image/png;base64,AA==" alt="a&quot;b&lt;c&gt;.png"></p>',
+    );
+  });
+
+  it('renders inline image markup with explicit dimensions when provided', () => {
+    expect(signatureInlineImageHtml('data:image/png;base64,AA==', 'icon.png', { width: 24, height: 24 })).toBe(
+      '<img src="data:image/png;base64,AA==" alt="icon.png" width="24" height="24">',
     );
   });
 });

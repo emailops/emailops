@@ -375,7 +375,7 @@ fn last_summary_key(account_id: &str) -> String {
     format!("{LAST_SUMMARY_PREFIX}{account_id}")
 }
 
-fn ui_language(db: &Database) -> Language {
+pub(crate) fn ui_language(db: &Database) -> Language {
     match crate::services::i18n::resolve_ui_language(db) {
         Ok(language) => language.unwrap_or(Language::En),
         Err(e) => {

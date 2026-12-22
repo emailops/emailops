@@ -69,7 +69,9 @@ export interface SignatureImageDeps {
   resize: (dataUrl: string, width: number, height: number, type: 'image/png' | 'image/jpeg') => Promise<string>;
 }
 
-export type PreparedSignatureImage = { ok: true; dataUrl: string } | { ok: false; code: SignatureImageError };
+export type PreparedSignatureImage =
+  | { ok: true; dataUrl: string; width: number; height: number }
+  | { ok: false; code: SignatureImageError };
 
 /** Turn a picked file into the data URL to insert, or the reason it cannot be. */
 export async function prepareSignatureImage(file: File, deps: SignatureImageDeps): Promise<PreparedSignatureImage> {
@@ -86,15 +88,19 @@ export async function prepareSignatureImage(file: File, deps: SignatureImageDeps
   }
   const plan = planSignatureImage({ type: file.type, bytes: file.size, ...size });
   if (plan.action === 'reject') return { ok: false, code: plan.code };
+  let finalWidth = size.width;
+  let finalHeight = size.height;
   if (plan.action === 'downscale') {
     try {
       dataUrl = await deps.resize(dataUrl, plan.width, plan.height, plan.outputType);
+      finalWidth = plan.width;
+      finalHeight = plan.height;
     } catch {
       return { ok: false, code: 'unreadable' };
     }
   }
   const tooLarge = checkEncodedSignatureImage(dataUrlBytes(dataUrl));
-  return tooLarge ? { ok: false, code: tooLarge } : { ok: true, dataUrl };
+  return tooLarge ? { ok: false, code: tooLarge } : { ok: true, dataUrl, width: finalWidth, height: finalHeight };
 }
 
 /** The real browser dependencies (FileReader, Image, canvas). */
@@ -141,7 +147,24 @@ export const browserSignatureImageDeps: SignatureImageDeps = {
 const escapeAttribute = (value: string) =>
   value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/** Pure: an inline `<img>` tag (with optional explicit dimensions) for HTML source insertion. */
+export function signatureInlineImageHtml(
+  dataUrl: string,
+  alt: string,
+  dimensions?: { width: number; height: number },
+): string {
+  const sizeAttrs =
+    dimensions && dimensions.width > 0 && dimensions.height > 0
+      ? ` width="${Math.round(dimensions.width)}" height="${Math.round(dimensions.height)}"`
+      : '';
+  return `<img src="${escapeAttribute(dataUrl)}" alt="${escapeAttribute(alt)}"${sizeAttrs}>`;
+}
+
 /** Pure: the paragraph appended to the signature for an added image. */
-export function signatureImageHtml(dataUrl: string, alt: string): string {
-  return `<p><img src="${escapeAttribute(dataUrl)}" alt="${escapeAttribute(alt)}"></p>`;
+export function signatureImageHtml(
+  dataUrl: string,
+  alt: string,
+  dimensions?: { width: number; height: number },
+): string {
+  return `<p>${signatureInlineImageHtml(dataUrl, alt, dimensions)}</p>`;
 }

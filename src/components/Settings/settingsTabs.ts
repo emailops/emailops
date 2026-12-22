@@ -3,6 +3,7 @@
 
 export type SettingsTab =
   | 'appearance'
+  | 'system'
   | 'signatures'
   | 'notifications'
   | 'calendar'
@@ -33,6 +34,7 @@ export type TabSpec = { id: SettingsTab; experimental?: boolean; needsAi?: boole
 // the dialog.
 export const ALL_TABS: TabSpec[] = [
   { id: 'appearance' },
+  { id: 'system' },
   { id: 'signatures' },
   { id: 'notifications' },
   { id: 'calendar' },

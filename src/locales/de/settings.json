@@ -3,6 +3,8 @@
   "tabs": {
     "appearance": "Erscheinungsbild",
     "appearanceDesc": "Farbschema, Sprache, Layout des Posteingangs und Dichte der Seitenleiste",
+    "system": "System",
+    "systemDesc": "Hintergrund, Anmeldung und E-Mail-Links",
     "signatures": "Signaturen",
     "signaturesDesc": "E-Mail-Signatur je Konto",
     "notifications": "Benachrichtigungen",
@@ -801,6 +803,8 @@
     "title": "Signaturen",
     "help": "Wird an die Nachrichten angefügt, die Sie von jedem Konto schreiben. Sie können sie in jeder Nachricht noch ändern oder löschen.",
     "account": "Konto",
+    "accountUnsavedOption": "{{email}} (ungespeichert)",
+    "unsavedOtherAccounts": "Ungespeicherte Signaturänderungen in:",
     "editorPlaceholder": "Ihr Name, Ihre Funktion, Telefon…",
     "useForNew": "In neue Nachrichten einfügen",
     "useForReplies": "In Antworten und Weiterleitungen einfügen",
@@ -811,7 +815,33 @@
     "save": "Signatur speichern",
     "saving": "Wird gespeichert…",
     "saved": "Signatur gespeichert",
+    "savedCleaned": "Signatur gespeichert (nicht unterstütztes HTML wurde entfernt).",
     "discard": "Änderungen verwerfen",
+    "modeLabel": "Modus des Signatur-Editors",
+    "modeVisual": "Visuell",
+    "modeHtml": "HTML",
+    "htmlSourceLabel": "HTML-Quelltext der Signatur",
+    "htmlSourcePlaceholder": "HTML-Signaturcode einfügen oder bearbeiten…",
+    "htmlHelp": "Tabellen, Inline-Stile, Bildlinks und eingebettete Bilder werden unterstützt. Skripte, Style-Blöcke und unsichere Attribute werden beim Speichern automatisch entfernt.",
+    "previewTitle": "Vorschau",
+    "previewFrameTitle": "Signaturvorschau",
+    "previewEmpty": "Noch nichts für die Vorschau vorhanden.",
+    "inspectFailed": "Die HTML-Signatur konnte derzeit nicht geprüft werden.",
+    "remoteImagesNotice": "{{count}} externe(s) Bild(er) erkannt. In der Vorschau standardmäßig blockiert, da externe Bilder verraten können, wann Empfänger Nachrichten öffnen. Verwenden Sie „Bild hinzufügen“, um Logos direkt einzubetten.",
+    "loadRemotePreview": "Externe Bilder in der Vorschau laden",
+    "hideRemotePreview": "Externe Bilder ausblenden",
+    "warnings": {
+      "oversized": "Die Signatur ist zu groß ({{kb}} KB, höchstens {{maxKb}} KB). Verkleinern Sie sie vor dem Speichern.",
+      "emptiedBySanitizer": "Das gesamte eingegebene HTML wird nicht unterstützt und beim Speichern entfernt, sodass die Signatur leer bleibt.",
+      "strippedSummary": "Einige nicht unterstützte HTML-Elemente werden beim Speichern entfernt (die Vorschau zeigt bereits das bereinigte Ergebnis).",
+      "strippedDetails": "Details",
+      "strippedTags": "Tags: {{items}}",
+      "strippedAttributes": "Attribute: {{items}}",
+      "strippedStyles": "Stile: {{items}}",
+      "strippedUrls": "Unsichere oder relative URLs ({{items}}): Verwenden Sie vollständige https://-, http://-, mailto:- oder tel:-Links oder betten Sie Bilder mit „Bild hinzufügen“ ein.",
+      "unresolvedCidImages": "Diese Signatur verweist auf cid:-Bilder, die nicht an eine gespeicherte Signatur angehängt sind. Verwenden Sie „Bild hinzufügen“, um Logos direkt einzubetten.",
+      "composerNormalized": "Einige Container-Stile oder Tabellenabschnitts-Attribute werden bei der visuellen Bearbeitung oder beim Einfügen in eine Nachricht vereinfacht; die Vorschau zeigt das Endergebnis."
+    },
     "importGmail": "Aus Gmail importieren",
     "importing": "Wird importiert…",
     "imported": "Die Gmail-Signatur steht im Editor. Speichern Sie sie, um sie hier zu verwenden.",
@@ -825,6 +855,10 @@
       "unsupportedType": "Verwenden Sie ein PNG-, JPEG-, GIF- oder WebP-Bild (SVG und andere Dateien werden nicht unterstützt).",
       "fileTooLarge": "Diese Datei ist zu groß (höchstens 10 MB).",
       "tooLarge": "Das Bild ist auch nach dem Verkleinern größer als 200 KB. Verwenden Sie ein kleineres oder einfacheres Bild.",
+      "tooLargeBytes": "Ein eingebettetes Bild ist zu groß ({{kb}} KB, höchstens {{maxKb}} KB). Verwenden Sie ein kleineres Bild oder fügen Sie es mit „Bild hinzufügen“ ein.",
+      "tooWide": "Ein eingebettetes Bild ist zu breit ({{width}} px, höchstens {{maxWidth}} px). Verwenden Sie ein schmaleres Bild oder fügen Sie es mit „Bild hinzufügen“ ein.",
+      "unsupportedMime": "Die Signatur enthält einen nicht unterstützten eingebetteten Bildtyp ({{mime}}). Verwenden Sie PNG, JPEG, GIF oder WebP.",
+      "badEncoding": "Die Signatur enthält ein eingebettetes Bild ohne gültiges Base64.",
       "unreadable": "Das Bild konnte nicht gelesen werden."
     }
   },
@@ -854,5 +888,15 @@
     "website": "Website",
     "sourceCode": "Quellcode auf GitHub",
     "sponsor": "Projekt unterstützen ♥"
+  },
+  "system": {
+    "keepRunning": "Beim Schließen des Fensters weiterlaufen",
+    "keepRunningHelp": "Neue E-Mails, Benachrichtigungen und geplante Nachrichten funktionieren weiter. Beenden Sie EmailOps über das App-Menü (macOS) oder das Symbol im Infobereich (Windows). Mit Hauptpasswort fragt EmailOps erneut danach.",
+    "openAtLogin": "EmailOps bei der Anmeldung am Computer öffnen",
+    "openAtLoginHelp": "Startet im Hintergrund, wenn EmailOps dort weiterlaufen kann.",
+    "emailLinks": "E-Mail-Links",
+    "emailLinksHelp": "mailto:-Links aus Websites und anderen Apps in EmailOps öffnen.",
+    "emailLinksOn": "EmailOps öffnet Ihre E-Mail-Links.",
+    "emailLinksButton": "EmailOps für E-Mail-Links verwenden"
   }
 }

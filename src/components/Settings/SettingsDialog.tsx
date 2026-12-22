@@ -30,6 +30,7 @@ import { PrivacySettings } from './PrivacySettings';
 import { SidebarDensitySetting } from './SidebarDensitySetting';
 import { SignaturesSettings } from './SignaturesSettings';
 import { SkillsSettings } from './SkillsSettings';
+import { SystemSettings } from './SystemSettings';
 import { type SettingsTab, visibleSettingsTabs } from './settingsTabs';
 import { TasksSettings } from './TasksSettings';
 import { ThemeSetting } from './ThemeSetting';
@@ -214,6 +215,7 @@ export function SettingsDialog({
               onChangeSidebarDensity={onChangeSidebarDensity}
             />
           )}
+          {tab === 'system' && <SystemSettings />}
           {tab === 'signatures' && <SignaturesSettings accounts={accounts} />}
           {tab === 'notifications' && <NotificationsSettings accounts={accounts} />}
           {tab === 'calendar' && <CalendarSettings />}

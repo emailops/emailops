@@ -120,6 +120,8 @@ body {
 .ProseMirror th {
   outline: 1px dashed #d1d5db;
   outline-offset: -1px;
+}
+.ProseMirror :where(td, th):where(:not([width]):not([style*="width"])) {
   min-width: 1.5rem;
 }
 /* Header cells and the caption, which Preflight leaves looking like any
@@ -136,6 +138,11 @@ body {
 }
 .ProseMirror .selectedCell {
   background-color: #e0f2fe;
+}
+.ProseMirror img.ProseMirror-selectednode,
+.ProseMirror [data-remote-image-placeholder].ProseMirror-selectednode {
+  outline: 2px solid #0284c7;
+  outline-offset: 2px;
 }
 /* EO Docs text editor: a document, not an email, so headings get sizes and
  * tables real borders (the composer's dashed outlines are for email HTML). */
@@ -1709,4 +1716,49 @@ body {
 .dark .ProseMirror p.is-editor-empty:first-child::before,
 .dark .ProseMirror[data-placeholder]:empty::before {
   color: oklch(58% 0.027 262);
+}
+
+/* Styled HTML signatures are adapted via `planEmailScheme` — identical to
+ * `EmailHtmlFrame`. Inside the always-dark Settings `.theme-chrome` dialog,
+ * light-theme editing gets a light email canvas (`data-signature-scheme="light"`),
+ * while dark-theme editing keeps the dark canvas and inverts only light designs
+ * (`data-signature-scheme="dark-invert"` / `data-signature-dark="invert"`), leaving
+ * already-dark and plain-text signatures untouched. */
+.ProseMirror td[bgcolor],
+.ProseMirror td[style*="background-color"],
+.ProseMirror [data-emailops-signature] td,
+.ProseMirror [data-emailops-signature] th {
+  outline: none;
+}
+[data-signature-scheme="light"] .signature-visual-editor,
+[data-signature-scheme="light"]:not(:has(.signature-visual-editor)) {
+  background-color: #ffffff;
+  color: #1f2937;
+}
+[data-signature-scheme="light"] .signature-visual-editor a {
+  color: #0284c7;
+}
+[data-signature-scheme="light"] .signature-visual-editor [data-remote-image-placeholder] {
+  background-color: #f9fafb;
+  border-color: #d1d5db;
+  color: #6b7280;
+}
+[data-signature-scheme="light"] .signature-visual-editor p.is-editor-empty:first-child::before,
+[data-signature-scheme="light"] .signature-visual-editor[data-placeholder]:empty::before {
+  color: #9ca3af;
+}
+[data-signature-scheme="dark-invert"] .signature-visual-editor,
+.dark .ProseMirror [data-emailops-signature][data-signature-dark="invert"] {
+  color: #1f2937;
+  filter: invert(1) hue-rotate(180deg);
+}
+[data-signature-scheme="dark-invert"] .signature-visual-editor a,
+.dark .ProseMirror [data-emailops-signature][data-signature-dark="invert"] a {
+  color: #2563eb;
+}
+[data-signature-scheme="dark-invert"] .signature-visual-editor img,
+[data-signature-scheme="dark-invert"] .signature-visual-editor [data-remote-image-placeholder],
+.dark .ProseMirror [data-emailops-signature][data-signature-dark="invert"] img,
+.dark .ProseMirror [data-emailops-signature][data-signature-dark="invert"] [data-remote-image-placeholder] {
+  filter: invert(1) hue-rotate(180deg);
 }
