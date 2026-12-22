@@ -1652,12 +1652,16 @@ checks = [
 [priv-there-no-1]
 checks = [
   { app = true },
-  { manual = '"The app talks to exactly these hosts" is a whole-program claim; confirm with the proxy / tcpdump audit the page itself suggests.' },
+  { file = 'src-tauri/src/services/connectivity.rs', has = 'const PROBE_URL: &str = "https://1.1.1.1/";', covers = ["1.1.1.1 (Cloudflare)"] },
+  { file = 'src-tauri/src/services/connectivity.rs', has = 'const PROBE_INTERVAL: Duration = Duration::from_secs(15);', covers = ["Every 15 seconds while the app is open"] },
+  { manual = '"The app talks only to these destinations" is a whole-program claim; confirm with the proxy / tcpdump audit the page itself suggests, and list every HTTP client in src-tauri/src (grep reqwest) against the table.' },
 ]
+fix = 'Every host the app contacts must be in this table: if a client was added or removed, update the rows in all four languages and the Network line of README.md.'
 
 [priv-there-no-2]
 checks = [
   { app = true },
+  { tests = ['services::chat::approval::tests::a_request_shows_the_tool_and_its_arguments_and_is_approved_by_the_user', 'services::mcp::tests::a_remote_host_needs_the_user_to_confirm_that_exact_host'], covers = ["An external tool runs only after you add its server, switch the tool on and allow the call"] },
 ]
 
 [priv-there-no-5]
@@ -1667,7 +1671,7 @@ checks = [
 ]
 [priv-there-no-3]
 checks = [
-  { tests = ['ai::openrouter::data_policy_tests::every_chat_request_denies_data_collection', 'ai::openrouter::data_policy_tests::every_embedding_request_carries_the_same_policy', 'ai::openrouter::data_policy_tests::a_data_policy_404_names_the_blocked_model'], covers = ["every request tells OpenRouter to use only providers that neither store nor train on what they receive", "a model that no such provider serves is refused with an error, never sent anyway"] },
+  { tests = ['ai::openrouter::data_policy_tests::every_chat_request_denies_data_collection', 'ai::openrouter::data_policy_tests::every_embedding_request_carries_the_same_policy', 'ai::openrouter::data_policy_tests::a_data_policy_404_names_the_blocked_model'], covers = ["every request tells it to use only providers that neither store nor train on what they receive", "a model that no such provider serves is refused with an error, never sent anyway"] },
   { tests = ['ai::openrouter::data_policy_tests::a_chat_request_asks_for_zero_retention_when_enabled', 'services::ai::provider_tests::zero_data_retention_defaults_off_and_round_trips'], covers = ["narrows that to providers that keep nothing at all after answering"] },
   { manual = 'OpenRouter is not configured on the demo instance, so the panel toggle is covered by OpenRouterPanel.test.tsx rather than a live run.', covers = ["**Zero data retention only**, in the same panel"] },
 ]
