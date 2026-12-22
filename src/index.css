@@ -1721,7 +1721,13 @@ body {
 
 /* Signatures are authored for a light email page (matching the HTML mode preview's
  * light paper), so dark brand ink like rgb(31, 32, 33) stays legible under the
- * app's dark theme. */
+ * app's dark theme — both in Settings → Signatures and inside Compose blocks. */
+.ProseMirror td[bgcolor],
+.ProseMirror td[style*="background-color"],
+.ProseMirror [data-emailops-signature] td,
+.ProseMirror [data-emailops-signature] th {
+  outline: none;
+}
 .signature-paper,
 .dark .signature-paper {
   background-color: #ffffff;
@@ -1737,4 +1743,22 @@ body {
 .dark .signature-paper p.is-editor-empty:first-child::before,
 .dark .signature-paper[data-placeholder]:empty::before {
   color: #9ca3af;
+}
+.dark .signature-paper [data-remote-image-placeholder],
+.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table, img) [data-remote-image-placeholder] {
+  background-color: #f9fafb;
+  border-color: #d1d5db;
+  color: #6b7280;
+}
+.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table, img) {
+  background-color: #ffffff;
+  color: #1f2937;
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin-top: 8px;
+  width: fit-content;
+  max-width: 100%;
+}
+.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table, img) a {
+  color: #0284c7;
 }
