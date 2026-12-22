@@ -1,6 +1,7 @@
-//! Mail stored before inline images were downloaded by attachment id keeps
-//! their `cid:` references, which render as empty boxes, and no later sync
-//! rewrites a stored body. So an old message is fetched again when it is opened.
+//! Mail stored before inline images were downloaded by attachment id (Gmail),
+//! or when inline images were its only attachments (Outlook), keeps their
+//! `cid:` references, which render as empty boxes, and no later sync rewrites a
+//! stored body. So an old message is fetched again when it is opened.
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -10,6 +11,7 @@ use crate::db::Database;
 use crate::models::error::{AppError, Result};
 use crate::services::logger::log;
 use crate::sync::provider::EmailProvider;
+use crate::util::html::count_cid_references;
 
 use super::provider::build_provider_for_account;
 
@@ -36,19 +38,11 @@ fn mark_answered(email_id: &str) {
         .insert(email_id.to_string());
 }
 
-/// Pure: how many images `body` still points at by content id.
-fn unresolved_images(body: &str) -> usize {
-    ["src=\"cid:", "src='cid:", "src=cid:"]
-        .iter()
-        .map(|reference| body.matches(reference).count())
-        .sum()
-}
-
 /// The body of `email_id`, with the inline images it lost if the provider can
 /// give them back. A failure only logs: the stored body is still worth showing.
 pub async fn body_with_inline_images(db: &Arc<Database>, email_id: &str) -> Result<String> {
     let body = db.get_email_body(email_id)?;
-    if unresolved_images(&body) == 0 || answered(email_id) {
+    if count_cid_references(&body) == 0 || answered(email_id) {
         return Ok(body);
     }
     let Some(email) = db.get_email(email_id)? else {
@@ -57,7 +51,8 @@ pub async fn body_with_inline_images(db: &Arc<Database>, email_id: &str) -> Resu
     let Some(account) = db.get_account(&email.account_id)? else {
         return Ok(body);
     };
-    // Only these two ever stored a body without its images.
+    // IMAP is left out: its ids are UIDs, which a server can renumber, so the
+    // fetch could bring back another message and overwrite this one's body.
     if !matches!(account.provider.as_str(), "gmail" | "outlook") {
         return Ok(body);
     }
@@ -92,7 +87,7 @@ async fn repair_body(db: &Database, email_id: &str, body: String, provider: &dyn
         }
     };
     mark_answered(email_id);
-    if unresolved_images(&fresh.body) >= unresolved_images(&body) {
+    if count_cid_references(&fresh.body) >= count_cid_references(&body) {
         return body;
     }
     match db.set_email_body(email_id, &fresh.body) {
@@ -136,11 +131,18 @@ mod tests {
             (r#"<img src="cid:a">"#, 1),
             ("<img src='cid:a'><img src='cid:b'>", 2),
             ("<img src=cid:a>", 1),
+            (r#"<IMG SRC="CID:a">"#, 1),
+            (r#"<img src = "cid:a">"#, 1),
+            (r#"<td background="cid:a">"#, 1),
+            ("<p style='background:url(cid:a)'>", 1),
             (r#"<img src="data:image/png;base64,AAA">"#, 0),
             ("<p>The header is called cid: in the spec</p>", 0),
+            (r#"<img src="cid:">"#, 0),
+            (r#"<p style="background:url(&quot;cid:a&quot;)">"#, 1),
+            (r#"<p style="background:url(&#X27;cid:a&#x27;)">"#, 1),
         ];
         for (body, images) in cases {
-            assert_eq!(unresolved_images(body), images, "{body}");
+            assert_eq!(count_cid_references(body), images, "{body}");
         }
     }
 
@@ -153,6 +155,44 @@ mod tests {
 
         assert_eq!(body, FIXED);
         assert_eq!(db.get_email_body("repair-back").expect("body"), FIXED);
+    }
+
+    #[tokio::test]
+    async fn an_old_outlook_body_gets_its_images_back() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let db = stored("repair-outlook", "outlook");
+        let server = MockServer::start().await;
+        for (at, answer) in [
+            (
+                "/me/messages/repair-outlook",
+                serde_json::json!({
+                    "id": "repair-outlook", "hasAttachments": false,
+                    "body": { "contentType": "html", "content": OLD },
+                }),
+            ),
+            (
+                "/me/messages/repair-outlook/attachments",
+                serde_json::json!({ "value": [{
+                    "@odata.type": "#microsoft.graph.fileAttachment", "id": "att-1", "name": "chart.png",
+                    "contentType": "image/png", "contentId": "chart", "isInline": true, "contentBytes": "AAA",
+                }] }),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server)
+                .await;
+        }
+        let outlook =
+            crate::sync::outlook::OutlookClient::new("tok".into(), None, None, None).with_base_url(server.uri());
+
+        let body = repair_body(&db, "repair-outlook", OLD.to_string(), &outlook).await;
+
+        assert!(body.contains("data:image/png;base64,AAA"), "{body}");
+        assert_eq!(db.get_email_body("repair-outlook").expect("body"), body);
     }
 
     #[tokio::test]
@@ -193,7 +233,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn imap_mail_never_lost_its_images_and_is_left_alone() {
+    async fn imap_mail_is_not_fetched_again() {
         let db = stored("repair-imap", "imap");
 
         let body = body_with_inline_images(&db, "repair-imap").await.expect("body");

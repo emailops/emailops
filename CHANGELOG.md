@@ -62,6 +62,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Inline images missing from Outlook mail.** A message whose only attachments
+  were the images inside its text showed empty boxes in their place, whatever
+  the remote content setting, and so did images over about 3 MB and those past
+  the first page of a long attachment list. New mail now arrives with them, and
+  mail already downloaded gets them back when you open it. In new mail those
+  images also appear as attachments, as they do for Gmail and IMAP (#423).
+- **Inline images that some mail programs write differently.** Images whose
+  reference is percent-encoded or in capitals now load on every provider, and
+  on Gmail also those sent with a generic file type. On IMAP this covers new
+  mail only (#423).
+- **The remote content setting did not reach the open email.** Turning
+  **Settings → Privacy → Allow remote content in emails** on or off, or revoking
+  a trusted sender there, now updates the email behind the dialog, its banner
+  included, without reopening it. **Trust sender** likewise shows the images of
+  every open email from that sender (#423).
 - **Pasted HTML signatures dropped hyperlinks on images.** Images in the shared
   compose and signature editor are now inline nodes that keep surrounding links,
   explicit dimensions, alternative text, inline styles, and side-by-side table
