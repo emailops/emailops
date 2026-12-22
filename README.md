@@ -83,7 +83,7 @@ The [documentation](https://getemailops.com/en/docs/) covers each one.
 - **Email content** is stored in SQLite in your OS app data directory. EmailOps does not encrypt it, so keep it on an encrypted disk.
 - **OAuth tokens and IMAP passwords** go to the OS credential store, never to a config file.
 - **AI** runs in-process by default. Your mail reaches another machine only if you choose OpenRouter or a server elsewhere, or approve an external tool call that contains it.
-- **Network**: EmailOps talks to your mail and calendar providers, and to Hugging Face when you download a model. It also sends an empty request to Cloudflare's 1.1.1.1 every 15 seconds to see whether you are online, and reads the latest version number from getemailops.com once a day (you can turn that off). That daily request carries no identifier, but the web host logs its IP address, and we count the requests to estimate how many copies are in use.
+- **Network**: EmailOps talks to your mail and calendar providers, and to Hugging Face when you download a model. It also reads the latest version number from getemailops.com once a day (you can turn that off). That daily request carries no identifier, but the web host logs its IP address, and we count the requests to estimate how many copies are in use.
 - **Footer**: messages you send end with a "Sent with EmailOps" link. Turn it off in **Settings → Signatures**.
 
 The [privacy page](https://getemailops.com/en/docs/privacy-security/) has the full list of connections, and [SECURITY.md](SECURITY.md) explains how to report a vulnerability.

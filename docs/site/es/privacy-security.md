@@ -70,10 +70,9 @@ estos destinos, todos identificables:
 
 | Destino | Cuándo | ¿Contiene tu correo? |
 |---|---|---|
-| Tu proveedor de correo (Gmail, Microsoft Graph, tu servidor IMAP/SMTP) | En cada sincronización y envío | Sí — es tu buzón |
+| Tu proveedor de correo (Gmail, Microsoft Graph, tu servidor IMAP/SMTP) | En cada sincronización y envío, y una comprobación vacía cada pocos minutos, más a menudo mientras falla, para saber si hay conexión | Sí — es tu buzón |
 | Tu proveedor de calendario (Google, Outlook) | Sincronización de calendario, si está activada | Solo datos de calendario |
 | El servidor de un enlace de calendario al que te hayas suscrito | Cada pocos minutos, mientras el feed siga ahí | No |
-| 1.1.1.1 (Cloudflare) | Cada 15 segundos con la app abierta, una petición vacía para saber si hay conexión a internet | No |
 | Los servidores del remitente | Solo cuando cargas las imágenes remotas de un mensaje o confirmas **Cancelar suscripción** | No, pero el remitente puede llegar a saber que has sido tú |
 | Hugging Face | Solo mientras descargas un modelo de IA que hayas elegido | No |
 | getemailops.com | Una vez al día, para leer cuál es la última versión | No |

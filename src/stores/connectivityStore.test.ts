@@ -19,6 +19,7 @@ type BackendHandler = (event: { payload: { online: boolean } }) => void;
 
 let backendHandler: BackendHandler | null = null;
 const isOnlineMock = vi.fn(() => Promise.resolve(true));
+const recheckMock = vi.fn(() => Promise.resolve());
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn((_name: string, handler: BackendHandler) => {
@@ -29,6 +30,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 vi.mock('@/lib/api', () => ({
   isOnline: () => isOnlineMock(),
+  recheckConnectivity: () => recheckMock(),
 }));
 
 /** Fresh module instance per test — the store keeps init state at module scope. */
@@ -49,6 +51,8 @@ describe('connectivityStore', () => {
   beforeEach(() => {
     isOnlineMock.mockReset();
     isOnlineMock.mockResolvedValue(true);
+    recheckMock.mockReset();
+    recheckMock.mockResolvedValue(undefined);
   });
 
   it('recovers from a spurious offline event once the backend probe reports again', async () => {
@@ -68,6 +72,26 @@ describe('connectivityStore', () => {
     const store = await freshStore();
 
     window.dispatchEvent(new Event('offline'));
+
+    expect(store.getState().isOnline).toBe(false);
+  });
+
+  it.each(['offline', 'online'])('asks for a fresh check when the browser reports %s', async (type) => {
+    await freshStore();
+    expect(recheckMock).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event(type));
+
+    // Stores from earlier tests still listen on `window`, so the count varies.
+    expect(recheckMock).toHaveBeenCalled();
+  });
+
+  it('keeps the browser hint when the fresh check cannot be requested', async () => {
+    recheckMock.mockRejectedValue(new Error('ipc unavailable'));
+    const store = await freshStore();
+
+    window.dispatchEvent(new Event('offline'));
+    await Promise.resolve();
 
     expect(store.getState().isOnline).toBe(false);
   });

@@ -451,6 +451,7 @@ macro_rules! app_commands {
             commands::system::get_available_update,
             commands::system::get_build_info,
             commands::connectivity::is_online,
+            commands::connectivity::recheck_connectivity,
             commands::lenses::list_lenses,
             commands::lenses::get_lens,
             commands::lenses::create_lens,

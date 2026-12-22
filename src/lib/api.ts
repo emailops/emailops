@@ -212,6 +212,12 @@ export async function isOnline(): Promise<boolean> {
   return invoke('is_online');
 }
 
+/** Ask the backend to check the connection now; the result arrives as an
+ *  `app-connectivity-changed` event. */
+export async function recheckConnectivity(): Promise<void> {
+  return invoke('recheck_connectivity');
+}
+
 /** Save IMAP settings. An empty `password` means "keep the stored one" — the
  *  dialog never receives the current password, so it cannot echo it back. */
 export async function updateImapCredentials(accountId: string, credentials: ImapCredentialsView): Promise<void> {

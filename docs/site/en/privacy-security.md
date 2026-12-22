@@ -68,10 +68,9 @@ these destinations, all of which you can name:
 
 | Destination | When | Contains your mail? |
 |---|---|---|
-| Your mail provider (Gmail, Microsoft Graph, your IMAP/SMTP server) | Every sync and send | Yes — it is your mailbox |
+| Your mail provider (Gmail, Microsoft Graph, your IMAP/SMTP server) | Every sync and send, and an empty check every few minutes, more often while it fails, to see whether there is a connection | Yes — it is your mailbox |
 | Your calendar provider (Google, Outlook) | Calendar sync, if enabled | Calendar data only |
 | The host of a calendar link you subscribed to | Every few minutes, while the feed is there | No |
-| 1.1.1.1 (Cloudflare) | Every 15 seconds while the app is open, an empty request to see whether there is an internet connection | No |
 | The sender's servers | Only when you load a message's remote images or confirm **Unsubscribe** | No, but the sender may be able to tell it was you |
 | Hugging Face | Only while downloading an AI model you picked | No |
 | getemailops.com | Once a day, to read which version is the latest | No |

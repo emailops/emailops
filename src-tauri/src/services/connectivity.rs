@@ -1,31 +1,35 @@
 //! Connectivity probe.
 //!
-//! Periodically checks whether the device has actual internet connectivity by
-//! issuing a cheap HTTP HEAD request to a neutral, high-availability endpoint.
-//! The result is published two ways:
+//! Periodically checks whether this machine can reach the user's own mail
+//! servers, and nothing else: no third party is contacted to find out whether
+//! there is a connection. The result is published two ways:
 //!   * cached in an atomic flag readable via the `is_online` command (used by
 //!     the frontend on startup and as a defensive fallback if it misses an
 //!     event), and
-//!   * emitted as an `app-connectivity-changed` Tauri event after every probe.
-//!     Every probe, not just the transitions: the front-end store has no other
-//!     way back from a spurious browser `offline` event (see `publish`).
+//!   * emitted as an `app-connectivity-changed` Tauri event after every check
+//!     that settles the question. Every one, not just the transitions: the
+//!     front-end store has no other way back from a spurious browser `offline`
+//!     event (see `publish`).
 //!
 //! Why a probe instead of relying on `navigator.onLine`: the browser flag only
 //! reflects "the OS thinks we have a link layer", which is wrong on captive
-//! portals, VPN drops, and Wi-Fi with no internet upstream. A periodic 1-line
-//! HEAD request is cheap and authoritative.
+//! portals, VPN drops, and Wi-Fi with no internet upstream. Its events still
+//! help: the front end asks for a check when they fire
+//! (`recheck_connectivity`), so a dropped link does not wait for the timer.
 //!
-//! Some networks block the public endpoint while the mail servers stay
-//! reachable. When the HEAD request fails, the round falls back to a TCP
-//! connect to the hosts of the configured accounts (no third party, no
-//! payload), at most once a minute, and the app reports offline only after
-//! two consecutive rounds found no route. The decision lives in the pure
-//! [`ProbeState`] / [`mail_probe_targets`] planners; [`probe_round`] is the
-//! thin executor.
+//! Gmail and Outlook accounts are checked with an empty HTTPS request to the
+//! API their sync uses. IMAP hosts get a TCP connection that is closed without
+//! a byte, and only when no API answered: a server may treat repeated
+//! connections that never log in as a scan. The decision lives in the pure
+//! [`ProbeState`] / [`probe_targets`] planners; [`any_reachable`] is the thin
+//! executor.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+use futures::FutureExt;
+use tokio::sync::Notify;
 
 use crate::db::Database;
 use crate::models::Account;
@@ -34,26 +38,23 @@ use serde::Serialize;
 #[cfg(feature = "desktop")]
 use tauri::Emitter;
 
-/// Endpoint to probe. Picked because it is globally anycasted, returns small
-/// responses, and is unaffected by individual provider outages (e.g. Gmail
-/// down does not imply we're offline). HTTPS even though the probe carries no
-/// data: the app sends nothing over a plaintext protocol (CASA/DASA 1.1.1),
-/// and a successful handshake also rules out a captive portal answering for it.
-const PROBE_URL: &str = "https://1.1.1.1/";
-const PROBE_INTERVAL: Duration = Duration::from_secs(15);
+/// Wait after a check that reached a server. Few enough connections that an
+/// IMAP server which bans clients for connecting without logging in
+/// (fail2ban's usual limit is 5 in 10 minutes) leaves the user alone.
+const ONLINE_INTERVAL: Duration = Duration::from_secs(180);
+/// Wait after a check that reached none, so the app notices a recovery fast.
+/// Also the shortest gap between two checks: a link that flaps asks for several
+/// at once, and they must not count as separate failures.
+const RETRY_INTERVAL: Duration = Duration::from_secs(15);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// While the public probe keeps failing, the mail hosts are tried on every
-/// 4th round (60 s at `PROBE_INTERVAL`), so a mail server does not take the
-/// app for a scanner.
-const MAIL_CHECK_EVERY_ROUNDS: u32 = 4;
-/// Consecutive rounds with no route before the app reports offline: one
-/// failed round is a blip, and a false offline leaves the user with no mail.
-const OFFLINE_AFTER_ROUNDS: u32 = 2;
+/// Consecutive failed checks before the app reports offline: one failure is a
+/// blip, and a false offline leaves the user with no mail.
+const OFFLINE_AFTER_FAILURES: u32 = 2;
 
-/// Hosts behind `sync::gmail::GMAIL_API_BASE` and `sync::outlook::GRAPH_API_BASE`.
-const GMAIL_PROBE_HOST: (&str, u16) = ("gmail.googleapis.com", 443);
-const GRAPH_PROBE_HOST: (&str, u16) = ("graph.microsoft.com", 443);
+/// Origins of `sync::gmail::GMAIL_API_BASE` and `sync::outlook::GRAPH_API_BASE`.
+const GMAIL_PROBE_URL: &str = "https://gmail.googleapis.com/";
+const GRAPH_PROBE_URL: &str = "https://graph.microsoft.com/";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +67,8 @@ pub struct ConnectivityMonitor {
     /// Latest probe result. Optimistic default (true) so the UI doesn't show
     /// an offline banner before the first probe completes.
     online: Arc<AtomicBool>,
+    /// Wakes the probe loop before its timer.
+    recheck: Arc<Notify>,
 }
 
 impl ConnectivityMonitor {
@@ -73,16 +76,21 @@ impl ConnectivityMonitor {
     pub fn stub() -> Self {
         Self {
             online: Arc::new(AtomicBool::new(true)),
+            recheck: Arc::new(Notify::new()),
         }
     }
 
-    /// `db` supplies the account mail hosts the probe falls back to when the
-    /// public endpoint is unreachable.
+    /// `db` supplies the accounts whose servers are checked.
     pub fn start(app: AppHandle, db: Arc<Database>) -> Self {
-        let online = Arc::new(AtomicBool::new(true));
-        let monitor = Self { online: online.clone() };
+        let monitor = Self::stub();
 
-        let client = match reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() {
+        // No redirects: any answer proves the route, and following one could
+        // lead to a host that is not the user's provider.
+        let client = match reqwest::Client::builder()
+            .timeout(PROBE_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+        {
             Ok(c) => c,
             Err(e) => {
                 crate::services::logger::log(
@@ -94,18 +102,14 @@ impl ConnectivityMonitor {
             }
         };
 
+        let online = monitor.online.clone();
+        let recheck = monitor.recheck.clone();
         crate::runtime::spawn::spawn(async move {
-            // Run one probe immediately so the cached state reflects reality
-            // before the first PROBE_INTERVAL elapses.
-            let mut state = probe_once(&client, &db, ProbeState::default(), &online, &app).await;
-            let mut ticker = tokio::time::interval(PROBE_INTERVAL);
-            // Skip the immediate tick that `interval` fires by default — we
-            // already ran one probe above.
-            ticker.tick().await;
-            loop {
-                ticker.tick().await;
-                state = probe_once(&client, &db, state, &online, &app).await;
-            }
+            let check = || async {
+                let targets = load_probe_targets(&db)?;
+                Some(any_reachable(&client, &targets).await)
+            };
+            probe_loop(&recheck, check, |now_online| publish(&online, now_online, &app)).await;
         });
 
         monitor
@@ -113,6 +117,12 @@ impl ConnectivityMonitor {
 
     pub fn is_online(&self) -> bool {
         self.online.load(Ordering::Relaxed)
+    }
+
+    /// Check without waiting for the timer. Requests made less than
+    /// `RETRY_INTERVAL` after a check wait for that gap and collapse into one.
+    pub fn recheck(&self) {
+        self.recheck.notify_one();
     }
 
     /// Shared handle to the cached online flag, for components that need to
@@ -124,30 +134,41 @@ impl ConnectivityMonitor {
     }
 }
 
-async fn probe_once(
-    client: &reqwest::Client,
-    db: &Database,
-    state: ProbeState,
-    online: &Arc<AtomicBool>,
-    app: &AppHandle,
-) -> ProbeState {
-    let public_ok = match client.head(PROBE_URL).send().await {
-        Ok(resp) => resp.status().is_success() || resp.status().is_redirection(),
-        Err(_) => false,
-    };
-    let state = probe_round(state, public_ok, || load_mail_targets(db)).await;
-    publish(online, state.online(), app);
-    state
+/// Runs `check` forever: on the timer, and early when `recheck` asks for it.
+/// `check` returns `None` when it could not tell (the accounts could not be
+/// read); that changes nothing and is retried soon.
+async fn probe_loop<C, Fut>(recheck: &Notify, check: C, mut on_verdict: impl FnMut(bool))
+where
+    C: Fn() -> Fut,
+    Fut: std::future::Future<Output = Option<bool>>,
+{
+    let mut state = ProbeState::default();
+    loop {
+        // This check answers any request already waiting.
+        let _ = recheck.notified().now_or_never();
+        let mut next_check_in = RETRY_INTERVAL;
+        if let Some(reachable) = check().await {
+            state = state.after_check(reachable);
+            next_check_in = state.next_check_in();
+            if let Some(online) = state.verdict() {
+                on_verdict(online);
+            }
+        }
+        tokio::time::sleep(RETRY_INTERVAL).await;
+        tokio::select! {
+            _ = tokio::time::sleep(next_check_in.saturating_sub(RETRY_INTERVAL)) => {}
+            _ = recheck.notified() => {}
+        }
+    }
 }
 
 /// Cache the probe result and publish it to the front end.
 ///
-/// Publishes on **every** probe, not only on transitions. The front-end
+/// Publishes on **every** settled check, not only on transitions. The front-end
 /// connectivity store treats this event as the authoritative signal, so it
 /// needs a heartbeat it can re-converge on: a browser `offline` event that
 /// never gets a matching `online` would otherwise pin the offline banner
 /// forever while this side stayed happily online and never emitted again.
-/// One event per `PROBE_INTERVAL` is not a meaningful cost.
 fn publish(online: &AtomicBool, now_online: bool, app: &AppHandle) {
     online.store(now_online, Ordering::Relaxed);
     if let Err(e) = app.emit("app-connectivity-changed", ConnectivityEvent { online: now_online }) {
@@ -155,72 +176,66 @@ fn publish(online: &AtomicBool, now_online: bool, app: &AppHandle) {
     }
 }
 
-/// A mail host the fallback probe opens a TCP connection to: `(host, port)`.
-pub(crate) type MailHost = (String, u16);
+/// One of the user's own servers, and how to check it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProbeTarget {
+    /// An empty HTTPS request; any HTTP answer counts. The TLS handshake rules
+    /// out a captive portal answering in the server's place.
+    Api(String),
+    /// A TCP connection to `(host, port)`, closed without sending a byte.
+    Imap(String, u16),
+}
 
-/// Pure planner for the probe rounds.
-///
-/// Each round tries the public endpoint first. When it fails, the round may
-/// also try the account mail hosts, but only on the first failed round and
-/// then every `MAIL_CHECK_EVERY_ROUNDS` rounds; between two checks the latest
-/// mail-host result stands. The app reports offline once
-/// `OFFLINE_AFTER_ROUNDS` consecutive rounds found no route.
-///
-/// Default = before the first round, which reports online (optimistic start).
+/// Pure planner: what a check result means and when to check again.
+/// Default = before the first check.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ProbeState {
-    /// Failed rounds left before the mail hosts are tried again; 0 means the
-    /// next failed round tries them.
-    rounds_until_mail_check: u32,
-    /// Latest mail-host result in the current failure streak.
-    mail_reachable: bool,
-    /// Consecutive rounds with no route at all.
-    no_route_rounds: u32,
+    /// Consecutive checks that reached no server.
+    failures: u32,
 }
 
 impl ProbeState {
-    /// Whether this round, whose public probe returned `public_ok`, must also
-    /// try the mail hosts.
-    pub(crate) fn should_check_mail_hosts(&self, public_ok: bool) -> bool {
-        !public_ok && self.rounds_until_mail_check == 0
-    }
-
-    /// The state after a round. `mail_ok` is `None` when the round did not
-    /// try the mail hosts.
-    pub(crate) fn after_round(self, public_ok: bool, mail_ok: Option<bool>) -> Self {
-        if public_ok {
-            return Self::default();
-        }
-        let mail_reachable = mail_ok.unwrap_or(self.mail_reachable);
+    pub(crate) fn after_check(self, reachable: bool) -> Self {
         Self {
-            rounds_until_mail_check: match self.rounds_until_mail_check {
-                0 => MAIL_CHECK_EVERY_ROUNDS - 1,
-                n => n - 1,
-            },
-            mail_reachable,
-            no_route_rounds: if mail_reachable {
-                0
-            } else {
-                self.no_route_rounds.saturating_add(1)
-            },
+            failures: if reachable { 0 } else { self.failures.saturating_add(1) },
         }
     }
 
-    pub(crate) fn online(&self) -> bool {
-        self.no_route_rounds < OFFLINE_AFTER_ROUNDS
+    /// What to publish, or `None` while a first failure waits for its retry:
+    /// publishing "online" then would hide the banner a real drop just raised.
+    pub(crate) fn verdict(&self) -> Option<bool> {
+        match self.failures {
+            0 => Some(true),
+            n if n < OFFLINE_AFTER_FAILURES => None,
+            _ => Some(false),
+        }
+    }
+
+    pub(crate) fn next_check_in(&self) -> Duration {
+        if self.failures == 0 {
+            ONLINE_INTERVAL
+        } else {
+            RETRY_INTERVAL
+        }
     }
 }
 
-/// Pure planner: the mail hosts a failed public probe falls back to, one per
-/// enabled account (deduplicated, in account order). `imap_host` returns the
-/// stored IMAP `(host, port)` of an account, `None` when it has none.
-pub(crate) fn mail_probe_targets(accounts: &[Account], imap_host: &dyn Fn(&str) -> Option<MailHost>) -> Vec<MailHost> {
-    let mut targets: Vec<MailHost> = Vec::new();
+/// Pure planner: the servers of the enabled accounts, each once, in account
+/// order. `imap_host` returns the stored IMAP `(host, port)` of an account,
+/// `None` when it has none. An IMAP server on this computer (a mail bridge) is
+/// left out: it answers without a network and can be stopped with one.
+pub(crate) fn probe_targets(
+    accounts: &[Account],
+    imap_host: &dyn Fn(&str) -> Option<(String, u16)>,
+) -> Vec<ProbeTarget> {
+    let mut targets: Vec<ProbeTarget> = Vec::new();
     for account in accounts.iter().filter(|a| a.enabled) {
         let target = match account.provider.as_str() {
-            "imap" => imap_host(&account.id),
-            "gmail" => Some((GMAIL_PROBE_HOST.0.to_string(), GMAIL_PROBE_HOST.1)),
-            "outlook" => Some((GRAPH_PROBE_HOST.0.to_string(), GRAPH_PROBE_HOST.1)),
+            "imap" => imap_host(&account.id)
+                .filter(|(host, _)| !crate::services::accounts::is_loopback_host(host))
+                .map(|(host, port)| ProbeTarget::Imap(host, port)),
+            "gmail" => Some(ProbeTarget::Api(GMAIL_PROBE_URL.to_string())),
+            "outlook" => Some(ProbeTarget::Api(GRAPH_PROBE_URL.to_string())),
             _ => None,
         };
         if let Some(target) = target {
@@ -232,59 +247,66 @@ pub(crate) fn mail_probe_targets(accounts: &[Account], imap_host: &dyn Fn(&str) 
     targets
 }
 
-/// The mail hosts of the stored accounts. A DB error is logged and leaves
-/// the round with fewer targets, which at worst reads as no route.
-fn load_mail_targets(db: &Database) -> Vec<MailHost> {
-    let accounts = match db.list_accounts() {
-        Ok(accounts) => accounts,
-        Err(e) => {
+/// The servers of the stored accounts, or `None` (logged) when the database
+/// cannot be read.
+fn load_probe_targets(db: &Database) -> Option<Vec<ProbeTarget>> {
+    let load = || -> crate::models::error::Result<Vec<ProbeTarget>> {
+        let accounts = db.list_accounts()?;
+        let mut imap_hosts = std::collections::HashMap::new();
+        for account in accounts.iter().filter(|a| a.enabled && a.provider == "imap") {
+            if let Some(s) = db.get_imap_settings(&account.id)? {
+                imap_hosts.insert(account.id.clone(), (s.imap_host, s.imap_port));
+            }
+        }
+        Ok(probe_targets(&accounts, &|id| imap_hosts.get(id).cloned()))
+    };
+    load()
+        .inspect_err(|e| {
             crate::services::logger::log(
                 "error",
                 "system",
-                format!("connectivity: cannot list accounts for the mail-host probe: {e}"),
+                format!("connectivity: cannot read the accounts for the probe: {e}"),
             );
-            return Vec::new();
-        }
-    };
-    mail_probe_targets(&accounts, &|account_id| match db.get_imap_settings(account_id) {
-        Ok(settings) => settings.map(|s| (s.imap_host, s.imap_port)),
-        Err(e) => {
-            crate::services::logger::log(
-                "error",
-                "system",
-                format!("connectivity: cannot read IMAP settings for the mail-host probe: {e}"),
-            );
-            None
-        }
-    })
+        })
+        .ok()
 }
 
-/// One probe round once the public probe has answered `public_ok`.
-/// `load_targets` runs only when the round tries the mail hosts, so a normal
-/// network costs no DB read and no extra connection.
-async fn probe_round(state: ProbeState, public_ok: bool, load_targets: impl FnOnce() -> Vec<MailHost>) -> ProbeState {
-    let mail_ok = if state.should_check_mail_hosts(public_ok) {
-        Some(any_reachable(&load_targets()).await)
-    } else {
-        None
-    };
-    state.after_round(public_ok, mail_ok)
+/// Whether any of `targets` answers. The APIs are tried first, and the IMAP
+/// hosts only if none answered.
+///
+/// With no targets there is nothing to ask, so the answer is yes: a false
+/// offline would block adding the first account and the sync of a local bridge.
+async fn any_reachable(client: &reqwest::Client, targets: &[ProbeTarget]) -> bool {
+    if targets.is_empty() {
+        return true;
+    }
+    let (apis, imap): (Vec<_>, Vec<_>) = targets.iter().partition(|t| matches!(t, ProbeTarget::Api(_)));
+    any_answers(client, &apis).await || any_answers(client, &imap).await
 }
 
-/// Whether any of `targets` accepts a TCP connection. Connects to all of them
-/// at once and stops at the first success; each connection is closed without
-/// sending a byte.
-async fn any_reachable(targets: &[MailHost]) -> bool {
+/// Checks all of `targets` at once and stops at the first answer.
+async fn any_answers(client: &reqwest::Client, targets: &[&ProbeTarget]) -> bool {
     // `select_ok` panics on an empty iterator.
     if targets.is_empty() {
         return false;
     }
-    let attempts = targets.iter().map(|(host, port)| {
+    let attempts = targets.iter().map(|target| {
         Box::pin(async move {
-            match tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect((host.as_str(), *port))).await {
-                Ok(Ok(_stream)) => Ok(()),
-                _ => Err(()),
-            }
+            let answered = match target {
+                ProbeTarget::Api(url) => client.head(url).send().await.is_ok(),
+                ProbeTarget::Imap(host, port) => {
+                    let connect = tokio::net::TcpStream::connect((host.as_str(), *port));
+                    match tokio::time::timeout(PROBE_TIMEOUT, connect).await {
+                        Ok(Ok(_)) => true,
+                        // Something answered, almost always the server's own
+                        // machine: its sync shows the real error. A firewall
+                        // can refuse too; a false online costs a failed sync.
+                        Ok(Err(e)) => e.kind() == std::io::ErrorKind::ConnectionRefused,
+                        Err(_) => false,
+                    }
+                }
+            };
+            answered.then_some(()).ok_or(())
         })
     });
     futures::future::select_ok(attempts).await.is_ok()
@@ -294,102 +316,43 @@ async fn any_reachable(targets: &[MailHost]) -> bool {
 mod planner_tests {
     use super::*;
 
-    /// Runs `rounds` rounds whose public probe fails and whose mail check, when
-    /// due, returns `mail_ok`. Returns the final state and the rounds (0-based)
-    /// that tried the mail hosts.
-    fn failed_rounds(mut state: ProbeState, rounds: usize, mail_ok: bool) -> (ProbeState, Vec<usize>) {
-        let mut checked = Vec::new();
-        for round in 0..rounds {
-            let mail = if state.should_check_mail_hosts(false) {
-                checked.push(round);
-                Some(mail_ok)
-            } else {
-                None
-            };
-            state = state.after_round(false, mail);
-        }
-        (state, checked)
+    fn after(checks: &[bool]) -> ProbeState {
+        checks
+            .iter()
+            .fold(ProbeState::default(), |state, ok| state.after_check(*ok))
     }
 
     #[test]
-    fn a_normal_network_never_touches_the_mail_hosts() {
-        let mut state = ProbeState::default();
-        for _ in 0..10 {
-            assert!(
-                !state.should_check_mail_hosts(true),
-                "public probe answered: no mail-host connection"
-            );
-            state = state.after_round(true, None);
-            assert!(state.online());
-        }
+    fn a_reachable_server_means_online() {
+        assert_eq!(after(&[true]).verdict(), Some(true));
     }
 
     #[test]
-    fn the_first_failed_round_checks_the_mail_hosts() {
-        assert!(ProbeState::default().should_check_mail_hosts(false));
+    fn one_failure_is_not_published_either_way() {
+        assert_eq!(after(&[true, false]).verdict(), None);
     }
 
     #[test]
-    fn mail_hosts_are_checked_every_fourth_failed_round() {
-        let (_, checked) = failed_rounds(ProbeState::default(), 9, true);
-        assert_eq!(checked, vec![0, 4, 8], "60 s between mail-host checks at a 15 s tick");
+    fn two_consecutive_failures_report_offline() {
+        assert_eq!(after(&[true, false, false]).verdict(), Some(false));
+        assert_eq!(after(&[false, false, false]).verdict(), Some(false));
     }
 
     #[test]
-    fn a_reachable_mail_host_keeps_the_app_online_between_checks() {
-        let (state, _) = failed_rounds(ProbeState::default(), 7, true);
-        assert!(state.online(), "the last mail-host success carries forward");
+    fn a_success_breaks_the_failure_streak() {
+        assert_eq!(after(&[false, true, false]).verdict(), None);
     }
 
     #[test]
-    fn one_round_with_no_route_keeps_the_app_online() {
-        let (state, _) = failed_rounds(ProbeState::default(), 1, false);
-        assert!(state.online());
+    fn one_success_ends_an_outage() {
+        assert_eq!(after(&[false, false, false, true]).verdict(), Some(true));
     }
 
     #[test]
-    fn two_consecutive_rounds_with_no_route_report_offline() {
-        let (state, _) = failed_rounds(ProbeState::default(), 2, false);
-        assert!(!state.online());
-    }
-
-    #[test]
-    fn a_mail_host_success_breaks_the_no_route_streak() {
-        let state = ProbeState::default().after_round(false, Some(false));
-        let (state, _) = failed_rounds(state, 4, true);
-        assert!(
-            state.online(),
-            "round 4 found the mail host, so the streak never reached two"
-        );
-    }
-
-    #[test]
-    fn the_public_probe_answering_again_reports_online_in_that_round() {
-        let (offline, _) = failed_rounds(ProbeState::default(), 3, false);
-        assert!(!offline.online());
-
-        assert!(offline.after_round(true, None).online());
-    }
-
-    #[test]
-    fn a_mail_host_answering_again_reports_online_in_that_round() {
-        let (offline, checked) = failed_rounds(ProbeState::default(), 4, false);
-        assert!(!offline.online());
-        assert_eq!(checked, vec![0]);
-
-        assert!(offline.should_check_mail_hosts(false), "round 4 is a mail-host round");
-        assert!(offline.after_round(false, Some(true)).online());
-    }
-
-    #[test]
-    fn public_probe_recovery_restarts_the_mail_host_cadence() {
-        let (state, _) = failed_rounds(ProbeState::default(), 2, true);
-        let state = state.after_round(true, None);
-
-        assert!(
-            state.should_check_mail_hosts(false),
-            "a new failure streak checks the mail hosts on its first round"
-        );
+    fn checks_are_rare_while_online_and_frequent_after_a_failure() {
+        assert_eq!(after(&[true]).next_check_in(), Duration::from_secs(180));
+        assert_eq!(after(&[true, false]).next_check_in(), Duration::from_secs(15));
+        assert_eq!(after(&[false, false, false]).next_check_in(), Duration::from_secs(15));
     }
 
     fn account(id: &str, provider: &str, enabled: bool) -> Account {
@@ -406,25 +369,32 @@ mod planner_tests {
         }
     }
 
-    fn host(name: &str, port: u16) -> MailHost {
-        (name.to_string(), port)
+    fn api(url: &str) -> ProbeTarget {
+        ProbeTarget::Api(url.to_string())
+    }
+
+    fn imap(host: &str) -> ProbeTarget {
+        ProbeTarget::Imap(host.to_string(), 993)
+    }
+
+    fn stored(_: &str) -> Option<(String, u16)> {
+        Some(("imap.example.com".to_string(), 993))
     }
 
     #[test]
-    fn each_provider_maps_to_the_host_its_sync_talks_to() {
+    fn each_provider_maps_to_the_server_its_sync_talks_to() {
         let accounts = [
             account("a1", "imap", true),
             account("a2", "gmail", true),
             account("a3", "outlook", true),
         ];
-        let imap = |id: &str| (id == "a1").then(|| host("imap.example.com", 993));
 
         assert_eq!(
-            mail_probe_targets(&accounts, &imap),
+            probe_targets(&accounts, &stored),
             vec![
-                host("imap.example.com", 993),
-                host("gmail.googleapis.com", 443),
-                host("graph.microsoft.com", 443),
+                imap("imap.example.com"),
+                api("https://gmail.googleapis.com/"),
+                api("https://graph.microsoft.com/"),
             ]
         );
     }
@@ -432,43 +402,55 @@ mod planner_tests {
     #[test]
     fn disabled_accounts_are_not_probed() {
         let accounts = [account("a1", "gmail", false), account("a2", "imap", false)];
-        let imap = |_: &str| Some(host("imap.example.com", 993));
 
-        assert!(mail_probe_targets(&accounts, &imap).is_empty());
+        assert!(probe_targets(&accounts, &stored).is_empty());
     }
 
     #[test]
-    fn a_host_shared_by_several_accounts_is_probed_once() {
+    fn a_server_shared_by_several_accounts_is_probed_once() {
         let accounts = [
             account("a1", "gmail", true),
             account("a2", "gmail", true),
             account("a3", "imap", true),
             account("a4", "imap", true),
         ];
-        let imap = |_: &str| Some(host("imap.example.com", 993));
 
         assert_eq!(
-            mail_probe_targets(&accounts, &imap),
-            vec![host("gmail.googleapis.com", 443), host("imap.example.com", 993)]
+            probe_targets(&accounts, &stored),
+            vec![api("https://gmail.googleapis.com/"), imap("imap.example.com")]
         );
     }
 
     #[test]
     fn an_imap_account_without_stored_settings_is_skipped() {
-        let accounts = [account("a1", "imap", true)];
-
-        assert!(mail_probe_targets(&accounts, &|_: &str| None).is_empty());
+        assert!(probe_targets(&[account("a1", "imap", true)], &|_: &str| None).is_empty());
     }
 
     #[test]
-    fn no_accounts_means_no_targets() {
-        assert!(mail_probe_targets(&[], &|_: &str| None).is_empty());
+    fn a_mail_bridge_on_this_computer_says_nothing_about_the_network() {
+        let accounts = [account("a1", "imap", true), account("a2", "gmail", true)];
+
+        for host in ["127.0.0.1", "localhost", "::1"] {
+            assert_eq!(
+                probe_targets(&accounts, &|_: &str| Some((host.to_string(), 1143))),
+                vec![api("https://gmail.googleapis.com/")],
+                "{host}"
+            );
+        }
     }
 
     #[test]
-    fn the_api_hosts_match_the_base_urls_sync_uses() {
-        assert!(crate::sync::gmail::GMAIL_API_BASE.starts_with(&format!("https://{}/", GMAIL_PROBE_HOST.0)));
-        assert!(crate::sync::outlook::GRAPH_API_BASE.starts_with(&format!("https://{}/", GRAPH_PROBE_HOST.0)));
+    fn the_api_urls_match_the_base_urls_sync_uses() {
+        assert!(crate::sync::gmail::GMAIL_API_BASE.starts_with(GMAIL_PROBE_URL));
+        assert!(crate::sync::outlook::GRAPH_API_BASE.starts_with(GRAPH_PROBE_URL));
+    }
+
+    #[test]
+    fn api_checks_go_over_tls() {
+        // CASA/DASA 1.1.1: no application traffic may use a plaintext protocol,
+        // even a payload-free reachability check.
+        assert!(GMAIL_PROBE_URL.starts_with("https://"));
+        assert!(GRAPH_PROBE_URL.starts_with("https://"));
     }
 }
 
@@ -477,45 +459,84 @@ mod executor_tests {
     use super::*;
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    async fn listener() -> (TcpListener, MailHost) {
+    async fn listener() -> (TcpListener, ProbeTarget) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("addr").port();
-        (listener, ("127.0.0.1".to_string(), port))
+        (listener, ProbeTarget::Imap("127.0.0.1".to_string(), port))
     }
 
-    /// A port nothing listens on: bind one, then drop the listener.
-    async fn closed_port() -> MailHost {
-        let (listener, host) = listener().await;
-        drop(listener);
-        host
+    /// An API that cannot be reached: nothing listens on its port.
+    async fn dead_api() -> ProbeTarget {
+        let (listener, _) = listener().await;
+        let port = listener.local_addr().expect("addr").port();
+        ProbeTarget::Api(format!("http://127.0.0.1:{port}/"))
+    }
+
+    /// A host no resolver knows (RFC 2606), as every host is without a network.
+    fn unresolvable() -> ProbeTarget {
+        ProbeTarget::Imap("imap.invalid".to_string(), 993)
+    }
+
+    async fn reachable(targets: &[ProbeTarget]) -> bool {
+        any_reachable(&reqwest::Client::new(), targets).await
     }
 
     #[tokio::test]
     async fn one_accepting_host_is_enough() {
         let (_listener, open) = listener().await;
-        let closed = closed_port().await;
 
-        assert!(any_reachable(&[closed, open]).await);
+        assert!(reachable(&[unresolvable(), open]).await);
     }
 
     #[tokio::test]
-    async fn every_host_refusing_means_no_route() {
-        let closed = closed_port().await;
-
-        assert!(!any_reachable(&[closed]).await);
+    async fn no_server_answering_means_no_route() {
+        assert!(!reachable(&[dead_api().await, unresolvable()]).await);
     }
 
     #[tokio::test]
-    async fn no_targets_means_no_route() {
-        assert!(!any_reachable(&[]).await);
+    async fn a_server_that_refuses_the_connection_is_down_but_the_network_is_not() {
+        let (listener, refusing) = listener().await;
+        drop(listener);
+
+        assert!(reachable(&[refusing]).await);
     }
 
     #[tokio::test]
-    async fn the_mail_host_receives_no_payload() {
+    async fn with_no_accounts_the_app_is_not_reported_offline() {
+        assert!(reachable(&[]).await);
+    }
+
+    #[tokio::test]
+    async fn any_http_answer_proves_the_route_and_leaves_the_imap_host_alone() {
+        let server = MockServer::start().await;
+        Mock::given(method("HEAD"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (listener, imap) = listener().await;
+
+        assert!(reachable(&[imap, ProbeTarget::Api(server.uri())]).await);
+
+        let contacted = tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
+        assert!(contacted.is_err(), "the IMAP host must not be contacted");
+    }
+
+    #[tokio::test]
+    async fn an_imap_host_is_tried_when_the_api_does_not_answer() {
+        let (_listener, imap) = listener().await;
+
+        assert!(reachable(&[dead_api().await, imap]).await);
+    }
+
+    #[tokio::test]
+    async fn the_imap_host_receives_no_payload() {
         let (listener, open) = listener().await;
 
-        assert!(any_reachable(&[open]).await);
+        assert!(reachable(&[open]).await);
 
         let (mut stream, _) = listener.accept().await.expect("accept");
         let mut received = Vec::new();
@@ -530,30 +551,89 @@ mod executor_tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_round_whose_public_probe_answers_loads_no_mail_hosts() {
-        let state = probe_round(ProbeState::default(), true, || {
-            panic!("the mail hosts must not be loaded when the public probe answers")
-        })
-        .await;
-
-        assert!(state.online());
+    /// Runs the loop on a paused clock for `run_for`, requesting a recheck at
+    /// each second in `rechecks`. Check `n` returns `results[n]`, or the last
+    /// one. Returns the second of every check and the published verdicts.
+    async fn run_loop(results: &[Option<bool>], rechecks: &[u64], run_for: u64) -> (Vec<u64>, Vec<bool>) {
+        let start = tokio::time::Instant::now();
+        let checks = std::cell::RefCell::new(Vec::new());
+        let verdicts = std::cell::RefCell::new(Vec::new());
+        let recheck = Notify::new();
+        let check = || {
+            let mut checks = checks.borrow_mut();
+            let result = results[checks.len().min(results.len() - 1)];
+            checks.push(start.elapsed().as_secs());
+            async move { result }
+        };
+        let requests = async {
+            for second in rechecks {
+                tokio::time::sleep_until(start + Duration::from_secs(*second)).await;
+                recheck.notify_one();
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::select! {
+            _ = probe_loop(&recheck, check, |v| verdicts.borrow_mut().push(v)) => {}
+            _ = requests => {}
+            _ = tokio::time::sleep(Duration::from_secs(run_for)) => {}
+        }
+        (checks.into_inner(), verdicts.into_inner())
     }
 
-    #[tokio::test]
-    async fn a_blocked_public_probe_with_a_reachable_mail_host_stays_online() {
-        let (_listener, open) = listener().await;
-        let mut state = ProbeState::default();
+    #[tokio::test(start_paused = true)]
+    async fn the_loop_checks_every_three_minutes_while_online() {
+        let (checks, verdicts) = run_loop(&[Some(true)], &[], 400).await;
 
-        for _ in 0..6 {
-            let targets = vec![open.clone()];
-            state = probe_round(state, false, move || targets).await;
-            assert!(state.online());
-        }
+        assert_eq!(checks, vec![0, 180, 360]);
+        assert_eq!(verdicts, vec![true, true, true]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_recheck_does_not_wait_for_the_timer() {
+        let (checks, _) = run_loop(&[Some(true)], &[60], 100).await;
+
+        assert_eq!(checks, vec![0, 60]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flapping_link_is_one_failure_not_several() {
+        // The link drops and returns within a second; both events ask.
+        let (checks, verdicts) = run_loop(&[Some(true), Some(false), Some(true)], &[60, 61], 100).await;
+
+        assert_eq!(checks, vec![0, 60, 75]);
+        assert_eq!(verdicts, vec![true, true], "the single failure is never published");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_outage_is_published_on_the_second_failure_and_retried_every_15_seconds() {
+        let (checks, verdicts) = run_loop(&[Some(false), Some(false), Some(false), Some(true)], &[], 100).await;
+
+        assert_eq!(checks, vec![0, 15, 30, 45]);
+        assert_eq!(verdicts, vec![false, false, true]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_database_does_not_end_an_outage() {
+        let (checks, verdicts) = run_loop(&[Some(false), Some(false), None, Some(false)], &[], 50).await;
+
+        assert_eq!(checks, vec![0, 15, 30, 45], "still retried every 15 s");
+        assert_eq!(verdicts, vec![false, false]);
     }
 
     #[test]
-    fn the_mail_hosts_come_from_the_stored_accounts() {
+    fn an_unreadable_database_is_not_taken_for_having_no_accounts() {
+        let db = Database::new_for_testing().expect("db");
+        assert_eq!(load_probe_targets(&db), Some(vec![]));
+
+        db.connection()
+            .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE accounts;")
+            .expect("drop");
+
+        assert_eq!(load_probe_targets(&db), None);
+    }
+
+    #[test]
+    fn the_targets_come_from_the_stored_accounts() {
         let db = Database::new_for_testing().expect("db");
         let mut imap = crate::models::Account {
             id: "a1".to_string(),
@@ -587,33 +667,12 @@ mod executor_tests {
         db.insert_account(&imap).expect("insert gmail");
 
         assert_eq!(
-            load_mail_targets(&db),
-            vec![
-                ("imap.example.com".to_string(), 993),
-                ("gmail.googleapis.com".to_string(), 443)
-            ]
+            load_probe_targets(&db),
+            Some(vec![
+                ProbeTarget::Imap("imap.example.com".to_string(), 993),
+                ProbeTarget::Api("https://gmail.googleapis.com/".to_string()),
+            ])
         );
-    }
-
-    #[tokio::test]
-    async fn with_no_accounts_a_failed_public_probe_goes_offline_after_two_rounds() {
-        let state = probe_round(ProbeState::default(), false, Vec::new).await;
-        assert!(state.online());
-
-        let state = probe_round(state, false, Vec::new).await;
-        assert!(!state.online());
-    }
-}
-
-#[cfg(test)]
-mod probe_url_tests {
-    use super::PROBE_URL;
-
-    #[test]
-    fn probe_goes_over_tls() {
-        // CASA/DASA 1.1.1: no application traffic may use a plaintext protocol,
-        // even a payload-free reachability check.
-        assert!(PROBE_URL.starts_with("https://"), "probe must use TLS, got {PROBE_URL}");
     }
 }
 

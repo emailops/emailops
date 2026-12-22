@@ -71,10 +71,9 @@ sind:
 
 | Ziel | Wann | Enthält Ihre E-Mails? |
 |---|---|---|
-| Ihr E-Mail-Anbieter (Gmail, Microsoft Graph, Ihr IMAP/SMTP-Server) | Bei jeder Synchronisierung und jedem Versand | Ja — es ist Ihr Postfach |
+| Ihr E-Mail-Anbieter (Gmail, Microsoft Graph, Ihr IMAP/SMTP-Server) | Bei jeder Synchronisierung und jedem Versand sowie alle paar Minuten, bei Fehlschlag öfter, eine leere Prüfung, ob eine Verbindung besteht | Ja — es ist Ihr Postfach |
 | Ihr Kalenderanbieter (Google, Outlook) | Kalendersynchronisierung, falls aktiviert | Nur Kalenderdaten |
 | Der Server eines Kalender-Links, den Sie abonniert haben | Alle paar Minuten, solange der Feed vorhanden ist | Nein |
-| 1.1.1.1 (Cloudflare) | Alle 15 Sekunden bei geöffneter App, eine leere Anfrage, um die Internetverbindung zu prüfen | Nein |
 | Die Server des Absenders | Nur wenn Sie die externen Bilder einer Nachricht laden oder **Abbestellen** bestätigen | Nein, aber der Absender kann möglicherweise erkennen, dass Sie es waren |
 | Hugging Face | Nur während des Downloads eines von Ihnen gewählten KI-Modells | Nein |
 | getemailops.com | Einmal am Tag, um die neueste Versionsnummer zu lesen | Nein |
