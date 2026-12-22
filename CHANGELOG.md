@@ -55,6 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Inline images missing from Outlook mail.** A message whose only attachments
+  were the images inside its text showed empty boxes in their place, whatever
+  the remote content setting. New mail now arrives with them, and mail already
+  downloaded gets them back when you open it. In new mail those images also
+  appear as attachments, as they do for Gmail and IMAP (#423).
 - **Creating a classification rule from an email in All accounts targeted the
   wrong account.** Choosing **Create classification rule…** on an email while in
   the unified view now selects that email's account in **Settings →

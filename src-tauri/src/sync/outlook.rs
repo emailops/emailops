@@ -222,6 +222,18 @@ struct GraphAttachment {
     content_id: Option<String>,
 }
 
+/// Pure: whether `msg` is known to have no attachments, so listing them can be
+/// skipped. `hasAttachments` leaves out inline attachments, so `false` only
+/// settles it for a body that references none.
+fn has_no_attachments(msg: &GraphMessage) -> bool {
+    let references_inline = msg
+        .body
+        .as_ref()
+        .and_then(|body| body.content.as_deref())
+        .is_some_and(|content| content.contains("cid:"));
+    msg.has_attachments == Some(false) && !references_inline
+}
+
 /// What a message's attachment listing holds.
 #[derive(Debug, Default)]
 struct GraphAttachments {
@@ -417,18 +429,20 @@ impl OutlookClient {
         &self,
         msg: GraphMessage,
     ) -> Result<(Email, EmailCategory, Vec<AttachmentInfo>)> {
-        // Only skip the attachments call when Graph explicitly reports `false`.
-        // Some Outlook mailboxes return `hasAttachments` as `null` even when
-        // attachments exist; defaulting that to "no attachments" silently drops
-        // them from the UI. `list_attachments` is cheap and returns empty when
-        // there really are none.
+        // Only skip the attachments call when Graph explicitly reports `false`
+        // and the body references no inline image. Some Outlook mailboxes
+        // return `hasAttachments` as `null` even when attachments exist;
+        // defaulting that to "no attachments" silently drops them from the UI.
+        // `list_attachments` is cheap and returns empty when there really are
+        // none.
         let GraphAttachments {
             files: attachments,
             inline_images,
             ..
-        } = match msg.has_attachments {
-            Some(false) => GraphAttachments::default(),
-            _ => match self.list_attachments(&msg.id).await {
+        } = if has_no_attachments(&msg) {
+            GraphAttachments::default()
+        } else {
+            match self.list_attachments(&msg.id).await {
                 Ok(found) => found,
                 // Transient failures (transport, auth expiry, 429 throttling,
                 // 5xx server outages) MUST propagate so the message is retried
@@ -441,7 +455,7 @@ impl OutlookClient {
                     self.log(&format!("Graph: could not list attachments for {}: {e}", msg.id));
                     GraphAttachments::default()
                 }
-            },
+            }
         };
 
         let (mut email, category) = parse_message(msg);
@@ -1200,16 +1214,8 @@ impl OutlookClient {
     /// Every attachment of a draft, the ones Graph has no bytes for included.
     /// Skipping those, as mail does, would make the draft look complete, and
     /// updating a draft removes every attachment it has upstream.
-    ///
-    /// `hasAttachments` leaves out inline attachments, so `false` only settles
-    /// it for a body that references none.
     async fn draft_attachments(&self, msg: &GraphMessage) -> Result<Vec<crate::models::ProviderDraftAttachment>> {
-        let references_inline = msg
-            .body
-            .as_ref()
-            .and_then(|body| body.content.as_deref())
-            .is_some_and(|content| content.contains("cid:"));
-        if msg.has_attachments == Some(false) && !references_inline {
+        if has_no_attachments(msg) {
             return Ok(Vec::new());
         }
         let found = self.list_attachments(&msg.id).await?;
@@ -2646,6 +2652,62 @@ mod tests {
 
         assert!(results[0].is_ok(), "{:?}", results[0]);
         assert!(started.elapsed() >= Duration::from_secs(2), "{:?}", started.elapsed());
+    }
+
+    /// Graph reports `hasAttachments: false` for a message whose only
+    /// attachments are inline, so its `cid:` images rendered as empty boxes.
+    #[tokio::test]
+    async fn an_inline_only_message_gets_its_images() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for (html, expected, listings) in [
+            (
+                r#"<img src="cid:logo">"#,
+                r#"<img src="data:image/png;base64,aGk=">"#,
+                2,
+            ),
+            ("<p>no images</p>", "<p>no images</p>", 0),
+        ] {
+            let server = MockServer::start().await;
+            let message = serde_json::json!({
+                "id": "m-1",
+                "hasAttachments": false,
+                "body": { "contentType": "html", "content": html },
+            });
+            Mock::given(method("GET"))
+                .and(path("/me/messages/m-1"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&message))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/$batch"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "responses": [{ "id": "0", "status": 200, "body": message }]
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/me/messages/m-1/attachments"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "value": [
+                    { "@odata.type": "#microsoft.graph.fileAttachment", "id": "att-1", "name": "logo.png",
+                      "contentType": "image/png", "contentId": "logo", "isInline": true, "contentBytes": "aGk=" },
+                ]})))
+                .expect(listings)
+                .mount(&server)
+                .await;
+
+            let client = OutlookClient::new("tok".into(), None, None, None).with_base_url(server.uri());
+            // Opening an old message fetches it alone; the sync goes through `$batch`.
+            let (opened, _, _) = client.get_message("m-1").await.expect("message");
+            let mut synced = EmailProvider::batch_get_messages(&client, &["m-1"])
+                .await
+                .expect("batch");
+            let (synced, _, _) = synced.remove(0).expect("synced message");
+
+            assert!(opened.body.contains(expected), "{}", opened.body);
+            assert!(synced.body.contains(expected), "{}", synced.body);
+        }
     }
 
     /// A message whose attachments cannot be listed is still stored — with

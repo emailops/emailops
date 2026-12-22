@@ -1,6 +1,7 @@
-//! Mail stored before inline images were downloaded by attachment id keeps
-//! their `cid:` references, which render as empty boxes, and no later sync
-//! rewrites a stored body. So an old message is fetched again when it is opened.
+//! Mail stored before inline images were downloaded by attachment id (Gmail),
+//! or when inline images were its only attachments (Outlook), keeps their
+//! `cid:` references, which render as empty boxes, and no later sync rewrites a
+//! stored body. So an old message is fetched again when it is opened.
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
