@@ -27,6 +27,7 @@ vi.mock('@/lib/api', () => ({
   setPref: vi.fn(async (key: string, value: string) => void prefs.set(key, value)),
   isSenderTrusted: vi.fn(async (_account: string, sender: string) => trusted.has(sender)),
   listTrustedSenders: vi.fn(async () => [...trusted]),
+  addTrustedSender: vi.fn(async (_account: string, sender: string) => void trusted.add(sender)),
   removeTrustedSender: vi.fn(async (_account: string, sender: string) => void trusted.delete(sender)),
 }));
 
@@ -94,4 +95,24 @@ it('blocks the images of the email already open when its sender is revoked', asy
 
   expect(shownHtml()).not.toContain(IMAGE);
   expect(hasBanner()).toBe(true);
+});
+
+it('shows the images of every open email of a sender once it is trusted', async () => {
+  await act(async () => {
+    root.render(
+      <>
+        <EmailBody html={`<p>1</p><img src="${IMAGE}">`} accountId="a1" senderEmail={SENDER} />
+        <EmailBody html={`<p>2</p><img src="${IMAGE}">`} accountId="a1" senderEmail={SENDER} />
+        <EmailBody html={`<p>3</p><img src="${IMAGE}">`} accountId="a1" senderEmail="other@sender.example.test" />
+      </>,
+    );
+  });
+  const showsImage = () =>
+    [...container.querySelectorAll('[data-testid="frame"]')].map((f) => f.getAttribute('data-html')?.includes(IMAGE));
+  expect(showsImage()).toEqual([false, false, false]);
+
+  const trust = [...container.querySelectorAll('button')].find((b) => b.textContent === 'inbox:emailView.trustSender');
+  await act(async () => trust?.click());
+
+  expect(showsImage()).toEqual([true, true, false]);
 });

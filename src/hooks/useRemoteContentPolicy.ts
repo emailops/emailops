@@ -19,11 +19,11 @@ import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
 import { useLogStore } from '@/stores/logStore';
 
-/** Counts the changes made in the settings, so an email that stays open behind
- *  the dialog reads the preference and the allowlist again. */
+/** Counts the changes to the preference and the allowlist, so every email that
+ *  is open reads both again. */
 const useSettingsChanges = create(() => ({ count: 0 }));
 
-/** Call after saving `privacy.allow_remote_content` or revoking a sender. */
+/** Call after saving `privacy.allow_remote_content`, or trusting or revoking a sender. */
 export function remoteContentSettingsChanged(): void {
   useSettingsChanges.setState((s) => ({ count: s.count + 1 }));
 }
@@ -118,7 +118,11 @@ export function useRemoteContentPolicy(
   }, [emailKey, accountId, senderEmail, settingsChanges, addLog]);
 
   const allowOnce = useCallback(() => setShowImages(true), []);
-  const markSenderTrusted = useCallback(() => setIsTrusted(true), []);
+  const markSenderTrusted = useCallback(() => {
+    setIsTrusted(true);
+    // Other open emails of this sender look it up again.
+    remoteContentSettingsChanged();
+  }, []);
 
   return {
     ready: allowRemoteContent !== null && isTrusted !== null,

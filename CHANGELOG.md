@@ -68,7 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The remote content setting did not reach the open email.** Turning
   **Settings → Privacy → Allow remote content in emails** on or off, or revoking
   a trusted sender there, now updates the email behind the dialog, its banner
-  included, without reopening it (#423).
+  included, without reopening it. **Trust sender** likewise shows the images of
+  every open email from that sender (#423).
 - **Creating a classification rule from an email in All accounts targeted the
   wrong account.** Choosing **Create classification rule…** on an email while in
   the unified view now selects that email's account in **Settings →

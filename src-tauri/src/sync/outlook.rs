@@ -493,16 +493,19 @@ impl OutlookClient {
             if !crate::util::html::references_content_id(&email.body, &image.content_id) {
                 continue;
             }
+            // The largest image that, as base64, still fits in the body.
+            let room = crate::util::html::MAX_INLINED_BODY_BYTES.saturating_sub(email.body.len()) / 4 * 3;
             let data = match image.data {
                 Some(data) => data,
-                // As base64 it would not fit in the body: do not download it.
-                None if (email.body.len() as i64).saturating_add((image.size / 3).saturating_mul(4))
-                    > crate::util::html::MAX_INLINED_BODY_BYTES as i64 =>
-                {
-                    continue
-                }
-                None => match self.fetch_attachment_bytes(&message_id, &image.attachment_id).await {
-                    Ok(bytes) => {
+                None if image.size > room as i64 => continue,
+                None => match self.fetch_inline_image(&message_id, &image.attachment_id, room).await {
+                    Ok(None) => {
+                        self.log(&format!(
+                            "Graph: an inline image of {message_id} is larger than listed and does not fit"
+                        ));
+                        continue;
+                    }
+                    Ok(Some(bytes)) => {
                         use base64::{engine::general_purpose::STANDARD, Engine};
                         STANDARD.encode(bytes)
                     }
@@ -951,7 +954,9 @@ impl OutlookClient {
     }
 
     /// List every attachment ID currently on a draft, following `@odata.nextLink`
-    /// pagination while staying on `self.base_url`'s origin.
+    /// pagination while staying on `self.base_url`'s origin. `Err` when the list
+    /// is not complete: the caller removes these files once it has added theirs,
+    /// and one left out would stay on the draft.
     async fn list_draft_attachment_ids(&self, draft_id: &str) -> Result<Vec<String>> {
         let mut ids = Vec::new();
         let mut next_url = Some(format!(
@@ -959,8 +964,13 @@ impl OutlookClient {
             self.base_url,
             urlencoding::encode(draft_id)
         ));
-        for _ in 0..MAX_ATTACHMENT_PAGES {
-            let Some(url) = next_url.take() else { break };
+        let mut seen_urls = std::collections::HashSet::new();
+        while let Some(url) = next_url {
+            if seen_urls.len() == MAX_ATTACHMENT_PAGES || !seen_urls.insert(url.clone()) {
+                return Err(AppError::SyncError(
+                    "The draft's attachment list repeats a page or has too many".to_string(),
+                ));
+            }
             let response = self.send_get_with_retry(&url, "list draft attachments").await?;
             let listed: GraphAttachmentIds = response.json().await?;
             ids.extend(listed.value.into_iter().map(|a| a.id));
@@ -1318,6 +1328,22 @@ impl OutlookClient {
     // ── Attachment bytes ─────────────────────────────────────────────────────
 
     pub async fn fetch_attachment_bytes(&self, message_id: &str, attachment_id: &str) -> Result<Vec<u8>> {
+        let response = self.request_attachment(message_id, attachment_id).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    /// An attachment of at most `max_bytes`; `None` when it is larger.
+    async fn fetch_inline_image(
+        &self,
+        message_id: &str,
+        attachment_id: &str,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>> {
+        let response = self.request_attachment(message_id, attachment_id).await?;
+        Ok(crate::sync::http_client::read_body_up_to(response, max_bytes).await?)
+    }
+
+    async fn request_attachment(&self, message_id: &str, attachment_id: &str) -> Result<Response> {
         // `$value` returns the raw binary payload of a fileAttachment without
         // the base64 JSON wrapper — cheaper for large files than fetching the
         // full attachment resource.
@@ -1332,7 +1358,7 @@ impl OutlookClient {
             let error_text = response.text().await.unwrap_or_default();
             return Err(AppError::SyncError(format!("Failed to get attachment: {}", error_text)));
         }
-        Ok(response.bytes().await?.to_vec())
+        Ok(response)
     }
 
     // ── HTTP helpers ─────────────────────────────────────────────────────────
@@ -2956,6 +2982,86 @@ mod tests {
         assert!(email.body.contains("cid:big"), "{}", email.body);
         let asked = server.received_requests().await.unwrap_or_default();
         assert!(!asked.iter().any(|r| r.url.path().ends_with("$value")), "{asked:?}");
+    }
+
+    /// Graph can leave `size` out or understate it.
+    #[tokio::test]
+    async fn an_inline_image_larger_than_listed_is_not_read_to_the_end() {
+        let listing = serde_json::json!({ "value": [inline_image("att-1", "big", None)] });
+        let url = crate::sync::http_client::server_with_an_oversized_download(listing);
+        let client = OutlookClient::new("tok".into(), None, None, None).with_base_url(url);
+        let filler = "a".repeat(crate::util::html::MAX_INLINED_BODY_BYTES - 100);
+        let message = serde_json::from_value(serde_json::json!({
+            "id": "m-1", "hasAttachments": true,
+            "body": { "contentType": "html", "content": format!(r#"<img src="cid:big">{filler}"#) },
+        }));
+
+        let (email, _, files) = client
+            .finalize_message(message.expect("message"))
+            .await
+            .expect("readable");
+
+        assert!(email.body.contains("cid:big"));
+        assert_eq!(files.len(), 1);
+    }
+
+    /// 720 bytes are 960 as base64, and the body has room for 1000.
+    #[tokio::test]
+    async fn an_inline_image_that_just_fits_is_loaded() {
+        let filler = "a".repeat(crate::util::html::MAX_INLINED_BODY_BYTES - 1000 - r#"<img src="cid:big">"#.len());
+        let listing = serde_json::json!({ "value": [inline_image("att-1", "big", None)] });
+        let (client, server) = serving_inline_message(&format!(r#"<img src="cid:big">{filler}"#), listing).await;
+        wiremock::Mock::given(wiremock::matchers::path("/me/messages/m-1/attachments/att-1/$value"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![0; 720]))
+            .mount(&server)
+            .await;
+
+        let (email, _, _) = client.get_message("m-1").await.expect("message");
+
+        assert!(email.body.starts_with(r#"<img src="data:image/png;base64,AAAA"#));
+    }
+
+    /// The caller removes upstream what this lists: a partial list would leave
+    /// files on the draft that the user took out.
+    #[tokio::test]
+    async fn a_draft_listing_that_does_not_end_is_an_error() {
+        let server = wiremock::MockServer::start().await;
+        let base_url = server.uri();
+        let endless = move |request: &wiremock::Request| {
+            let page: usize = request
+                .url
+                .path()
+                .rsplit('-')
+                .next()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(1);
+            wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "value": [{ "id": format!("att-{page}") }], "@odata.nextLink": format!("{base_url}/page-{}", page + 1),
+            }))
+        };
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(endless)
+            .mount(&server)
+            .await;
+        let client = OutlookClient::new("tok".into(), None, None, None).with_base_url(server.uri());
+
+        assert!(client.list_draft_attachment_ids("draft").await.is_err());
+        let asked = server.received_requests().await.unwrap_or_default().len();
+        assert_eq!(asked, MAX_ATTACHMENT_PAGES);
+    }
+
+    #[tokio::test]
+    async fn a_draft_listing_that_repeats_a_page_is_an_error_at_once() {
+        let server = wiremock::MockServer::start().await;
+        let client = OutlookClient::new("tok".into(), None, None, None).with_base_url(server.uri());
+        let listing = serde_json::json!({
+            "value": [{ "id": "att-1" }], "@odata.nextLink": format!("{}/page-2", server.uri()),
+        });
+        mount_get(&server, "/me/messages/draft/attachments", 200, listing.clone()).await;
+        mount_get(&server, "/page-2", 200, listing).await;
+
+        assert!(client.list_draft_attachment_ids("draft").await.is_err());
+        assert_eq!(server.received_requests().await.unwrap_or_default().len(), 2);
     }
 
     /// What the client retries and then gives up on says nothing about the message.
@@ -5050,6 +5156,48 @@ mod tests {
                     "PATCH /me/messages/d1",
                     "GET /me/messages/d1/attachments",
                     "POST /me/messages/d1/attachments",
+                ]
+            );
+        });
+    }
+
+    #[test]
+    fn a_draft_whose_attachments_cannot_be_listed_keeps_them_as_they_are() {
+        with_log_seam(async {
+            let server = MockServer::start().await;
+            mount_json(
+                &server,
+                "PATCH",
+                "/me/messages/d1",
+                200,
+                serde_json::json!({ "id": "d1" }),
+            )
+            .await;
+            let listing = serde_json::json!({
+                "value": [{ "id": "old-1" }], "@odata.nextLink": format!("{}/page-2", server.uri()),
+            });
+            mount_json(&server, "GET", "/me/messages/d1/attachments", 200, listing.clone()).await;
+            mount_json(&server, "GET", "/page-2", 200, listing).await;
+
+            let updated = client_for(&server)
+                .update_draft(
+                    "d1",
+                    &["them@example.com".to_string()],
+                    &[],
+                    &[],
+                    "Files",
+                    &EmailBody::plain("draft").without_footer(),
+                    &[file("note.txt", 1024)],
+                )
+                .await;
+
+            assert!(updated.is_err());
+            assert_eq!(
+                requests(&server).await,
+                vec![
+                    "PATCH /me/messages/d1",
+                    "GET /me/messages/d1/attachments",
+                    "GET /page-2"
                 ]
             );
         });

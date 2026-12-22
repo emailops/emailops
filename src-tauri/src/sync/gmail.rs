@@ -1253,6 +1253,31 @@ impl GmailClient {
 
     /// Fetch attachment binary data from Gmail API.
     pub async fn fetch_attachment_bytes(&self, message_id: &str, attachment_id: &str) -> Result<Vec<u8>> {
+        let response = self.request_attachment(message_id, attachment_id).await?;
+        let att: AttachmentResponse = response.json().await?;
+        decode_base64_url_bytes(&att.data)
+    }
+
+    /// An attachment of at most `max_base64` characters as Gmail sends it;
+    /// `None` when it is larger.
+    async fn fetch_inline_image(
+        &self,
+        message_id: &str,
+        attachment_id: &str,
+        max_base64: usize,
+    ) -> Result<Option<Vec<u8>>> {
+        /// Room for the JSON around the data.
+        const ENVELOPE_BYTES: usize = 4096;
+
+        let response = self.request_attachment(message_id, attachment_id).await?;
+        let Some(json) = crate::sync::http_client::read_body_up_to(response, max_base64 + ENVELOPE_BYTES).await? else {
+            return Ok(None);
+        };
+        let att: AttachmentResponse = serde_json::from_slice(&json)?;
+        decode_base64_url_bytes(&att.data).map(Some)
+    }
+
+    async fn request_attachment(&self, message_id: &str, attachment_id: &str) -> Result<Response> {
         let url = format!(
             "{}/users/me/messages/{}/attachments/{}",
             self.base_url, message_id, attachment_id
@@ -1262,14 +1287,7 @@ impl GmailClient {
             let error_text = response.text().await.unwrap_or_default();
             return Err(AppError::SyncError(format!("Failed to get attachment: {}", error_text)));
         }
-
-        #[derive(Deserialize)]
-        struct AttachmentResponse {
-            data: String,
-        }
-
-        let att: AttachmentResponse = response.json().await?;
-        decode_base64_url_bytes(&att.data)
+        Ok(response)
     }
 
     /// `Err` when a part of the body could not be fetched: a stored message is
@@ -1341,14 +1359,23 @@ impl GmailClient {
                 if !crate::util::html::references_content_id(&html, &r.content_id) {
                     continue;
                 }
+                let room = crate::util::html::MAX_INLINED_BODY_BYTES.saturating_sub(html.len());
                 let std_b64 = match r.inline_data {
                     Some(data) => {
                         // URL-safe → standard alphabet; data URIs use standard.
                         data.replace('-', "+").replace('_', "/")
                     }
                     None => match r.attachment_id {
-                        Some(att_id) => match self.fetch_attachment_bytes(message_id, &att_id).await {
-                            Ok(bytes) => {
+                        Some(att_id) => match self.fetch_inline_image(message_id, &att_id, room).await {
+                            Ok(None) => {
+                                crate::services::logger::log(
+                                    "debug",
+                                    "sync",
+                                    format!("Gmail: an inline image of {message_id} does not fit in its body"),
+                                );
+                                continue;
+                            }
+                            Ok(Some(bytes)) => {
                                 use base64::{engine::general_purpose::STANDARD, Engine};
                                 STANDARD.encode(&bytes)
                             }
@@ -1365,6 +1392,11 @@ impl GmailClient {
 
         Ok(html)
     }
+}
+
+#[derive(Deserialize)]
+struct AttachmentResponse {
+    data: String,
 }
 
 /// A reference to an inline image referenced by a `cid:` URL in the HTML body.
@@ -4386,6 +4418,56 @@ mod tests {
         let payload = make_payload("multipart/related", None, Some(vec![html, image]));
 
         assert!(client.extract_body("m-1", &payload).await.is_err());
+    }
+
+    /// The body has no room for it, so it is left out without reading it all.
+    #[tokio::test]
+    async fn an_inline_image_that_does_not_fit_is_not_read_to_the_end() {
+        let url = crate::sync::http_client::server_with_an_oversized_download(serde_json::json!({}));
+        let client = GmailClient::new("tok".into(), None, None, None).with_base_url(url);
+        let mut image = make_part_with_attachment("image/png", "att-1");
+        image.headers = Some(vec![GmailHeader {
+            name: "Content-ID".to_string(),
+            value: "<img-1>".to_string(),
+        }]);
+        let filler = "a".repeat(crate::util::html::MAX_INLINED_BODY_BYTES - 100);
+        let html = make_part(
+            "text/html",
+            Some(&encode(&format!(r#"<img src="cid:img-1">{filler}"#))),
+            None,
+        );
+        let payload = make_payload("multipart/related", None, Some(vec![html, image]));
+
+        let body = client.extract_body("m-1", &payload).await.expect("readable");
+
+        assert!(body.contains("cid:img-1"));
+    }
+
+    /// 720 bytes are 960 as base64, and the body has room for 1000. The JSON
+    /// around them does not count.
+    #[tokio::test]
+    async fn an_inline_image_that_just_fits_is_loaded() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/users/me/messages/m-1/attachments/att-1"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "attachmentId": "x".repeat(400), "size": 720, "data": "A".repeat(960),
+            })))
+            .mount(&server)
+            .await;
+        let client = GmailClient::new("tok".into(), None, None, None).with_base_url(server.uri());
+        let mut image = make_part_with_attachment("image/png", "att-1");
+        image.headers = Some(vec![GmailHeader {
+            name: "Content-ID".to_string(),
+            value: "<img-1>".to_string(),
+        }]);
+        let shown = r#"<img src="cid:img-1">"#;
+        let filler = "a".repeat(crate::util::html::MAX_INLINED_BODY_BYTES - 1000 - shown.len());
+        let html = make_part("text/html", Some(&encode(&format!("{shown}{filler}"))), None);
+        let payload = make_payload("multipart/related", None, Some(vec![html, image]));
+
+        let body = client.extract_body("m-1", &payload).await.expect("message");
+
+        assert!(body.starts_with(r#"<img src="data:image/png;base64,AAAA"#));
     }
 
     #[tokio::test]
