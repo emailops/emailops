@@ -68,6 +68,7 @@ import { deriveChatContext } from '@/lib/chatContext';
 import { type ChatToolEffectPayload, handleChatToolEffect } from '@/lib/chatToolEffects';
 import { accountColorClass } from '@/lib/colors';
 import { fitColumns, LIST_COLUMN, parseWidth, readingAreaRoom, SIDEBAR_COLUMN } from '@/lib/columnResize';
+import { buildPaletteItems, type PaletteTarget } from '@/lib/commandPalette';
 import { plainTextToHtml, plainTextToParagraphsHtml } from '@/lib/composeHtml';
 import { newMessageAccountId } from '@/lib/composeSender';
 import { freshDraftToOpen } from '@/lib/draftOpen';
@@ -77,6 +78,7 @@ import { appendFilterToken, filterToken } from '@/lib/filterQuery';
 import { showGpuRuntimeNotice } from '@/lib/gpuRuntimeNotice';
 import {
   buildInboxQueryFilter,
+  inboxShowsProviderTabs,
   resolveActiveInboxTab,
   resolveVisibleProviderCategories,
   shouldRefetchOnClassificationComplete,
@@ -125,6 +127,7 @@ import {
   useTranslationEnabledStore,
 } from '@/stores/featureToggleStore';
 import { useFilterStore } from '@/stores/filterStore';
+import { useFolderStore } from '@/stores/folderStore';
 import { useFormFillStore } from '@/stores/formFillStore';
 import { useJunkStore } from '@/stores/junkStore';
 import { useLensStore } from '@/stores/lensStore';
@@ -586,9 +589,8 @@ function AppInner() {
     () => virtualCategoriesForScope(virtualCategories, activeAccountId, isUnified, enabledAccountIds),
     [virtualCategories, activeAccountId, isUnified, enabledAccountIds],
   );
-  const showInboxCategoryFilter =
-    (isUnified ? accounts.some((a) => a.enabled && a.provider !== 'imap') : activeAccount?.provider !== 'imap') &&
-    viewMode === 'inbox';
+  const providerTabsShown = inboxShowsProviderTabs(accounts, activeAccount, isUnified);
+  const showInboxCategoryFilter = providerTabsShown && viewMode === 'inbox';
   const visibleInboxProviderKeys = useMemo(
     () =>
       resolveVisibleProviderCategories(
@@ -1595,6 +1597,124 @@ function AppInner() {
     [applySmartFilterQuery],
   );
 
+  // Shared by the sidebar and the cmd+k palette.
+  const handleSelectAccount = useCallback(
+    (id: string) => {
+      // The tag board is scope-aware, so a scope change keeps you on it;
+      // every other view is single-account and returns to the inbox.
+      setViewMode((prev) => planAccountSwitchView(prev));
+      // The search (and the filter it names) carries over: the list says
+      // when it is active and empty, with a button to clear it.
+      setSelectedCategories(new Set<EmailCategory>(['primary']));
+      setActiveAccount(id);
+    },
+    [setSelectedCategories, setActiveAccount],
+  );
+
+  // cmd+k: the places it offers mirror the sidebar and Settings, and opening
+  // one goes through the same handler the sidebar uses.
+  const paletteFolders = useFolderStore((s) => s.folders);
+  const paletteLenses = useLensStore((s) => s.lenses);
+  // The category tabs the inbox shows, whichever view is open now (the inbox's
+  // own list is only computed while it is the view).
+  const paletteInboxCategories = useMemo(
+    () =>
+      resolveVisibleProviderCategories(
+        providerTabsShown ? (availableCategories ?? undefined) : undefined,
+        scopedVirtualCategories,
+      ),
+    [providerTabsShown, availableCategories, scopedVirtualCategories],
+  );
+  const paletteItems = useMemo(
+    () =>
+      isSearchOpen
+        ? buildPaletteItems({
+            t: (key) => t(key as 'sidebar:inbox'),
+            en: (key) => i18n.t(key as 'sidebar:inbox', { lng: 'en' }),
+            accounts,
+            activeAccount,
+            isUnified,
+            aiEnabled,
+            tasksEnabled,
+            memoriesEnabled,
+            lensesEnabled,
+            skillsEnabled,
+            sharedDocsEnabled,
+            calendarEntry: calendarPanelAvailable,
+            folders: paletteFolders,
+            smartFilters,
+            lenses: paletteLenses,
+            inboxCategories: paletteInboxCategories,
+            virtualCategories: scopedVirtualCategories,
+          })
+        : [],
+    [
+      isSearchOpen,
+      t,
+      accounts,
+      activeAccount,
+      isUnified,
+      aiEnabled,
+      tasksEnabled,
+      memoriesEnabled,
+      lensesEnabled,
+      skillsEnabled,
+      sharedDocsEnabled,
+      calendarPanelAvailable,
+      paletteFolders,
+      smartFilters,
+      paletteLenses,
+      paletteInboxCategories,
+      scopedVirtualCategories,
+    ],
+  );
+
+  const handleSelectInboxTab = useCallback(
+    (tab: InboxTabKey) => {
+      setInboxActiveTab(tab);
+      if (tab.kind === 'category') {
+        setSelectedCategories(new Set([tab.category]));
+      } else {
+        setSelectedCategories(new Set(VALID_CATEGORIES));
+      }
+    },
+    [setInboxActiveTab, setSelectedCategories],
+  );
+
+  const runPaletteTarget = useCallback(
+    (target: PaletteTarget) => {
+      switch (target.type) {
+        case 'view':
+          // The sidebar's Chat entry keeps the open email (onOpenChatView).
+          if (target.view === 'chat') setViewMode('chat');
+          else handleSetViewMode(target.view);
+          return;
+        case 'calendar':
+          openRightDock('calendar');
+          return;
+        case 'account':
+          handleSelectAccount(target.accountId);
+          return;
+        case 'lens':
+          void useLensStore.getState().selectLens(target.lensId);
+          handleSetViewMode('lenses');
+          return;
+        case 'filter':
+          applySmartFilterQuery(filterToken(target.filter));
+          return;
+        case 'settings':
+          setSettingsTab(target.tab);
+          return;
+        case 'inboxTab':
+          // Leaving another view resets the inbox filters; the tab is set after.
+          handleSetViewMode('inbox');
+          handleSelectInboxTab(target.tab);
+          return;
+      }
+    },
+    [handleSetViewMode, openRightDock, handleSelectAccount, applySmartFilterQuery, handleSelectInboxTab],
+  );
+
   // Chat "show in list": an `id:` search over the emails an answer cites. The
   // cited emails can sit in any category, and an open email would cover the
   // list, so reset both like a smart filter does.
@@ -1699,18 +1819,6 @@ function AppInner() {
       }
     },
     [setSelectedCategories, setInboxActiveTab],
-  );
-
-  const handleSelectInboxTab = useCallback(
-    (tab: InboxTabKey) => {
-      setInboxActiveTab(tab);
-      if (tab.kind === 'category') {
-        setSelectedCategories(new Set([tab.category]));
-      } else {
-        setSelectedCategories(new Set(VALID_CATEGORIES));
-      }
-    },
-    [setInboxActiveTab, setSelectedCategories],
   );
 
   const handleOpenVirtualCategoriesModal = useCallback((prefillTags?: TagCriterion[]) => {
@@ -1887,15 +1995,7 @@ function AppInner() {
           accounts={accounts}
           activeAccount={activeAccount}
           isUnifiedActive={isUnified}
-          onSelectAccount={(id) => {
-            // The tag board is scope-aware, so a scope change keeps you on it;
-            // every other view is single-account and returns to the inbox.
-            setViewMode((prev) => planAccountSwitchView(prev));
-            // The search (and the filter it names) carries over: the list says
-            // when it is active and empty, with a button to clear it.
-            setSelectedCategories(new Set<EmailCategory>(['primary']));
-            setActiveAccount(id);
-          }}
+          onSelectAccount={handleSelectAccount}
           onAddAccount={() => setIsAddAccountPickerOpen(true)}
           onMoveAccountUp={moveAccountUp}
           onMoveAccountDown={moveAccountDown}
@@ -2333,6 +2433,8 @@ function AppInner() {
         <SearchBar
           accountId={queryAccountId}
           view={isEmailListView(viewMode) ? viewModeToMailbox(viewMode) : 'inbox'}
+          paletteItems={paletteItems}
+          onNavigate={runPaletteTarget}
           onSelectEmail={handleSearchSelect}
           onApplySearch={handleApplySearch}
           onClose={() => setIsSearchOpen(false)}

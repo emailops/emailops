@@ -6,6 +6,7 @@ import {
   buildInboxTabCountQueries,
   formatUnreadBadge,
   groupTagCriteria,
+  inboxShowsProviderTabs,
   MAX_TAGS_PER_GROUP,
   migrateLegacyInboxCategories,
   parseInboxTabKey,
@@ -396,5 +397,19 @@ describe('formatUnreadBadge / buildInboxTabCountQueries', () => {
     expect(queries[1].tagFilter?.excludeTags).toEqual([tag('intent', 'newsletter')]);
     expect(queries[1].tagFilter?.scopedExcludes).toEqual([{ accountIds: ['acc-1'], tags: scopedVc.tags }]);
     expect(queries[4].tagFilter?.accountIds).toEqual(['acc-1']);
+  });
+});
+
+describe('inboxShowsProviderTabs', () => {
+  const acc = (id: string, provider: 'gmail' | 'imap', enabled = true) => ({ id, provider, enabled });
+
+  it('shows provider tabs for a single non-IMAP account only', () => {
+    expect(inboxShowsProviderTabs([acc('g', 'gmail')], acc('g', 'gmail'), false)).toBe(true);
+    expect(inboxShowsProviderTabs([acc('i', 'imap')], acc('i', 'imap'), false)).toBe(false);
+  });
+
+  it('shows them in All accounts when any enabled account is not IMAP', () => {
+    expect(inboxShowsProviderTabs([acc('i', 'imap'), acc('g', 'gmail')], null, true)).toBe(true);
+    expect(inboxShowsProviderTabs([acc('i', 'imap'), acc('g', 'gmail', false)], null, true)).toBe(false);
   });
 });

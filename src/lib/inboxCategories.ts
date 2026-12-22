@@ -223,6 +223,17 @@ export function virtualCategoriesForScope(
  * we synthesize `['primary']` so IMAP users get `All | Primary | <virtuals>`
  * with real split-inbox noise reduction.
  */
+/** Whether the inbox shows provider category tabs: IMAP has no provider
+ *  categories, so a single IMAP account shows none, and All accounts shows them
+ *  when any enabled account is not IMAP. The inbox strip and cmd+k share it. */
+export function inboxShowsProviderTabs(
+  accounts: ReadonlyArray<{ provider: string; enabled: boolean }>,
+  activeAccount: { provider: string } | null,
+  isUnified: boolean,
+): boolean {
+  return isUnified ? accounts.some((a) => a.enabled && a.provider !== 'imap') : activeAccount?.provider !== 'imap';
+}
+
 export function resolveVisibleProviderCategories(
   availableCategories: readonly EmailCategory[] | undefined,
   virtualCategories: readonly VirtualCategory[],

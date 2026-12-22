@@ -233,6 +233,13 @@ Below the signature, **Add "Sent with EmailOps" at the end of the messages I sen
 whether the messages you send end with that line. It is on by default and applies to every
 account; messages already sent keep their footer.
 
+<!-- claim:feat-signatures-5 -->
+You can switch between **Visual** and **HTML** views to paste or edit signature markup directly,
+with a live **Preview** of the cleaned signature and upfront warnings for unsupported tags,
+styles, unsafe URLs, or unresolved `cid:` images. Images keep their own links, dimensions, and
+side-by-side table layout; remote images stay blocked in the preview until you click **Load remote
+images in preview**.
+
 ## Smart filters
 
 <!-- claim:feat-smart-filters-1 -->
@@ -436,6 +443,15 @@ first — exact phrase in subject or sender, then exact phrase in the body, then
 subject or sender, then words close together, then scattered matches — with newest
 conversations first inside each tier. Filters, single-word searches and `OR` queries stay in
 date order.
+
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` on Windows and Linux) also opens places. As you type, the ones your words name
+list above a **Search mail for "…"** row: sidebar views, inbox category and virtual category
+tabs, accounts, the active account's folders, smart filters, lenses and Settings tabs. Enter
+opens the highlighted row and the arrow keys move it; anything else, and any search syntax,
+searches mail. Each word must start a word of the place's name, in your language or in
+English, so a word that only names a kind of place ("settings", "account") still searches
+mail. Accounts show their colour, and each mail hit carries its account's colour on the left.
 
 ## Junk and bulk mail {#junk-and-bulk-mail}
 

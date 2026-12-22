@@ -261,6 +261,14 @@ hinzufügen** fest, ob Ihre gesendeten Nachrichten mit dieser Zeile enden. Die O
 standardmäßig aktiv und gilt für alle Konten; bereits gesendete Nachrichten behalten ihre
 Fußzeile.
 
+<!-- claim:feat-signatures-5 -->
+Sie können zwischen den Ansichten **Visuell** und **HTML** wechseln, um Signatur-Code direkt
+einzufügen oder zu bearbeiten, mit einer Live-**Vorschau** des bereinigten Ergebnisses und
+Hinweisen vor dem Speichern auf nicht unterstützte Tags, Stile, unsichere URLs oder unaufgelöste
+`cid:`-Bilder. Bilder behalten ihre eigenen Links, Abmessungen und das Tabellenlayout; externe
+Bilder bleiben in der Vorschau blockiert, bis Sie auf **Externe Bilder in der Vorschau laden**
+klicken.
+
 ## Intelligente Filter
 
 <!-- claim:feat-smart-filters-1 -->
@@ -474,6 +482,16 @@ zuerst nach Trefferqualität sortiert — genaue Wortfolge in Betreff oder Absen
 Wortfolge im Text, alle Wörter in Betreff oder Absender, eng beieinanderstehende Wörter und
 schließlich verstreute Treffer — innerhalb jeder Stufe mit den neuesten Unterhaltungen zuerst.
 Filter, Einzelwortsuchen und `OR`-Abfragen bleiben nach Datum sortiert.
+
+<!-- claim:feat-search-5 -->
+`⌘K` (`Strg+K` unter Windows und Linux) öffnet auch Orte. Während du tippst, erscheinen die
+Orte, die deine Wörter nennen, über der Zeile **E-Mails nach „…“ durchsuchen**: Ansichten der
+Seitenleiste, Kategorie- und virtuelle Kategorie-Tabs des Posteingangs, Konten, die Ordner des
+aktiven Kontos, intelligente Filter, Linsen und die Tabs der Einstellungen. Enter öffnet die markierte
+Zeile, die Pfeiltasten bewegen sie; alles andere und jede Suchsyntax durchsucht die E-Mails.
+Jedes Wort muss ein Wort des Ortsnamens beginnen, in deiner Sprache oder auf Englisch — ein
+Wort, das nur eine Art von Ort nennt („Einstellungen“, „Konto“), durchsucht also weiter die
+E-Mails. Konten zeigen ihre Farbe, und jeder Treffer trägt links die Farbe seines Kontos.
 
 ## Junk und Massen-E-Mails {#junk-and-bulk-mail}
 

@@ -39,7 +39,7 @@
     "goScheduled": "定时发送",
     "goContacts": "联系人",
     "search": "搜索邮件",
-    "searchPalette": "打开搜索",
+    "searchPalette": "搜索，或跳转到视图、账户或设置",
     "help": "显示键盘快捷键"
   },
   "withKeys": "{{label}}（{{keys}}）"

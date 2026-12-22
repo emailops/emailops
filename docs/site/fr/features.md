@@ -261,6 +261,14 @@ Sous la signature, **Ajouter « Envoyé avec EmailOps » à la fin des messages 
 décide si les messages que vous envoyez se terminent par cette ligne. Elle est activée par
 défaut et s'applique à tous les comptes ; les messages déjà envoyés gardent leur pied de message.
 
+<!-- claim:feat-signatures-5 -->
+Vous pouvez basculer entre les vues **Visuel** et **HTML** pour coller ou modifier le code de
+votre signature directement, avec un **Aperçu** en direct du résultat nettoyé et des avertissements
+préalables pour les balises, styles, URL non sécurisées ou images `cid:` non résolues. Les images
+conservent leurs propres liens, leurs dimensions et leur mise en page en tableau ; les images
+distantes restent bloquées dans l’aperçu jusqu’à ce que vous cliquiez sur **Charger les images
+distantes dans l’aperçu**.
+
 ## Filtres intelligents
 
 <!-- claim:feat-smart-filters-1 -->
@@ -480,6 +488,18 @@ l'expéditeur, expression exacte dans le corps, tous les mots dans l'objet ou l'
 mots proches les uns des autres, puis correspondances dispersées — avec les conversations les
 plus récentes en premier dans chaque niveau. Les filtres, les recherches d'un seul mot et les
 requêtes avec `OR` restent classés par date.
+
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` sous Windows et Linux) ouvre aussi des emplacements. Pendant la saisie, ceux
+que vos mots nomment s'affichent au-dessus de la ligne **Rechercher « … » dans les e-mails** :
+les vues de la barre latérale, les onglets de catégorie et de catégorie virtuelle de la boîte
+de réception, les comptes, les dossiers du compte actif, les filtres intelligents, les filtres dynamiques
+et les onglets des Paramètres. Entrée ouvre la ligne en surbrillance et les flèches la déplacent ;
+tout le reste, et toute syntaxe de recherche, cherche dans les e-mails. Chaque mot doit
+commencer un mot du nom de l'emplacement, dans votre langue ou en anglais : un mot qui ne nomme
+qu'un type d'emplacement (« paramètres », « compte ») cherche donc toujours dans les e-mails.
+Les comptes affichent leur couleur, et chaque e-mail trouvé porte à gauche la couleur de son
+compte.
 
 ## Indésirables et courrier de masse {#junk-and-bulk-mail}
 

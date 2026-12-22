@@ -53,6 +53,8 @@ export interface EmailHtmlFrameProps {
   /** Render in this scheme whatever the app's theme: a document viewer keeps
    *  its paper white on the dark theme, as the PDF viewer does. */
   colorScheme?: Scheme;
+  /** Accessible iframe title; defaults to the email message frame title. */
+  title?: string;
 }
 
 // Defined as a string so we can stamp it into srcDoc. Lives in `<head>` so
@@ -439,6 +441,7 @@ export function EmailHtmlFrame({
   onMailtoLink,
   allowRemoteContent,
   colorScheme,
+  title,
 }: EmailHtmlFrameProps) {
   const { t } = useTranslation(['common', 'inbox']);
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -549,7 +552,7 @@ export function EmailHtmlFrame({
     <>
       <iframe
         ref={frameRef}
-        title={t('inbox:emailView.frameTitle')}
+        title={title ?? t('inbox:emailView.frameTitle')}
         sandbox="allow-scripts"
         srcDoc={srcDoc}
         onLoad={handleLoad}

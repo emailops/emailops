@@ -248,6 +248,13 @@ Debajo de la firma, **Añadir «Enviado con EmailOps» al final de los mensajes 
 si los mensajes que envías terminan con esa línea. Viene activado y se aplica a todas las
 cuentas; los mensajes ya enviados conservan su pie.
 
+<!-- claim:feat-signatures-5 -->
+Puedes alternar entre las vistas **Visual** y **HTML** para pegar o editar código de firma
+directamente, con una **Vista previa** en vivo del resultado limpio y avisos previos por
+etiquetas, estilos, URLs inseguras o imágenes `cid:` sin adjuntar. Las imágenes conservan sus
+propios enlaces, dimensiones y disposición en tabla; las imágenes remotas quedan bloqueadas en la
+vista previa hasta que pulsas **Cargar imágenes remotas en la vista previa**.
+
 ## Filtros inteligentes
 
 <!-- claim:feat-smart-filters-1 -->
@@ -461,6 +468,17 @@ el cuerpo, todas las palabras en el asunto o remitente, palabras cercanas entre 
 último, palabras dispersas — mostrando primero las conversaciones más recientes dentro de
 cada nivel. Los filtros, las búsquedas de una sola palabra y las consultas con `OR` mantienen
 el orden por fecha.
+
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` en Windows y Linux) también abre sitios. Según escribes, los que nombran tus
+palabras aparecen encima de la fila **Buscar «…» en el correo**: las vistas de la barra
+lateral, las pestañas de categoría y de categoría virtual de la bandeja de entrada, las cuentas, las carpetas
+de la cuenta activa, los filtros inteligentes, las lentes y las pestañas de Ajustes. Enter abre
+la fila resaltada y las flechas la mueven; cualquier otra cosa, y cualquier sintaxis de
+búsqueda, busca en el correo. Cada palabra debe empezar una palabra del nombre del sitio, en tu
+idioma o en inglés, así que una palabra que solo nombra un tipo de sitio («ajustes», «cuenta»)
+sigue buscando correo. Las cuentas muestran su color, y cada correo encontrado lleva a la
+izquierda el color de su cuenta.
 
 ## Correo basura y masivo {#junk-and-bulk-mail}
 

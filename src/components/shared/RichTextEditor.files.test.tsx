@@ -99,7 +99,7 @@ async function drop(files: File[]): Promise<{ taken: boolean; event: Event }> {
   return { taken, event };
 }
 
-const inlineImages = () => container.querySelectorAll('.ProseMirror img').length;
+const inlineImages = () => container.querySelectorAll('.ProseMirror img:not(.ProseMirror-separator)').length;
 
 describe('RichTextEditor pasted and dropped files', () => {
   it('attaches pasted files that are not images, without typing their names into the body', async () => {
