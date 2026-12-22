@@ -9,16 +9,19 @@ priority.
 > [CHANGELOG.md](CHANGELOG.md). Restating the version number here only bought a
 > line that went stale every release — it read 0.6.6 while 0.6.8 was out.
 
-## Next up (targeting 0.7.0)
+## Next up
 
 - **Qwen 3.6 27B in the embedded catalog.** Add the unsloth `UD-Q4_K_XL`
   GGUF (~17.6 GB) as a chat option for Apple Silicon Macs with ≥24 GB RAM,
-  once `llama-cpp-2 > 0.1.146` ships bundling llama.cpp b9180+ (the version
-  that introduced Qwen 3.6's hybrid-attention support).
-- **Add more tools to the chat to control application**
-- **Allow to anonymize and copy a thread of emails**: this can be handy if users wants to share that with a remote LLM without exposing sensitive data.
+  if it measures better than the Qwen 3.5 27B it would sit next to.
+- **More chat tools that act on the app itself.**
+- **Keep running in the background.** Closing the window ends the app today,
+  so sync, notifications and scheduled messages stop with it. Next: stay
+  available after closing the window, start with the computer, and open
+  `mailto:` links.
+- **winget and Scoop packages for Windows.**
 
-## On the radar (0.7.0+)
+## On the radar
 
 - **Email-to-event.** The calendar itself has shipped (Google Calendar +
   Microsoft Graph, every calendar of an account in its own colour); what
