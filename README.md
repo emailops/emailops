@@ -30,7 +30,7 @@
 
 ![The inbox with AI tags on each conversation, and the chat panel answering a question with links to the emails it used](.github/assets/inbox.webp)
 
-**Lenses**: invoices read from the mailbox and turned into a table by the default local model.
+**Lenses**: a table and a chart built from the invoices in the mailbox. The amounts are demo data.
 
 ![A Lens of invoices: a chart of the amount per month in EUR and USD, above a table with vendor, period and amount](.github/assets/lenses.webp)
 
