@@ -73,7 +73,14 @@ export function LockGate({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
-      {isLocking && <div data-testid="locking-cover" className="fixed inset-0 z-[9999] bg-gray-50" />}
+      {isLocking && (
+        <div
+          data-testid="locking-cover"
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-gray-50 text-sm text-gray-700"
+        >
+          {t('common:state.saving')}
+        </div>
+      )}
     </>
   );
 }

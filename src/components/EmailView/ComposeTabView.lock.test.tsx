@@ -19,6 +19,7 @@ vi.mock('@/lib/api', () => ({
   saveDraft: vi.fn(async (req: { id?: string }) => ({ id: req.id ?? 'd-new' })),
   deleteDraft: vi.fn(async () => {}),
   sendNewEmail: vi.fn(async () => {}),
+  queueOutgoingEmail: vi.fn(async () => ({ id: 'o1' })),
   generateNewDraft: vi.fn(async () => 'req'),
 }));
 
@@ -94,6 +95,47 @@ describe('ComposeTabView when the app locks', () => {
     await mountTab();
     expect(subject()?.value).toBe('Plan for May');
     expect(storedTab().draftId).toBe('d-new');
+  });
+
+  it('saves again after unlocking what a failed save left out', async () => {
+    useEmailStore.setState({ tabs: [{ ...openedTab, draftId: 'd1' }] });
+    vi.mocked(api.saveDraft).mockRejectedValueOnce(new Error('offline'));
+    await mountTab();
+    await typeSubject('Plan for July');
+    await act(async () => saveBeforeLock());
+
+    act(() => root.unmount());
+    vi.mocked(api.saveDraft).mockClear();
+    await mountTab();
+    await vi.waitFor(() => expect(api.saveDraft).toHaveBeenCalled(), 2000);
+    expect(vi.mocked(api.saveDraft).mock.lastCall?.[0]).toMatchObject({ id: 'd1', subject: 'Plan for July' });
+  });
+
+  it('does not let the app lock before a message being sent is handed over', async () => {
+    let finishSave: () => void = () => {};
+    vi.mocked(api.saveDraft).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSave = () => resolve({ id: 'd-new' } as Awaited<ReturnType<typeof api.saveDraft>>);
+      }),
+    );
+    await mountTab();
+    await typeSubject('Plan for August');
+    const send = container.querySelector<HTMLButtonElement>('[data-testid=compose-tab-send]');
+    if (!send) throw new Error('no Send button');
+    await act(async () => send.click());
+
+    let locked = false;
+    const locking = saveBeforeLock().then(() => {
+      locked = true;
+    });
+    await act(async () => {});
+    expect(locked).toBe(false);
+
+    await act(async () => {
+      finishSave();
+      await locking;
+    });
+    expect(vi.mocked(api.queueOutgoingEmail)).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the text even when the save does not finish in time', async () => {

@@ -22,7 +22,9 @@ pub fn stays_hidden() -> bool {
 }
 
 /// How long the UI has to save its work before the app locks without waiting.
-const LOCK_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Long enough for a slow provider to take a draft; the mailbox is covered
+/// meanwhile.
+const LOCK_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Whether quitting now must ask first.
 pub fn exit_decision() -> research::ExitDecision {
@@ -60,11 +62,11 @@ pub fn hide(app: &AppHandle) {
         logger::log("error", "system", format!("Could not hide the window: {e}"));
         return;
     }
-    if password::begin_locking() {
+    if let Some(lock) = password::begin_locking() {
         events::emit("app-locking", ());
-        std::thread::spawn(|| {
+        std::thread::spawn(move || {
             std::thread::sleep(LOCK_TIME_LIMIT);
-            finish_locking();
+            finish_locking(Some(lock));
         });
     }
     logger::log(
@@ -85,9 +87,9 @@ pub fn hide(app: &AppHandle) {
     }
 }
 
-/// Lock the app, unless it was done already since the window was closed.
-pub fn finish_locking() {
-    if password::finish_locking() {
+/// Lock the app, unless it was done already (see [`password::finish_locking`]).
+pub fn finish_locking(only: Option<u64>) {
+    if password::finish_locking(only) {
         events::emit("app-locked", ());
     }
 }

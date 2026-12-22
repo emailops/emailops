@@ -129,6 +129,8 @@ export interface DraftAutosaver {
   save: (state: ComposeDraftState) => Promise<void>;
   /** The id of the draft row this composer is backing, or undefined if none saved yet. */
   currentId: () => string | undefined;
+  /** Whether the draft row holds exactly this content. */
+  holds: (state: ComposeDraftState) => boolean;
   /** The account that owns `currentId`, or undefined if none saved yet. */
   currentAccountId: () => string | undefined;
   /** Back an existing draft from now on: one the chat saved for this reply. */
@@ -218,6 +220,7 @@ export function createDraftAutosaver(
   return {
     save,
     currentId: () => currentId,
+    holds: (state) => currentId !== undefined && savedDraftContent(state) === stored,
     currentAccountId: () => currentAccountId,
     adopt,
     flush,

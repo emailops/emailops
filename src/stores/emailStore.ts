@@ -440,6 +440,8 @@ export interface ComposeTab {
   /** Backing draft row id when this tab was opened to edit an existing draft.
    *  Auto-save upserts this row instead of creating a new one. */
   draftId?: string;
+  /** The tab holds edits its draft does not: save them when it opens. */
+  unsaved?: boolean;
   /** File-path attachments carried over from the draft being edited, so the tab
    *  can display them, preserve them across auto-saves, and send them. */
   attachments?: DraftAttachment[];

@@ -57,7 +57,7 @@ pub async fn request_default_mail_app() -> Result<()> {
 /// The UI saved its work after `app-locking`.
 #[tauri::command]
 pub async fn finish_locking() -> Result<()> {
-    crate::background_shell::finish_locking();
+    crate::background_shell::finish_locking(None);
     Ok(())
 }
 

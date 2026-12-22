@@ -188,27 +188,35 @@ pub fn mark_session_unlocked() {
     SESSION_UNLOCKED.store(true, std::sync::atomic::Ordering::Release);
 }
 
-/// A lock was asked for and the UI is still saving its work.
-static LOCK_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The lock the UI is still saving its work for; 0 when none is.
+static LOCK_DUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_LOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Start asking for the main password again, as a fresh start would. A locked
 /// session refuses every command, so the UI first saves what it holds; then
-/// [`finish_locking`]. False, and nothing to do, when no password is set or the
-/// app is locked already.
-pub fn begin_locking() -> bool {
+/// [`finish_locking`]. `None`, and nothing to do, when no password is set or
+/// the app is locked already.
+pub fn begin_locking() -> Option<u64> {
     let unlocked = SESSION_UNLOCKED.load(std::sync::atomic::Ordering::Acquire);
     let has_password = HAS_PASSWORD_CACHE.load(std::sync::atomic::Ordering::Acquire) == HAS_PASSWORD_YES;
-    let begins = has_password && unlocked;
-    LOCK_DUE.store(begins, std::sync::atomic::Ordering::Release);
-    begins
+    if !has_password || !unlocked {
+        return None;
+    }
+    let lock = LAST_LOCK.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+    LOCK_DUE.store(lock, std::sync::atomic::Ordering::Release);
+    Some(lock)
 }
 
-/// Lock now. True once per [`begin_locking`]: the UI and the time limit both
-/// call it, and the later one must not lock a session unlocked in between.
-pub fn finish_locking() -> bool {
-    let due = LOCK_DUE.swap(false, std::sync::atomic::Ordering::AcqRel);
+/// Lock now, if a lock is still due. `only`: the lock a time limit was set for,
+/// which must neither lock a session unlocked since nor cut a later one short.
+pub fn finish_locking(only: Option<u64>) -> bool {
+    use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+    let due = match only {
+        Some(lock) => LOCK_DUE.compare_exchange(lock, 0, AcqRel, Acquire).is_ok(),
+        None => LOCK_DUE.swap(0, AcqRel) != 0,
+    };
     if due {
-        SESSION_UNLOCKED.store(false, std::sync::atomic::Ordering::Release);
+        SESSION_UNLOCKED.store(false, Release);
     }
     due
 }
@@ -317,9 +325,9 @@ mod lock_state_tests {
         let _guard = super::locked_session_for_testing();
         super::set_has_password_cache(true);
         super::mark_session_unlocked();
-        assert!(super::begin_locking());
+        assert!(super::begin_locking().is_some());
         assert!(!super::is_app_locked_fast(), "the UI is still saving");
-        assert!(super::finish_locking());
+        assert!(super::finish_locking(None));
         assert!(super::is_app_locked_fast());
     }
 
@@ -328,19 +336,24 @@ mod lock_state_tests {
         let _guard = super::locked_session_for_testing();
         super::set_has_password_cache(true);
         super::mark_session_unlocked();
-        super::begin_locking();
-        super::finish_locking();
+        let first = super::begin_locking();
+        super::finish_locking(None);
         super::mark_session_unlocked();
-        assert!(!super::finish_locking());
+        assert!(!super::finish_locking(first));
         assert!(!super::is_app_locked_fast());
+
+        let second = super::begin_locking();
+        assert!(!super::finish_locking(first), "the UI is still saving for the second");
+        assert!(super::finish_locking(second));
+        assert!(super::is_app_locked_fast());
     }
 
     #[test]
     fn closing_an_already_locked_window_starts_nothing() {
         let _guard = super::locked_session_for_testing();
         super::set_has_password_cache(true);
-        assert!(!super::begin_locking());
-        assert!(!super::finish_locking());
+        assert!(super::begin_locking().is_none());
+        assert!(!super::finish_locking(None));
         assert!(super::is_app_locked_fast());
     }
 
@@ -348,8 +361,8 @@ mod lock_state_tests {
     fn a_session_without_a_password_is_never_locked() {
         let _guard = super::locked_session_for_testing();
         super::set_has_password_cache(false);
-        assert!(!super::begin_locking());
-        assert!(!super::finish_locking());
+        assert!(super::begin_locking().is_none());
+        assert!(!super::finish_locking(None));
         assert!(!super::is_app_locked_fast());
     }
 

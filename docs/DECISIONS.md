@@ -5683,7 +5683,7 @@ command palette, without losing the existing mail search.
 **Decision:** Closing the window hides EmailOps instead of quitting it, on by default once
 onboarding is finished, with one notification the first time and a switch in Settings → System.
 Hiding locks the app again when a main password is set, as quitting did, once open drafts
-and pending actions are saved (five seconds at most); Quit always works while locked, even
+and messages being sent are safe (a minute at most, with the mailbox covered); Quit always works while locked, even
 if research is running. macOS hides the
 application (Dock icon, ⌘Tab); Windows gets a tray icon. Linux keeps quitting on close.
 Starting at sign-in is offered, never turned on by EmailOps; the login entry itself is the
