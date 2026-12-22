@@ -24,6 +24,7 @@ import {
   type Schema,
 } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import {
   type Attributes,
   type CommandProps,
@@ -308,39 +309,42 @@ const Center = Node.create({
  * otherwise read a text-only `<div>` as a plain paragraph.
  */
 /**
- * Syncs `data-signature-dark` on live `[data-emailops-signature]` DOM wrappers
- * using `planEmailScheme(..., 'dark')` so Compose's dark theme adapts styled
- * HTML signatures identically to `EmailHtmlFrame` (inverting light designs,
- * leaving already-dark and plain-text signatures alone) without writing any
- * attribute into the ProseMirror document or serialized email HTML.
+ * Decorates `[data-emailops-signature]` nodes with `data-signature-dark` using
+ * `planEmailScheme(..., 'dark')` so Compose's dark theme adapts styled HTML
+ * signatures identically to `EmailHtmlFrame` (inverting light designs, leaving
+ * already-dark and plain-text signatures alone). Using ProseMirror node
+ * decorations avoids DOM mutations outside ProseMirror's own reconciliation
+ * (which would trigger an infinite DOMObserver loop in WKWebView) and never
+ * writes the attribute into the document or serialized email HTML.
  */
-function syncComposeSignatureDarkScheme(root: HTMLElement): void {
-  for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-emailops-signature]'))) {
-    const hasStyledContent = Boolean(el.querySelector('[style*="color"], [bgcolor], font[color], table'));
-    if (!hasStyledContent) {
-      el.removeAttribute('data-signature-dark');
-      continue;
-    }
-    const mode = planEmailScheme(el.innerHTML, 'dark').invert ? 'invert' : 'native';
-    if (el.getAttribute('data-signature-dark') !== mode) {
-      el.setAttribute('data-signature-dark', mode);
-    }
-  }
+function buildSignatureDarkDecorations(doc: ProseMirrorNode, schema: Schema): DecorationSet {
+  const decorations: Decoration[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'signature') return true;
+    const html = serializeDocHtml(node, schema);
+    if (!/style\s*=|bgcolor\s*=|<table\b|<font\b/i.test(html)) return false;
+    const mode = planEmailScheme(html, 'dark').invert ? 'invert' : 'native';
+    decorations.push(Decoration.node(pos, pos + node.nodeSize, { 'data-signature-dark': mode }));
+    return false;
+  });
+  return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
 }
 
 const SignatureDarkScheme = Extension.create({
   name: 'signatureDarkScheme',
   addProseMirrorPlugins() {
     return [
-      new Plugin({
+      new Plugin<DecorationSet>({
         key: new PluginKey('signatureDarkScheme'),
-        view(editorView) {
-          syncComposeSignatureDarkScheme(editorView.dom);
-          return {
-            update(view) {
-              syncComposeSignatureDarkScheme(view.dom);
-            },
-          };
+        state: {
+          init: (_, state) => buildSignatureDarkDecorations(state.doc, state.schema),
+          apply: (tr, prev, _, newState) =>
+            tr.docChanged ? buildSignatureDarkDecorations(newState.doc, newState.schema) : prev,
+        },
+        props: {
+          decorations(state) {
+            return this.getState(state) ?? DecorationSet.empty;
+          },
         },
       }),
     ];
