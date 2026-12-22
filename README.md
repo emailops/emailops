@@ -28,11 +28,11 @@
 
 **Inbox**: conversations tagged by a model running on your computer.
 
-![The inbox with AI tags for priority, intent and topic on each conversation](.github/assets/inbox.webp)
+![The inbox with AI tags on each conversation, and the chat panel answering a question with links to the emails it used](.github/assets/inbox.webp)
 
 **Lenses**: invoices read from the mailbox and turned into a table by the default local model.
 
-![A Lens listing invoices with vendor, period, amount and currency columns](.github/assets/lenses.webp)
+![A Lens of invoices: a chart of the amount per month in EUR and USD, above a table with vendor, period and amount](.github/assets/lenses.webp)
 
 **Tag Board**: the same mail grouped by company.
 
