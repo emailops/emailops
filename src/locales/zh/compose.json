@@ -217,5 +217,6 @@
     "forwardThread_other": "正在转发对话（{{count}} 封邮件）",
     "draft": "回复 {{sender}} 的草稿 · {{date}}",
     "targetGone": "你回复的邮件已不存在；改为回复最新一封。"
-  }
+  },
+  "invalidLinkUrl": "请输入有效的网址（https://…）、邮箱（mailto:…）或电话链接（tel:…）。"
 }

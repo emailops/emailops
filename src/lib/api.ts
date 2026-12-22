@@ -94,6 +94,7 @@ import type {
   SenderStatus,
   SharedDoc,
   SignatureInput,
+  SignatureInspection,
   SmartFilterPref,
   SmartFilterSuggestion,
   StorageStats,
@@ -283,6 +284,10 @@ export async function getAccountSignature(accountId: string): Promise<AccountSig
 /** Save the account's signature; the backend sanitizes the HTML and returns what it stored. */
 export async function saveAccountSignature(accountId: string, signature: SignatureInput): Promise<AccountSignature> {
   return invoke('save_account_signature', { accountId, signature });
+}
+
+export async function inspectSignatureHtml(html: string): Promise<SignatureInspection> {
+  return invoke('inspect_signature_html', { html });
 }
 
 /** The signature Gmail's own client uses for this account, sanitized and not

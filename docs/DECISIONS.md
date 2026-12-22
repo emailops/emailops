@@ -5677,3 +5677,52 @@ command palette, without losing the existing mail search.
 - *Tabs inside the palette* ("Go to" / "Search"): one more step on every use.
 - *Fuzzy subsequence matching*: scattered letters ("ana" in "Calendario") would take Enter
   away from the mail search.
+
+## 2026-12-21 — HTML signatures: inline linked images, source editor, and backend inspection (#405, #406)
+
+**Decision:** Keep the single `account_signatures.html` model (no DB migration) and extend the
+shared Tiptap schema and outgoing sanitizer so HTML signatures round-trip between Visual mode,
+HTML source mode, and composers:
+- **Inline linked images (`composeEditorExtensions.ts`, `RichTextEditor.tsx`, `composeHtml.ts`):**
+  switch `Image` to `inline: true` with `HTMLAttributes: {}` and verbatim `width`, `height`,
+  `style`, `border`, `align` so `Link` marks survive around `<img>` (`<a href="..."><img ...></a>`)
+  and multiple icons sit side by side; preserve `style` on `Link`, `horizontalRule`, `codeBlock`,
+  and inline formatting marks (`bold`, `italic`, `underline`, `strike`, `sub`, `sup`, `small`),
+  plus `dir` on block/table/cell nodes and `width`/`size`/`color`/`align` on `horizontalRule`;
+  strip conflicting style properties from inline marks in `setStyleProperty` so toolbar colour,
+  font, and size pickers always override styled `<strong>`/`<em>`; handle `NodeSelection` on
+  `image` in the link popover without `extendMarkRange` (normalizing bare emails to `mailto:`,
+  `host:port`, and `tel:`, with inline validation errors); keep `isLocalInline` raster-only
+  (excluding SVG) with filtered live `NodeView` styles; serialize editor HTML and tables over an
+  inert document (`createHTMLDocument('')`) so WebKit never triggers remote image fetches; walk
+  anchor children in `htmlToPlainText` while keeping leading/trailing spaces so linked images keep
+  their alt text and URL.
+- **Backend inspection (`html_sanitizer.rs`, `signatures.rs`, `inspect_signature_html`):** add
+  safe signature CSS properties (`border-radius`, `min-width`, `min-height`, `max-height`,
+  `text-transform`, and `display` restricted to layout values `block | inline | inline-block |
+  table | table-row | table-cell`, excluding `display: none`), allow `tel:` links, enforce
+  `UrlRelative::Deny`, and expose a read-only `inspect_signature_html` command sharing the exact
+  sanitizer, 512 KB cap, embedded-image checks, stripped URL diagnostics, and unresolved `cid:`
+  detection of `save_signature`.
+- **Settings → Signatures (`SignaturesSettings.tsx`, `signaturePreview.ts`):** add a Visual / HTML
+  mode toggle with a sandboxed `EmailHtmlFrame` preview (following the app theme consistently with
+  the email reading pane) of the sanitized,
+  composer-normalized HTML (honoring height-only signature logos via preview-only inline sizing
+  without changing incoming mail CSS), before-vs-after composer-normalization detection, pre-save
+  diagnostics, remote images blocked by default (defense in depth via
+  `neutralizeRemotePreviewImages` plus iframe CSP) with an explicit per-session preview toggle
+  reset on account switch or new remote URLs, and cursor-position `<img>` insertion in HTML mode.
+  Switching HTML → Visual awaits inspection (locking edits during the switch) and syncs both
+  `draft.html` and the Visual editor to `sanitizedHtml` so untrusted CSS/HTML never enters the
+  main WebView DOM.
+**Context:** Issues #405 (HTML source editor, preview, and feedback for signatures) and #406
+(pasting HTML signatures dropped hyperlinks from images).
+**Rejected:**
+- *An atomic non-editable raw-HTML signature block in composers:* breaks Visual ↔ HTML round-trip
+  and prevents per-message signature edits or clean Gmail draft parity.
+- *Duplicating the outgoing allowlist in TypeScript for preview diagnostics:* drifts from Rust
+  `ammonia` and embedded-image header validation.
+- *Allowing unconstrained `display` or `opacity` in `STYLE_PROPERTIES`:* applies to all outgoing
+  mail and would let `display: none` blocks from imported drafts or templates become invisible and
+  uneditable in the visual editor (while keeping standard sizing properties like `max-height` and
+  `font-size` for layout fidelity).

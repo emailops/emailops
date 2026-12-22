@@ -217,5 +217,6 @@
     "forwardThread_other": "Transfert de la conversation ({{count}} messages)",
     "draft": "Brouillon de réponse à {{sender}} · {{date}}",
     "targetGone": "Le message auquel vous répondiez n'existe plus ; réponse au plus récent."
-  }
+  },
+  "invalidLinkUrl": "Saisissez une adresse web valide (https://…), une adresse e-mail (mailto:…) ou un numéro (tel:…)."
 }
