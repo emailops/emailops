@@ -121,8 +121,7 @@ body {
   outline: 1px dashed #d1d5db;
   outline-offset: -1px;
 }
-.ProseMirror td:not([width]):not([style*="width"]),
-.ProseMirror th:not([width]):not([style*="width"]) {
+.ProseMirror :where(td, th):where(:not([width]):not([style*="width"])) {
   min-width: 1.5rem;
 }
 /* Header cells and the caption, which Preflight leaves looking like any
@@ -1741,6 +1740,9 @@ body {
 .dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table) img,
 .dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table) [data-remote-image-placeholder],
 .dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) img,
-.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) [data-remote-image-placeholder] {
+.dark
+  .ProseMirror
+  [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table)
+  [data-remote-image-placeholder] {
   filter: invert(1) hue-rotate(180deg);
 }
