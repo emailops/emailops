@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
+
+PackageIdentifier: EmailOps.EmailOps
+PackageVersion: 0.7.1
+PackageLocale: en-US
+Publisher: EmailOps
+PublisherUrl: https://getemailops.com
+PublisherSupportUrl: https://github.com/emailops/emailops/issues
+PackageName: EmailOps
+PackageUrl: https://github.com/emailops/emailops
+License: Apache-2.0
+LicenseUrl: https://github.com/emailops/emailops/blob/main/LICENSE
+ShortDescription: Privacy-first, AI-native email client that runs its AI on your computer
+Moniker: emailops
+Tags:
+- ai
+- email
+- email-client
+- gmail
+- imap
+- local-ai
+- outlook
+ReleaseNotesUrl: https://github.com/emailops/emailops/releases/tag/v0.7.1
+ManifestType: defaultLocale
+ManifestVersion: 1.28.0

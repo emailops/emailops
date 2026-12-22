@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: EmailOps.EmailOps
+PackageVersion: 0.7.1
+InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+ProductCode: EmailOps
+ReleaseDate: 2026-12-11
+AppsAndFeaturesEntries:
+- DisplayName: EmailOps
+  Publisher: emailops
+  ProductCode: EmailOps
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/emailops/emailops/releases/download/v0.7.1/EmailOps-windows-setup.exe
+  InstallerSha256: 65F49BA496CFBB6EFD5CC021DBC78FE3E2FD4A61EE468332C76BD861F5127F7D
+ManifestType: installer
+ManifestVersion: 1.28.0
