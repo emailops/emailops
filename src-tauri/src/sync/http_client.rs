@@ -40,6 +40,55 @@ pub(crate) fn provider_http_client(request_timeout: Duration) -> reqwest::Client
     }
 }
 
+/// The body of `response`, or `None` once it passes `max_bytes`: the rest is
+/// not read.
+pub(crate) async fn read_body_up_to(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> reqwest::Result<Option<Vec<u8>>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > max_bytes {
+            return Ok(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Some(body))
+}
+
+/// A server whose downloads (`…/attachments/<id>…`) announce 1 GB, send 8 KB
+/// and hang up: only a reader that stops early gets by. Any other path answers
+/// `listing`. Returns its base URL.
+#[cfg(test)]
+pub(crate) fn server_with_an_oversized_download(listing: serde_json::Value) -> String {
+    use std::io::{BufRead, BufReader, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let head: Vec<String> = BufReader::new(&stream)
+                .lines()
+                .map_while(|line| line.ok().filter(|line| !line.is_empty()))
+                .collect();
+            let is_download = head.first().is_some_and(|line| line.contains("/attachments/"));
+            let (length, body) = if is_download {
+                (1_000_000_000, "x".repeat(8 * 1024))
+            } else {
+                let body = listing.to_string();
+                (body.len(), body)
+            };
+            // The client may already have hung up.
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
+            );
+        }
+    });
+    url
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,5 +111,19 @@ mod tests {
 
         assert!(err.is_timeout(), "{err}");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_body_is_read_up_to_the_limit_and_not_past_it() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("12345"))
+            .mount(&server)
+            .await;
+
+        for (max_bytes, expected) in [(5, Some(b"12345".to_vec())), (4, None)] {
+            let response = reqwest::get(server.uri()).await.unwrap();
+            assert_eq!(read_body_up_to(response, max_bytes).await.unwrap(), expected);
+        }
     }
 }

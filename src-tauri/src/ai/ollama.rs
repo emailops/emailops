@@ -1296,7 +1296,7 @@ pub fn parse_search_query_patterns(query: &str) -> Option<ParsedSearchQuery> {
     // Operators and phrases are matched per token, never by byte offsets
     // into a lowercased copy: lowercasing can change a character's byte
     // length (`İ` → `i̇`), so such offsets do not index the original.
-    let tokens = split_query_tokens(query);
+    let tokens = join_spaced_values(split_query_tokens(query));
     let words: Vec<String> = tokens.iter().map(|t| normalize_token(t)).collect();
     let has_word = |w: &str| words.iter().any(|word| word == w);
     let has_seq = |seq: &[&str]| {
@@ -1459,6 +1459,30 @@ fn split_query_tokens(query: &str) -> Vec<String> {
         tokens.push(current);
     }
     tokens
+}
+
+/// Rejoin `before: 2024-07-23` into one token, so the value is not read as a
+/// search term too. The people and subject filters are left out: their words
+/// are taken off the search terms by `filter_words`.
+fn join_spaced_values(tokens: Vec<String>) -> Vec<String> {
+    let takes = |operator: &str, value: &str| match operator.to_lowercase().as_str() {
+        // Any other word stays apart: `after: today` is read by its words.
+        "before:" | "antes:" | "after:" | "despues:" | "después:" => {
+            parse_typed_date(value.trim_matches('"').trim()).is_some()
+        }
+        // A token with a colon is another operator, not the value.
+        "domain:" | "dominio:" | "ext:" => !value.contains(':'),
+        _ => false,
+    };
+
+    let mut joined: Vec<String> = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        match joined.last_mut() {
+            Some(last) if takes(last, &token) => last.push_str(&token),
+            _ => joined.push(token),
+        }
+    }
+    joined
 }
 
 /// Case-insensitive `strip_prefix` for a lowercase `prefix`, returning the
@@ -1980,6 +2004,41 @@ mod pattern_parser_tests {
         let parsed = parse_search_query_patterns(r#"from:ana (invoice OR receipt) -draft "Q3 plan""#).unwrap();
         assert_eq!(parsed.from_filter.as_deref(), Some("ana"));
         assert_eq!(parsed.text, r#"(invoice OR receipt) -draft "Q3 plan""#);
+    }
+
+    #[test]
+    fn a_word_after_a_date_operator_that_is_no_date_keeps_its_meaning() {
+        for query in ["after: today", "after: hoy", "after: this week", "después: esta semana"] {
+            let parsed = parse_search_query_patterns(query).expect(query);
+            assert!(parsed.after_timestamp.is_some(), "{query}");
+        }
+        let parsed = parse_search_query_patterns("from:ana before: lunch").unwrap();
+        assert_eq!(parsed.text, "lunch");
+    }
+
+    #[test]
+    fn a_space_after_an_operator_does_not_make_its_value_a_search_term() {
+        for (spaced, joined) in [
+            ("before: 2024-07-23 budget", "before:2024-07-23 budget"),
+            ("after: 23/07/2024 budget", "after:23/07/2024 budget"),
+            ("antes: 2024-07-23 budget", "antes:2024-07-23 budget"),
+            ("domain: @acme.test budget", "domain:@acme.test budget"),
+            ("ext: .pdf budget", "ext:.pdf budget"),
+            // The word typed again is a search term.
+            ("ext: pdf pdf budget", "ext:pdf pdf budget"),
+            (r#"before: "2024-07-23" budget"#, "before:2024-07-23 budget"),
+            ("BEFORE: 2024-07-23 budget", "before:2024-07-23 budget"),
+            (
+                "después: 2024-01-01 antes: 2024-07-23",
+                "after:2024-01-01 before:2024-07-23",
+            ),
+            ("emails from ana before: 2024-07-23", "from:ana before:2024-07-23"),
+            // An operator is no date: `from:` still counts.
+            ("before: from:ana budget", "from:ana budget"),
+        ] {
+            let parse = |query: &str| format!("{:?}", parse_search_query_patterns(query).expect(query));
+            assert_eq!(parse(spaced), parse(joined), "{spaced}");
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ language, and the update check. AI provider settings have their own recipe
   `mailto:` links. Close the window with WebDriver's `closeWindow`: the process stays, `lsappinfo info -only hidden`
   says `true`, and a main password is asked for again. Never press the sign-in switch or the email-links button on
   the developer's machine: they change the system, and a development build refuses both.
-- `settings.language` UI language and AI output language; four locales with the same keys.
+- `settings.language` UI language and AI output language; five locales (en, es, fr, de, zh) with the same keys.
 - `settings.updates` update check and install prompt.
 - `settings.guard` the generic preference command refuses `security.*` and `app_data_dir` keys.
 - `settings.sidebarDensity` Appearance → Sidebar density: Compact, the default, has shorter rows in the sidebar's

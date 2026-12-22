@@ -65,14 +65,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Indent in the editor.** The compose and reply toolbars have Increase and
   Decrease indent buttons (⌘] / ⌘[, Ctrl+] / Ctrl+[ elsewhere): a paragraph
   moves one step from the margin, and a list item nests under the one above.
+- **HTML signature editor and preview.** **Settings → Signatures** now lets you
+  switch between **Visual** and **HTML** source views, preview the cleaned
+  signature before saving, and see upfront notices for stripped tags, styles,
+  unsafe or relative URLs, unresolved `cid:` images, and remote images (blocked
+  in the preview by default with a per-session button to load them). **Add
+  image** inserts inline `<img>` markup with explicit dimensions at the cursor
+  in HTML mode.
 
 ### Fixed
 
+- **Inline images missing from Outlook mail.** A message whose only attachments
+  were the images inside its text showed empty boxes in their place, whatever
+  the remote content setting, and so did images over about 3 MB and those past
+  the first page of a long attachment list. New mail now arrives with them, and
+  mail already downloaded gets them back when you open it. In new mail those
+  images also appear as attachments, as they do for Gmail and IMAP (#423).
+- **Inline images that some mail programs write differently.** Images whose
+  reference is percent-encoded or in capitals now load on every provider, and
+  on Gmail also those sent with a generic file type. On IMAP this covers new
+  mail only (#423).
+- **The remote content setting did not reach the open email.** Turning
+  **Settings → Privacy → Allow remote content in emails** on or off, or revoking
+  a trusted sender there, now updates the email behind the dialog, its banner
+  included, without reopening it. **Trust sender** likewise shows the images of
+  every open email from that sender (#423).
+- **Pasted HTML signatures dropped hyperlinks on images.** Images in the shared
+  compose and signature editor are now inline nodes that keep surrounding links,
+  explicit dimensions, alternative text, inline styles, and side-by-side table
+  layout through paste, save, compose insertion, and plain-text fallback. You
+  can also edit or remove an image's link from the toolbar when the image is
+  selected.
 - **Creating a classification rule from an email in All accounts targeted the
   wrong account.** Choosing **Create classification rule…** on an email while in
   the unified view now selects that email's account in **Settings →
   Classification**, and the inbox refreshes automatically when background
   reclassification finishes so virtual categories and **Primary** stay current.
+- **A space after `before:` or `after:` made the search find nothing.** With
+  `before: 2024-07-23` the date was also searched as a word. It now works as
+  without the space, and so do `domain:` and `ext:`.
 - **Dark mode could show dark-grey text over a dark canvas on some newsletters.**
   Light emails without an explicit page background (or with dark buttons/badges
   that outnumbered white backgrounds, or `@media (prefers-color-scheme: dark)`

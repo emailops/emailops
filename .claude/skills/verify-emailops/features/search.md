@@ -51,6 +51,8 @@ Live run 11/09/2026: the first four steps proven; evidence in `src-tauri/reports
 | search and Embeddings command arguments | contract (`src/lib/apiContract/busqueda.api.test.ts`) |
 | search box, account chip | vitest (`InboxSearchBox`, `searchQuery`, `Search/*`) |
 | cmd+k places: what is offered under each switch, ranking, search syntax, Enter/arrows/IME, stale folders | vitest (`src/lib/commandPalette`, `Search/SearchBar.palette`) |
+| cmd+k opens a view, switches account, still searches mail | e2e (`Búsqueda/⌘K *`) |
+| several words: every word required, whole phrase first, subject and sender before body, paging through the tiers, FTS as the driving index | unit (`db::emails::text_query`, `db::emails::list` `*rank*`, `services::list`) + vitest (`src/lib/listPaging`, `emailStore.refresh`) |
 | query, empty, clear, trashed mail left out, `is:unread` against the DB | e2e (`Búsqueda/*`) |
 | a walk reaches the end past the old cap, and a filter and any query follow one set of rules (newest match per thread, sorted by thread activity, each view's scope, flagged mail shown) | unit (`db::emails::list`, `services::list`) |
 | refresh merges into a long list, failures show, Retry repeats what failed | vitest (`src/lib/listPaging`, `src/stores/emailStore.refresh`, `src/stores/emailStore.failures`) |

@@ -1704,7 +1704,7 @@ impl ImapClient {
         );
 
         let (mut body, snippet) = extract_body(&parsed);
-        if body.contains("cid:") {
+        if crate::util::html::has_cid_url(&body) {
             body = inline_cid_images(&parsed, body);
         }
         let attachments = extract_attachments(&parsed);
@@ -1905,12 +1905,12 @@ fn inline_cid_images(msg: &mailparse::ParsedMail, mut html: String) -> String {
     let content_id = msg
         .headers
         .get_first_value("Content-ID")
-        .map(|v| v.trim().trim_matches(|c| c == '<' || c == '>').to_string())
+        .map(|v| crate::util::html::trim_content_id(&v).to_string())
         .filter(|v| !v.is_empty());
     if let Some(cid) = content_id {
         match msg.get_body_raw() {
             Ok(bytes) => {
-                let data_uri = format!("data:{};base64,{}", msg.ctype.mimetype, STANDARD.encode(bytes));
+                let data_uri = crate::util::html::image_data_uri(&msg.ctype.mimetype, &STANDARD.encode(bytes));
                 html = crate::util::html::replace_cid_reference(&html, &cid, &data_uri);
             }
             Err(e) => crate::services::logger::log("debug", "sync", format!("IMAP inline image {cid} unreadable: {e}")),
@@ -2031,7 +2031,7 @@ fn parse_draft_unguarded(
         found => found,
     };
     let body_html = html.map(|h| {
-        if h.contains("cid:") {
+        if crate::util::html::has_cid_url(&h) {
             inline_cid_images(&parsed, h)
         } else {
             h

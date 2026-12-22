@@ -1,6 +1,6 @@
 import { Editor } from '@tiptap/react';
-import { describe, expect, it } from 'vitest';
-import { composeEditorExtensions } from './composeEditorExtensions';
+import { describe, expect, it, vi } from 'vitest';
+import { composeEditorExtensions, normalizeComposeHtml } from './composeEditorExtensions';
 
 function createEditor(html: string): Editor {
   return new Editor({ element: null, extensions: composeEditorExtensions, content: html });
@@ -579,7 +579,7 @@ describe('composeEditorExtensions — security hardening', () => {
         '<img src="data:image/png;base64,AAAA" alt="inline" width="150" height="40">' +
         '<img src="cid:logo@example" alt="cid"></p>',
     });
-    const domImgs = Array.from(mount.querySelectorAll('img'));
+    const domImgs = Array.from(mount.querySelectorAll<HTMLImageElement>('img:not(.ProseMirror-separator)'));
     expect(domImgs.map((el) => el.getAttribute('src'))).toEqual(['data:image/png;base64,AAAA', 'cid:logo@example']);
     expect(domImgs[0].getAttribute('width')).toBe('150');
     expect(domImgs[0].getAttribute('height')).toBe('40');
@@ -664,5 +664,316 @@ describe('composeEditorExtensions — indentation', () => {
     editor.commands.indent();
     expect(editor.getHTML()).toBe('<ul><li><p>One</p><ul><li><p>Two</p></li></ul></li></ul>');
     editor.destroy();
+  });
+});
+
+describe('composeEditorExtensions — linked images and HTML signatures (#405, #406)', () => {
+  const PNG_A = 'data:image/png;base64,AAAA';
+  const PNG_B = 'data:image/png;base64,BBBB';
+  const PNG_C = 'data:image/png;base64,CCCC';
+
+  it('preserves HTTPS links, sizes, alt and layout for three linked icons in a table row (#406)', () => {
+    const fixture =
+      '<table><tbody><tr>' +
+      `<td><a href="https://example.com/one"><img src="${PNG_A}" width="24" height="24" alt="One"></a></td>` +
+      `<td><a href="https://example.com/two"><img src="${PNG_B}" width="24" height="24" alt="Two"></a></td>` +
+      `<td><a href="https://example.com/three"><img src="${PNG_C}" width="24" height="24" alt="Three"></a></td>` +
+      '</tr></tbody></table>' +
+      '<p><a href="https://example.com/site">Visit site</a></p>';
+
+    const body = parse(roundTrip(fixture));
+    const links = Array.from(body.querySelectorAll('td a'));
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://example.com/one',
+      'https://example.com/two',
+      'https://example.com/three',
+    ]);
+    const imgs = Array.from(body.querySelectorAll('td a img'));
+    expect(imgs).toHaveLength(3);
+    expect(
+      imgs.map((img) => [
+        img.getAttribute('src'),
+        img.getAttribute('width'),
+        img.getAttribute('height'),
+        img.getAttribute('alt'),
+      ]),
+    ).toEqual([
+      [PNG_A, '24', '24', 'One'],
+      [PNG_B, '24', '24', 'Two'],
+      [PNG_C, '24', '24', 'Three'],
+    ]);
+    expect(body.querySelectorAll('tr')).toHaveLength(1);
+    expect(body.querySelector(':scope > p a')?.getAttribute('href')).toBe('https://example.com/site');
+  });
+
+  it('keeps multiple inline linked images side by side in one paragraph with no Tailwind class leakage', () => {
+    const html =
+      `<p><a href="https://example.com/a"><img src="${PNG_A}" width="20" height="20" alt="A" style="border-radius: 4px"></a> ` +
+      `<a href="https://example.com/b"><img src="${PNG_B}" width="20" height="20" alt="B"></a></p>`;
+    const out = roundTrip(html);
+    const body = parse(out);
+    expect(body.querySelectorAll('p')).toHaveLength(1);
+    const imgs = Array.from(body.querySelectorAll<HTMLImageElement>('p a img'));
+    expect(imgs).toHaveLength(2);
+    expect(imgs[0].getAttribute('class')).toBeNull();
+    expect(imgs[0].style.borderRadius).toBe('4px');
+    expect(imgs[0].closest('a')?.getAttribute('href')).toBe('https://example.com/a');
+    expect(imgs[1].closest('a')?.getAttribute('href')).toBe('https://example.com/b');
+  });
+
+  it('keeps link inline styles and horizontal rule styles through a round trip', () => {
+    const html =
+      '<p dir="rtl"><a href="https://example.com" style="color: rgb(37, 99, 235); text-decoration: none;">Site</a></p>' +
+      '<p><strong style="font-size: 16px; color: #0a4b8c;">Ana Example</strong></p>' +
+      '<hr width="50%" size="1" color="#cccccc" align="left" style="border-top: 1px solid rgb(204, 204, 204);">' +
+      '<pre style="background-color: rgb(243, 244, 246);">code</pre>';
+    const body = parse(roundTrip(html));
+    expect(body.querySelector('p')?.getAttribute('dir')).toBe('rtl');
+    expect(body.querySelector('a')?.getAttribute('style')).toBe('color: rgb(37, 99, 235); text-decoration: none;');
+    const styledStrong = body.querySelector<HTMLElement>('strong');
+    expect(styledStrong?.getAttribute('style')).toContain('font-size: 16px');
+    expect(styledStrong?.getAttribute('style')).toContain('rgb(10, 75, 140)');
+    expect(body.querySelector('hr')?.getAttribute('style')).toBe('border-top: 1px solid rgb(204, 204, 204);');
+    expect(body.querySelector('hr')?.getAttribute('width')).toBe('50%');
+    expect(body.querySelector('pre')?.getAttribute('style')).toBe('background-color: rgb(243, 244, 246);');
+
+    const rtlCell = parse(roundTrip('<table><tbody><tr><td dir="rtl">Shalom</td></tr></tbody></table>')).querySelector(
+      'td',
+    );
+    expect(rtlCell?.getAttribute('dir')).toBe('rtl');
+  });
+
+  it('lets toolbar color and font-size override styles on bold/italic marks (N2)', () => {
+    const editor = createEditor('<p><strong style="color: rgb(10, 75, 140); font-size: 16px;">Ana</strong></p>');
+    editor.chain().selectAll().setColor('rgb(220, 38, 38)').run();
+    const out = parse(editor.getHTML());
+    const strong = out.querySelector<HTMLElement>('strong');
+    const span = out.querySelector<HTMLElement>('span');
+    expect(strong?.style.color).toBe('');
+    expect(strong?.style.fontSize).toBe('16px');
+    expect(span?.style.color).toBe('rgb(220, 38, 38)');
+    editor.destroy();
+  });
+
+  it('blocks SVG data URLs and unsafe live styles inside the live Image NodeView', () => {
+    const mount = document.createElement('div');
+    const editor = new Editor({
+      element: mount,
+      extensions: composeEditorExtensions,
+      content:
+        '<p><img src="data:image/svg+xml;base64,PHN2Zy8+" alt="svg">' +
+        `<img src="${PNG_A}" alt="logo" height="32" style="border-radius: 4px; background-image: url(https://tracker.example/p.png); position: fixed"></p>`,
+    });
+    const domImgs = Array.from(mount.querySelectorAll<HTMLImageElement>('img:not(.ProseMirror-separator)'));
+    expect(domImgs).toHaveLength(1);
+    expect(domImgs[0].getAttribute('src')).toBe(PNG_A);
+    expect(domImgs[0].style.borderRadius).toBe('4px');
+    expect(domImgs[0].style.backgroundImage).toBe('');
+    expect(domImgs[0].style.position).toBe('');
+    expect(domImgs[0].className).toContain('h-auto');
+    expect(domImgs[0].className).toContain('inline-block');
+    const placeholder = mount.querySelector('[data-remote-image-placeholder="true"]');
+    expect(placeholder).not.toBeNull();
+    expect(placeholder?.getAttribute('contenteditable')).toBe('false');
+    editor.destroy();
+  });
+
+  it('strips remote CSS url() declarations on paste so live editor DOM never fetches trackers', () => {
+    const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+    editor.view.pasteHTML(
+      '<p><a href="https://example.com" style="color: rgb(37, 99, 235); background-image: url(https://tracker.example/p.png)">Hi</a></p>',
+      new Event('paste') as ClipboardEvent,
+    );
+    const link = parse(editor.getHTML()).querySelector('a');
+    expect(link?.getAttribute('style')).toContain('color');
+    expect(link?.getAttribute('style')).not.toContain('tracker.example');
+    editor.destroy();
+  });
+
+  it('drops WebKit computed-style clipboard noise on paste while keeping email layout styles and text-decoration', () => {
+    const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+    editor.view.pasteHTML(
+      '<table><tbody><tr>' +
+        '<td style="vertical-align: middle; padding: 0px 14px 0px 0px; -webkit-text-stroke-width: 0px; orphans: 2; widows: 2; cursor: pointer; filter: none; font-variant-caps: normal; word-spacing: 0px">' +
+        `<a href="https://example.com" style="color: rgb(31, 32, 33); text-decoration-line: none; text-decoration-style: initial; text-decoration-thickness: initial; outline: none; display: none">` +
+        `<img src="${PNG_A}" width="60" height="60" alt="Acme" style="display: block; width: 60px; height: 60px; border-radius: 13px; outline: none">` +
+        '</a></td></tr></tbody></table>',
+      new Event('paste') as ClipboardEvent,
+    );
+    const html = editor.getHTML();
+    for (const noisy of [
+      '-webkit-text-stroke-width',
+      'orphans',
+      'widows',
+      'cursor',
+      'filter',
+      'font-variant-caps',
+      'word-spacing',
+      'outline',
+      'text-decoration-line',
+      'text-decoration-style',
+      'text-decoration-thickness',
+      'display: none',
+    ]) {
+      expect(html).not.toContain(noisy);
+    }
+    const root = parse(html);
+    const link = root.querySelector('a');
+    const img = root.querySelector('img');
+    expect(link?.getAttribute('href')).toBe('https://example.com');
+    expect(link?.getAttribute('style')).toContain('text-decoration: none');
+    expect(img?.getAttribute('style')).toContain('border-radius: 13px');
+    expect(img?.getAttribute('style')).toContain('display: block');
+    editor.destroy();
+  });
+
+  it('preserves orphan <td>/<tr> table fragments, styled <a> links, and plain brand domains on HTML paste', () => {
+    const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+    const orphanCells =
+      '<meta charset="utf-8"><!--StartFragment-->' +
+      `<td valign="middle" style="vertical-align: middle; padding: 0px 14px 0px 0px"><a href="https://acme.example/" style="text-decoration: none"><img src="${PNG_A}" width="60" height="60" alt="Acme"></a></td>` +
+      '<td width="2" bgcolor="#f3a85c" style="width: 2px; background-color: rgb(243, 168, 92)"><div>&nbsp;</div></td>' +
+      '<td valign="middle" style="vertical-align: middle; padding: 0px 0px 0px 14px">' +
+      '<div style="color: rgb(31, 32, 33)">Alex Rivera</div>' +
+      '<div style="color: rgb(31, 32, 33)">Acme<span style="color: rgb(156, 92, 27)">.ai</span></div>' +
+      '<div><a href="https://acme.example/" style="font-weight: 600; color: rgb(31, 32, 33); text-decoration: none">acme.example</a>' +
+      '<span style="color: rgb(95, 87, 79)"> · </span>' +
+      '<a href="mailto:alex@acme.example" style="color: rgb(95, 87, 79); text-decoration: none">alex@acme.example</a></div>' +
+      '</td><!--EndFragment-->';
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        getData: (type: string) => (type === 'text/html' ? orphanCells : ''),
+        files: [],
+      },
+    });
+    editor.view.dom.dispatchEvent(pasteEvent);
+    const root = parse(editor.getHTML());
+
+    // 3-column table layout survived intact instead of flattening into vertical paragraphs.
+    const cells = root.querySelectorAll('table tr > td');
+    expect(cells).toHaveLength(3);
+    expect(cells[1].getAttribute('width')).toBe('2');
+    expect(cells[1].getAttribute('bgcolor')).toBe('#f3a85c');
+
+    // Existing styled links kept their https:// href, color, and text-decoration: none.
+    const links = Array.from(root.querySelectorAll('a'));
+    const siteLink = links.find((a) => a.textContent === 'acme.example');
+    expect(siteLink?.getAttribute('href')).toBe('https://acme.example/');
+    expect(siteLink?.getAttribute('style')).toContain('text-decoration: none');
+    expect(siteLink?.getAttribute('style')).toContain('color: rgb(31, 32, 33)');
+
+    const mailLink = links.find((a) => a.textContent === 'alex@acme.example');
+    expect(mailLink?.getAttribute('href')).toBe('mailto:alex@acme.example');
+    expect(mailLink?.getAttribute('style')).toContain('text-decoration: none');
+
+    // Plain brand text "Acme.ai" was NOT turned into an unwanted hyperlink.
+    expect(links.some((a) => a.textContent?.includes('Acme.ai'))).toBe(false);
+    editor.destroy();
+  });
+
+  it('keeps plain-text URL/email auto-linking and links unlinked https:// URLs in HTML pastes (C1)', () => {
+    const pasteWithData = (data: { text?: string; html?: string }) => {
+      const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+      const ev = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(ev, 'clipboardData', {
+        value: {
+          getData: (type: string) => {
+            if (type === 'text/html') return data.html ?? '';
+            if (type === 'text/plain') return data.text ?? '';
+            return '';
+          },
+          files: [],
+        },
+      });
+      editor.view.dom.dispatchEvent(ev);
+      const html = editor.getHTML();
+      editor.destroy();
+      return parse(html);
+    };
+
+    // Plain text: bare domain, explicit URL + email, mixed brand + explicit URL all link.
+    const bare = pasteWithData({ text: 'example.com' });
+    expect(bare.querySelectorAll('a')).toHaveLength(1);
+
+    const urlAndEmail = pasteWithData({ text: 'https://example.com/a and ana@example.com' });
+    expect(Array.from(urlAndEmail.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+      'https://example.com/a',
+      'mailto:ana@example.com',
+    ]);
+
+    const mixed = pasteWithData({ text: 'See Acme.ai at https://example.com/a' });
+    expect(mixed.querySelectorAll('a')).toHaveLength(2);
+
+    // HTML paste: unlinked explicit https:// URL still links, while styled <a> keeps its style.
+    const htmlWithRawUrl = pasteWithData({
+      html: '<p><a href="https://example.com/styled" style="color: rgb(31, 32, 33); text-decoration: none">https://example.com/styled</a> and https://example.com/raw</p>',
+    });
+    const htmlLinks = Array.from(htmlWithRawUrl.querySelectorAll('a'));
+    expect(htmlLinks.map((a) => a.getAttribute('href'))).toEqual([
+      'https://example.com/styled',
+      'https://example.com/raw',
+    ]);
+    expect(htmlLinks[0].getAttribute('style')).toContain('text-decoration: none');
+  });
+
+  it('preserves Windows CF_HTML orphan table cells wrapped in <html><body><!--StartFragment--> (C5)', () => {
+    const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+    const cfHtml = '<html><body><!--StartFragment--><td>A</td><td>B</td><!--EndFragment--></body></html>';
+    const ev = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(ev, 'clipboardData', {
+      value: {
+        getData: (type: string) => (type === 'text/html' ? cfHtml : ''),
+        files: [],
+      },
+    });
+    editor.view.dom.dispatchEvent(ev);
+    const cells = parse(editor.getHTML()).querySelectorAll('table tr > td');
+    expect(cells).toHaveLength(2);
+    expect(cells[0].textContent).toBe('A');
+    expect(cells[1].textContent).toBe('B');
+    editor.destroy();
+  });
+
+  it('sets data-signature-dark on live compose signatures using planEmailScheme without polluting serialized HTML (C4)', () => {
+    const inspectDarkAttr = (signatureInnerHtml: string) => {
+      const mount = document.createElement('div');
+      const editor = new Editor({
+        element: mount,
+        extensions: composeEditorExtensions,
+        content: `<p>Hi</p><div data-emailops-signature="">${signatureInnerHtml}</div>`,
+      });
+      const attr = mount.querySelector('[data-emailops-signature]')?.getAttribute('data-signature-dark') ?? null;
+      const serialized = editor.getHTML();
+      editor.destroy();
+      return { attr, serialized };
+    };
+
+    const plain = inspectDarkAttr('<p>Ana Lopez</p>');
+    expect(plain.attr).toBeNull();
+    expect(plain.serialized).not.toContain('data-signature-dark');
+
+    const lightDesigned = inspectDarkAttr('<p style="color: rgb(31, 32, 33)">Alex Rivera</p>');
+    expect(lightDesigned.attr).toBe('invert');
+    expect(lightDesigned.serialized).not.toContain('data-signature-dark');
+
+    const alreadyDark = inspectDarkAttr(
+      '<table><tbody><tr><td bgcolor="#111827" style="background-color: #111827; color: #ffffff"><p style="color: #ffffff">Alex</p></td></tr></tbody></table>',
+    );
+    expect(alreadyDark.attr).toBe('native');
+    expect(alreadyDark.serialized).not.toContain('data-signature-dark');
+  });
+
+  it('normalizes HTML headlessly over an inert document without creating <img> on window.document', () => {
+    const createElSpy = vi.spyOn(document, 'createElement');
+    const out = normalizeComposeHtml(
+      '<table><tbody><tr><td><a href="https://example.com"><img src="https://tracker.example/logo.png" width="40" height="20" alt="Logo"></a></td></tr></tbody></table>',
+    );
+    const createdImgsOnWindowDoc = createElSpy.mock.calls.filter(([tag]) => String(tag).toLowerCase() === 'img');
+    createElSpy.mockRestore();
+    expect(createdImgsOnWindowDoc).toHaveLength(0);
+    expect(out).toContain('https://example.com');
+    expect(out).toContain('https://tracker.example/logo.png');
+    expect(out).toContain('width="40"');
   });
 });

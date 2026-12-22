@@ -261,6 +261,14 @@ Sous la signature, **Ajouter « Envoyé avec EmailOps » à la fin des messages 
 décide si les messages que vous envoyez se terminent par cette ligne. Elle est activée par
 défaut et s'applique à tous les comptes ; les messages déjà envoyés gardent leur pied de message.
 
+<!-- claim:feat-signatures-5 -->
+Vous pouvez basculer entre les vues **Visuel** et **HTML** pour coller ou modifier le code de
+votre signature directement, avec un **Aperçu** en direct du résultat nettoyé et des avertissements
+préalables pour les balises, styles, URL non sécurisées ou images `cid:` non résolues. Les images
+conservent leurs propres liens, leurs dimensions et leur mise en page en tableau ; les images
+distantes restent bloquées dans l’aperçu jusqu’à ce que vous cliquiez sur **Charger les images
+distantes dans l’aperçu**.
+
 ## Filtres intelligents
 
 <!-- claim:feat-smart-filters-1 -->

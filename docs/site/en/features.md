@@ -233,6 +233,13 @@ Below the signature, **Add "Sent with EmailOps" at the end of the messages I sen
 whether the messages you send end with that line. It is on by default and applies to every
 account; messages already sent keep their footer.
 
+<!-- claim:feat-signatures-5 -->
+You can switch between **Visual** and **HTML** views to paste or edit signature markup directly,
+with a live **Preview** of the cleaned signature and upfront warnings for unsupported tags,
+styles, unsafe URLs, or unresolved `cid:` images. Images keep their own links, dimensions, and
+side-by-side table layout; remote images stay blocked in the preview until you click **Load remote
+images in preview**.
+
 ## Smart filters
 
 <!-- claim:feat-smart-filters-1 -->

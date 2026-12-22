@@ -818,7 +818,7 @@ async function afterWizard() {
     return ok((await catalogRows()).length > 0 && !/API Key/i.test(ai), 'In-app es el backend de fábrica', 'el backend de fábrica no es In-app');
   });
   await claim('priv-there-no-2', 'apagado de fábrica', {
-    covers: ['it is off by default, and it takes a deliberate change in Settings → AI Backend & Models plus your own API key to enable'],
+    covers: ['OpenRouter is off by default, and it takes a deliberate change in Settings → AI Backend & Models plus your own API key to enable'],
     how: 'En una instalación nueva el backend es In-app, no OpenRouter; al elegir OpenRouter el formulario pide una clave de API.',
   }, async ({ doc }) => {
     doc.match(/off by default/);
