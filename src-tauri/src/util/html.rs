@@ -219,16 +219,58 @@ pub fn trim_content_id(raw: &str) -> &str {
     raw.trim().trim_matches(|c| c == '<' || c == '>').trim()
 }
 
-/// Where the id starts in every `cid:` URL of `html`. The scheme has no case.
+/// The raster format of an image, from its first 12 bytes.
+fn sniff_image_type(start: &[u8]) -> Option<&'static str> {
+    match start {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// An inline image as a `data:` URI. One sent as `application/octet-stream`
+/// gets the type its bytes show: the editor and the CSS sanitizer only take
+/// `data:image/…`.
+pub fn image_data_uri(mime_type: &str, base64_data: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    let sniffed = if mime_type.eq_ignore_ascii_case("application/octet-stream") {
+        // 16 characters of base64 are 12 bytes.
+        base64_data
+            .get(..16)
+            .and_then(|start| STANDARD.decode(start).ok())
+            .and_then(|start| sniff_image_type(&start))
+    } else {
+        None
+    };
+    let mime_type = sniffed.unwrap_or(mime_type);
+    format!("data:{mime_type};base64,{base64_data}")
+}
+
+/// Where the id starts in every `cid:` URL of `html`. The scheme has no case,
+/// and a longer word that ends like it (`acid:`) is not one.
 fn cid_url_ids(html: &str) -> impl Iterator<Item = usize> + '_ {
     html.match_indices(':').filter_map(|(colon, _)| {
-        let scheme = html.as_bytes().get(colon.checked_sub(3)?..colon)?;
-        scheme.eq_ignore_ascii_case(b"cid").then_some(colon + 1)
+        let scheme = html.get(colon.checked_sub(3)?..colon)?;
+        let before = html[..colon - 3].chars().next_back();
+        let in_word = before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '+'));
+        (scheme.eq_ignore_ascii_case("cid") && !in_word).then_some(colon + 1)
     })
 }
 
-fn ends_cid_reference(c: char) -> bool {
-    matches!(c, '"' | '\'' | ')' | '>') || c.is_whitespace()
+/// How a quote is written inside an attribute that uses the same quote.
+const QUOTE_ENTITIES: [&str; 6] = ["&quot;", "&#34;", "&#x22;", "&apos;", "&#39;", "&#x27;"];
+
+/// Whether a `cid:` URL ends where `rest` starts.
+fn ends_cid_reference(rest: &str) -> bool {
+    rest.is_empty()
+        || rest.starts_with(|c: char| matches!(c, '"' | '\'' | ')' | '>') || c.is_whitespace())
+        || QUOTE_ENTITIES.iter().any(|quote| {
+            rest.get(..quote.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(quote))
+        })
 }
 
 /// Longest `Content-ID` looked for: a header line cannot be longer (RFC 5322).
@@ -246,7 +288,9 @@ fn content_id_len(rest: &str, content_id: &str) -> Option<usize> {
     for expected in content_id.bytes() {
         let escaped = || {
             let hex = rest.get(len + 1..len + 3)?;
-            u8::from_str_radix(hex, 16).ok()
+            // `from_str_radix` also takes a sign.
+            let digits = hex.bytes().all(|b| b.is_ascii_hexdigit());
+            digits.then(|| u8::from_str_radix(hex, 16).ok())?
         };
         if *bytes.get(len)? == b'%' && escaped() == Some(expected) {
             len += 3;
@@ -256,8 +300,7 @@ fn content_id_len(rest: &str, content_id: &str) -> Option<usize> {
             return None;
         }
     }
-    let after = rest.get(len..)?.chars().next();
-    after.is_none_or(ends_cid_reference).then_some(len)
+    ends_cid_reference(rest.get(len..)?).then_some(len)
 }
 
 /// Whether `html` holds any `cid:` URL.
@@ -275,8 +318,13 @@ pub fn references_content_id(html: &str, content_id: &str) -> bool {
 pub fn count_cid_references(html: &str) -> usize {
     cid_url_ids(html)
         .filter(|start| {
-            let opened = html[..start - "cid:".len()].trim_end().ends_with(['"', '\'', '=', '(']);
-            opened && !html[*start..].starts_with(char::is_whitespace)
+            let before = html[..start - "cid:".len()].trim_end();
+            let opened = before.ends_with(['"', '\'', '=', '('])
+                || QUOTE_ENTITIES.iter().any(|quote| {
+                    let last = before.len().checked_sub(quote.len()).and_then(|at| before.get(at..));
+                    last.is_some_and(|last| last.eq_ignore_ascii_case(quote))
+                });
+            opened && !ends_cid_reference(&html[*start..])
         })
         .count()
 }
@@ -360,9 +408,58 @@ mod tests {
             ("cid:a cid:a cid:a", "a cid:a", "X cid:a"),
             ("é:cid:ñ cid:é", "é", "é:cid:ñ X"),
             ("cid:%C3%A9", "é", "X"),
+            // Quotes inside an attribute are written as entities.
+            (
+                "url(&quot;cid:a&quot;) url(&#39;cid:a&#39;)",
+                "a",
+                "url(&quot;X&quot;) url(&#39;X&#39;)",
+            ),
+            ("url(&#x27;cid:a&#X27;)", "a", "url(&#x27;X&#X27;)"),
+            ("cid:a&b", "a", "cid:a&b"),
+            // An escape is two hex digits, with no sign.
+            ("cid:a%+1", "a\u{1}", "cid:a%+1"),
+            // A word that ends like the scheme.
+            (
+                "<p>lucid:a, ácid:a, x-cid:a</p>",
+                "a",
+                "<p>lucid:a, ácid:a, x-cid:a</p>",
+            ),
         ];
         for (html, content_id, expected) in cases {
             assert_eq!(super::replace_cid_reference(html, content_id, "X"), expected);
+        }
+    }
+
+    #[test]
+    fn a_word_ending_in_cid_is_not_a_cid_url() {
+        assert!(!super::has_cid_url("<p>The acid: test</p>"));
+        assert!(super::has_cid_url("url(cid:a)"));
+    }
+
+    /// The editor and the CSS sanitizer only take `data:image/…`.
+    #[test]
+    fn an_image_sent_with_a_generic_type_gets_its_own() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let generic = "application/octet-stream";
+        let cases: [(&str, &[u8], &str); 7] = [
+            (generic, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "image/png"),
+            (
+                "Application/Octet-Stream",
+                b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01",
+                "image/jpeg",
+            ),
+            (generic, b"GIF89a\x01\0\x01\0\0\0", "image/gif"),
+            (generic, b"RIFF\x24\0\0\0WEBPVP8 ", "image/webp"),
+            (generic, b"RIFF\x24\0\0\0WAVEfmt ", generic),
+            (generic, b"hi", generic),
+            ("image/bmp", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "image/bmp"),
+        ];
+        for (sent_as, bytes, shown_as) in cases {
+            let data = STANDARD.encode(bytes);
+            assert_eq!(
+                super::image_data_uri(sent_as, &data),
+                format!("data:{shown_as};base64,{data}")
+            );
         }
     }
 
@@ -377,6 +474,7 @@ mod tests {
             assert!(!super::references_content_id(&html, id));
             assert_eq!(super::replace_cid_reference(&html, id, "X"), html);
         }
+        assert_eq!(super::count_cid_references(&html), 0);
         assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 

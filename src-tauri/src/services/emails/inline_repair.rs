@@ -137,6 +137,9 @@ mod tests {
             ("<p style='background:url(cid:a)'>", 1),
             (r#"<img src="data:image/png;base64,AAA">"#, 0),
             ("<p>The header is called cid: in the spec</p>", 0),
+            (r#"<img src="cid:">"#, 0),
+            (r#"<p style="background:url(&quot;cid:a&quot;)">"#, 1),
+            (r#"<p style="background:url(&#X27;cid:a&#x27;)">"#, 1),
         ];
         for (body, images) in cases {
             assert_eq!(count_cid_references(body), images, "{body}");
@@ -152,6 +155,44 @@ mod tests {
 
         assert_eq!(body, FIXED);
         assert_eq!(db.get_email_body("repair-back").expect("body"), FIXED);
+    }
+
+    #[tokio::test]
+    async fn an_old_outlook_body_gets_its_images_back() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let db = stored("repair-outlook", "outlook");
+        let server = MockServer::start().await;
+        for (at, answer) in [
+            (
+                "/me/messages/repair-outlook",
+                serde_json::json!({
+                    "id": "repair-outlook", "hasAttachments": false,
+                    "body": { "contentType": "html", "content": OLD },
+                }),
+            ),
+            (
+                "/me/messages/repair-outlook/attachments",
+                serde_json::json!({ "value": [{
+                    "@odata.type": "#microsoft.graph.fileAttachment", "id": "att-1", "name": "chart.png",
+                    "contentType": "image/png", "contentId": "chart", "isInline": true, "contentBytes": "AAA",
+                }] }),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server)
+                .await;
+        }
+        let outlook =
+            crate::sync::outlook::OutlookClient::new("tok".into(), None, None, None).with_base_url(server.uri());
+
+        let body = repair_body(&db, "repair-outlook", OLD.to_string(), &outlook).await;
+
+        assert!(body.contains("data:image/png;base64,AAA"), "{body}");
+        assert_eq!(db.get_email_body("repair-outlook").expect("body"), body);
     }
 
     #[tokio::test]

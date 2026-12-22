@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { remoteContentSettingsChanged } from '@/hooks/useRemoteContentPolicy';
 import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
 import { useAccountStore } from '@/stores/accountStore';
@@ -53,6 +54,7 @@ export function TrustedSendersSection() {
     async (accountId: string, sender: string) => {
       try {
         await api.removeTrustedSender(accountId, sender);
+        remoteContentSettingsChanged();
         // Only drop the row once the backend confirms. Removing it optimistically
         // would tell the user the grant is gone while it is still loading images.
         setSendersByAccount((prev) => ({

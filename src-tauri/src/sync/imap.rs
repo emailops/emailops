@@ -1910,7 +1910,7 @@ fn inline_cid_images(msg: &mailparse::ParsedMail, mut html: String) -> String {
     if let Some(cid) = content_id {
         match msg.get_body_raw() {
             Ok(bytes) => {
-                let data_uri = format!("data:{};base64,{}", msg.ctype.mimetype, STANDARD.encode(bytes));
+                let data_uri = crate::util::html::image_data_uri(&msg.ctype.mimetype, &STANDARD.encode(bytes));
                 html = crate::util::html::replace_cid_reference(&html, &cid, &data_uri);
             }
             Err(e) => crate::services::logger::log("debug", "sync", format!("IMAP inline image {cid} unreadable: {e}")),

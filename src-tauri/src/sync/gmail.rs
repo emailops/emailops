@@ -1358,7 +1358,7 @@ impl GmailClient {
                         None => continue,
                     },
                 };
-                let data_uri = format!("data:{};base64,{}", r.mime_type, std_b64);
+                let data_uri = crate::util::html::image_data_uri(&r.mime_type, &std_b64);
                 html = crate::util::html::replace_cid_reference(&html, &r.content_id, &data_uri);
             }
         }
