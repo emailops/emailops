@@ -392,21 +392,99 @@ function setStyleProperty(property: string, value: string | null) {
   };
 }
 
-/** Strip CSS declarations that can fetch remote URLs or execute expressions
- *  from pasted HTML before ProseMirror parses it into the live DOM. */
+/** Outgoing-email-safe inline CSS properties (mirrors `STYLE_PROPERTIES` in
+ *  `src-tauri/src/services/emails/html_sanitizer.rs`). Filtering pasted HTML
+ *  to this allowlist drops browser computed-style clipboard noise (such as
+ *  `-webkit-text-stroke-width`, `orphans`, `widows`, `cursor`, `filter`,
+ *  `outline`) as well as unsafe `url()`/`expression()` values. */
+const ALLOWED_PASTED_STYLE_PROPERTIES = new Set([
+  'color',
+  'background-color',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'text-align',
+  'text-decoration',
+  'text-indent',
+  'text-transform',
+  'line-height',
+  'letter-spacing',
+  'white-space',
+  'vertical-align',
+  'display',
+  'width',
+  'min-width',
+  'max-width',
+  'height',
+  'min-height',
+  'max-height',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'border',
+  'border-top',
+  'border-right',
+  'border-bottom',
+  'border-left',
+  'border-color',
+  'border-style',
+  'border-width',
+  'border-radius',
+  'border-collapse',
+  'border-spacing',
+  'list-style-type',
+]);
+
+const ALLOWED_PASTED_DISPLAY_VALUES = new Set(['block', 'inline', 'inline-block', 'table', 'table-row', 'table-cell']);
+
+const SAFE_TEXT_DECORATION_LINES = new Set(['none', 'underline', 'line-through', 'overline']);
+
+/** Filter pasted inline CSS to the backend's outgoing allowlist before
+ *  ProseMirror parses it into the live DOM: strips remote `url()` / expression
+ *  traps and drops WebKit/Blink computed-style clipboard noise while preserving
+ *  shorthand `text-decoration` when WebKit expands it to `text-decoration-line`. */
 function stripUnsafePastedCss(html: string): string {
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
   for (const el of Array.from(doc.body.querySelectorAll('[style]'))) {
     const raw = el.getAttribute('style') ?? '';
     const uncommented = raw.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
-    const kept = uncommented
-      .split(';')
-      .map((d) => d.trim())
-      .filter((decl) => {
-        if (!decl) return false;
-        const lower = decl.toLowerCase();
-        return !['url(', 'expression(', '\\', '@', 'javascript:'].some((needle) => lower.includes(needle));
-      });
+    const kept: string[] = [];
+    let hasTextDecoration = false;
+    let fallbackTextDecoration: string | null = null;
+    for (const rawDecl of uncommented.split(';')) {
+      const colon = rawDecl.indexOf(':');
+      if (colon === -1) continue;
+      const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+      const val = rawDecl.slice(colon + 1).trim();
+      if (!prop || !val) continue;
+      const lowerVal = val.toLowerCase();
+      if (['url(', 'expression(', '\\', '@', 'javascript:'].some((needle) => lowerVal.includes(needle))) continue;
+      if (prop === 'text-decoration-line') {
+        const normalized = lowerVal.replace(/\s*!important\s*$/, '').trim();
+        if (SAFE_TEXT_DECORATION_LINES.has(normalized)) {
+          fallbackTextDecoration = normalized;
+        }
+        continue;
+      }
+      if (!ALLOWED_PASTED_STYLE_PROPERTIES.has(prop)) continue;
+      if (prop === 'display') {
+        const normalized = lowerVal.replace(/\s*!important\s*$/, '').trim();
+        if (!ALLOWED_PASTED_DISPLAY_VALUES.has(normalized)) continue;
+      }
+      if (prop === 'text-decoration') hasTextDecoration = true;
+      kept.push(`${prop}: ${val}`);
+    }
+    if (!hasTextDecoration && fallbackTextDecoration) {
+      kept.push(`text-decoration: ${fallbackTextDecoration}`);
+    }
     if (kept.length > 0) el.setAttribute('style', kept.join('; '));
     else el.removeAttribute('style');
   }

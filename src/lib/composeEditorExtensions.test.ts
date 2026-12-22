@@ -790,6 +790,43 @@ describe('composeEditorExtensions — linked images and HTML signatures (#405, #
     editor.destroy();
   });
 
+  it('drops WebKit computed-style clipboard noise on paste while keeping email layout styles and text-decoration', () => {
+    const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+    editor.view.pasteHTML(
+      '<table><tbody><tr>' +
+        '<td style="vertical-align: middle; padding: 0px 14px 0px 0px; -webkit-text-stroke-width: 0px; orphans: 2; widows: 2; cursor: pointer; filter: none; font-variant-caps: normal; word-spacing: 0px">' +
+        `<a href="https://example.com" style="color: rgb(31, 32, 33); text-decoration-line: none; text-decoration-style: initial; text-decoration-thickness: initial; outline: none; display: none">` +
+        `<img src="${PNG_A}" width="60" height="60" alt="Acme" style="display: block; width: 60px; height: 60px; border-radius: 13px; outline: none">` +
+        '</a></td></tr></tbody></table>',
+      new Event('paste') as ClipboardEvent,
+    );
+    const html = editor.getHTML();
+    for (const noisy of [
+      '-webkit-text-stroke-width',
+      'orphans',
+      'widows',
+      'cursor',
+      'filter',
+      'font-variant-caps',
+      'word-spacing',
+      'outline',
+      'text-decoration-line',
+      'text-decoration-style',
+      'text-decoration-thickness',
+      'display: none',
+    ]) {
+      expect(html).not.toContain(noisy);
+    }
+    const root = parse(html);
+    const link = root.querySelector('a');
+    const img = root.querySelector('img');
+    expect(link?.getAttribute('href')).toBe('https://example.com');
+    expect(link?.getAttribute('style')).toContain('text-decoration: none');
+    expect(img?.getAttribute('style')).toContain('border-radius: 13px');
+    expect(img?.getAttribute('style')).toContain('display: block');
+    editor.destroy();
+  });
+
   it('normalizes HTML headlessly over an inert document without creating <img> on window.document', () => {
     const createElSpy = vi.spyOn(document, 'createElement');
     const out = normalizeComposeHtml(
