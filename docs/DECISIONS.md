@@ -5705,7 +5705,8 @@ HTML source mode, and composers:
   sanitizer, 512 KB cap, embedded-image checks, stripped URL diagnostics, and unresolved `cid:`
   detection of `save_signature`.
 - **Settings → Signatures (`SignaturesSettings.tsx`, `signaturePreview.ts`):** add a Visual / HTML
-  mode toggle with a sandboxed light-scheme `EmailHtmlFrame` preview of the sanitized,
+  mode toggle with a sandboxed `EmailHtmlFrame` preview (following the app theme consistently with
+  the email reading pane) of the sanitized,
   composer-normalized HTML (honoring height-only signature logos via preview-only inline sizing
   without changing incoming mail CSS), before-vs-after composer-normalization detection, pre-save
   diagnostics, remote images blocked by default (defense in depth via

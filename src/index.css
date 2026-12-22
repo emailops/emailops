@@ -1719,46 +1719,28 @@ body {
   color: oklch(58% 0.027 262);
 }
 
-/* Signatures are authored for a light email page (matching the HTML mode preview's
- * light paper), so dark brand ink like rgb(31, 32, 33) stays legible under the
- * app's dark theme — both in Settings → Signatures and inside Compose blocks. */
+/* Styled HTML signatures are authored for a light email page, so on the dark
+ * theme we adapt them the same way `EmailHtmlFrame` adapts light messages:
+ * keep the dark canvas and apply hue-preserving luminance inversion, undone on
+ * images and remote-image placeholders. Plain-text signatures stay untouched. */
 .ProseMirror td[bgcolor],
 .ProseMirror td[style*="background-color"],
 .ProseMirror [data-emailops-signature] td,
 .ProseMirror [data-emailops-signature] th {
   outline: none;
 }
-.signature-paper,
-.dark .signature-paper {
-  background-color: #ffffff;
+.dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table),
+.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) {
   color: #1f2937;
+  filter: invert(1) hue-rotate(180deg);
 }
-.dark .signature-paper a {
-  color: #0284c7;
+.dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table) a,
+.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) a {
+  color: #2563eb;
 }
-.dark .signature-paper td,
-.dark .signature-paper th {
-  outline-color: rgba(209, 213, 219, 0.5);
-}
-.dark .signature-paper p.is-editor-empty:first-child::before,
-.dark .signature-paper[data-placeholder]:empty::before {
-  color: #9ca3af;
-}
-.dark .signature-paper [data-remote-image-placeholder],
-.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table, img) [data-remote-image-placeholder] {
-  background-color: #f9fafb;
-  border-color: #d1d5db;
-  color: #6b7280;
-}
-.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table, img) {
-  background-color: #ffffff;
-  color: #1f2937;
-  border-radius: 6px;
-  padding: 10px 14px;
-  margin-top: 8px;
-  width: fit-content;
-  max-width: 100%;
-}
-.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table, img) a {
-  color: #0284c7;
+.dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table) img,
+.dark .signature-visual-editor:has([style*="color"], [bgcolor], font[color], table) [data-remote-image-placeholder],
+.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) img,
+.dark .ProseMirror [data-emailops-signature]:has([style*="color"], [bgcolor], font[color], table) [data-remote-image-placeholder] {
+  filter: invert(1) hue-rotate(180deg);
 }

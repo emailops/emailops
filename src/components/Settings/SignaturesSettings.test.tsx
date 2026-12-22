@@ -252,7 +252,7 @@ describe('SignaturesSettings — HTML source mode, preview and feedback (#405)',
     await act(async () => modeButton('html')?.click());
 
     expect(htmlSource()?.value).toBe('<p>Ana</p>');
-    expect(previewFrame()?.getAttribute('data-color-scheme')).toBe('light');
+    expect(previewFrame()?.getAttribute('data-color-scheme')).toBe('');
     expect(previewFrame()?.getAttribute('data-allow-remote')).toBe('false');
 
     await editHtmlSource('<style>.a{}</style><script>x()</script><p onclick="x()" style="position:fixed">Ana</p>');

@@ -605,7 +605,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
                   update({ html });
                 }}
                 placeholder={t('settings:signatures.editorPlaceholder')}
-                contentClassName="signature-paper"
+                contentClassName="signature-visual-editor"
                 disabled={busy}
               />
             </div>
@@ -652,12 +652,11 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
                   </p>
                 )}
 
-                <div className="signature-paper rounded border border-gray-200 p-3 max-h-72 overflow-y-auto">
+                <div className="rounded border border-gray-200 bg-white p-3 max-h-72 overflow-y-auto">
                   {frameHtml.trim() ? (
                     <EmailHtmlFrame
                       html={frameHtml}
                       allowRemoteContent={effectiveAllowRemotePreview}
-                      colorScheme="light"
                       title={t('settings:signatures.previewFrameTitle')}
                     />
                   ) : (
