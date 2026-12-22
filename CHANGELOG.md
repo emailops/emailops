@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the unified view now selects that email's account in **Settings →
   Classification**, and the inbox refreshes automatically when background
   reclassification finishes so virtual categories and **Primary** stay current.
+- **A space after `before:` or `after:` made the search find nothing.** With
+  `before: 2024-07-23` the date was also searched as a word. It now works as
+  without the space, and so do `domain:` and `ext:`.
 - **Dark mode could show dark-grey text over a dark canvas on some newsletters.**
   Light emails without an explicit page background (or with dark buttons/badges
   that outnumbered white backgrounds, or `@media (prefers-color-scheme: dark)`
