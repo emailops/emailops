@@ -9,7 +9,7 @@ import path from 'node:path';
 const runDir = process.argv[2];
 // The demo DB of the instance under test, for the side effects a step must prove (a saved draft).
 const db = path.join(fs.readFileSync(path.join(runDir, 'data_dir'), 'utf8').trim(), 'emailops.db');
-const sql = (query) => { const txt = execFileSync('sqlite3', ['-json', db, query], { encoding: 'utf8' }); return txt.trim() ? JSON.parse(txt) : []; };
+const sql = (query) => { const txt = execFileSync('sqlite3', ['-cmd', '.timeout 5000', '-json', db, query], { encoding: 'utf8' }); return txt.trim() ? JSON.parse(txt) : []; };
 const out = path.join(runDir, 'sweep'); fs.mkdirSync(out, { recursive: true });
 const port = Number(process.env.TAURI_WEBDRIVER_PORT || 4445);
 const b = await remote({ hostname: '127.0.0.1', port, path: '/', capabilities: {}, logLevel: 'error' });
@@ -66,10 +66,11 @@ await step('Inbox', 'lista inicial', 'la bandeja de la cuenta demo muestra filas
 await step('Inbox', 'pestañas de categoría', 'una cuenta IMAP no muestra las pestañas propias de Gmail; Primary deja fuera el correo de la categoría updates que All enseña', async () => {
   const labels = await js(() => [...document.querySelectorAll('[role="tab"]')].map((t) => t.innerText.trim().split('\n')[0]));
   const gmail = labels.filter((l) => ['Social', 'Updates', 'Forums', 'Promotions'].includes(l));
-  const listed = () => js(() => [...document.querySelectorAll('div[role="button"]')].some((r) => r.innerText.includes('GlitchTip')));
+  const has = (who) => js((w) => [...document.querySelectorAll('div[role="button"]')].some((r) => r.innerText.includes(w)), who); const listed = () => has('GlitchTip');
   const tab = async (i) => { await js((n) => document.querySelectorAll('[role="tab"]')[n]?.click(), i); await sleep(1500); };
-  const inAll = await listed(); await tab(1); const inPrimary = await listed(); await tab(0); const back = await listed();
-  return ok(labels[0] === 'All' && labels[1] === 'Primary' && !gmail.length && inAll && !inPrimary && back, `pestañas: ${labels.join(', ')}; GlitchTip (updates) en All y no en Primary`, `pestañas=${labels.join()}, en All=${inAll}, en Primary=${inPrimary}, de vuelta en All=${back}`);
+  const inAll = await listed(); await tab(1); const inPrimary = await listed();
+  const nadia = (await has('Nadia Brunner')) && (await js(() => document.querySelectorAll('[role="tab"]')[1]?.getAttribute('aria-selected') === 'true')); await tab(0); const back = await listed();
+  return ok(labels[0] === 'All' && labels[1] === 'Primary' && !gmail.length && inAll && !inPrimary && nadia && back, `pestañas: ${labels.join(', ')}; GlitchTip (updates) en All y no en Primary`, `pestañas=${labels.join()}, en All=${inAll}, en Primary=${inPrimary}, Primary activa y con Nadia Brunner=${nadia}, de vuelta en All=${back}`);
 });
 await step('Inbox', 'abrir hilo', 'clic en una fila abre el hilo con su asunto como H1 y botón Back', async () => {
   await click('//div[@role="button"][contains(., "Nadia Brunner")]'); await sleep(1500);
@@ -211,10 +212,11 @@ await step('Inbox', 'cita plegada en un hilo', 'el historial citado del último 
     const r = await js(() => {
       const doc = [...document.querySelectorAll('[data-testid="conversation-messages"] iframe[title="Email content"]')].map((f) => f.getAttribute('srcdoc') || '').find((x) => x.includes('VERIFY-QUOTED-HISTORY'));
       if (!doc) return null;
-      const d = new DOMParser().parseFromString(doc, 'text/html').querySelector('details.eo-quoted-thread');
-      return { open: d?.open ?? null, pill: d?.querySelector('summary')?.textContent.trim() ?? null, quoteInside: !!d?.textContent.includes('VERIFY-QUOTED-HISTORY'), replyInside: !!d?.textContent.includes('moving again') };
+      const page = new DOMParser().parseFromString(doc, 'text/html'); const d = page.querySelector('details.eo-quoted-thread');
+      return { open: d?.open ?? null, pill: d?.querySelector('summary')?.textContent.trim() ?? null, quoteInside: !!d?.textContent.includes('VERIFY-QUOTED-HISTORY'), replyInside: !!d?.textContent.includes('moving again'), replyShown: (() => { d?.remove(); return page.body.textContent.includes('moving again'); })() };
     });
-    return ok(r && r.open === false && /^[·.…]+$/.test(r.pill || '') && r.quoteInside && !r.replyInside, `cita plegada tras «${r?.pill}»; la respuesta queda fuera del bloque`, r ? JSON.stringify(r) : 'ningún mensaje abierto contiene la cita');
+    const kept = sql(`SELECT body FROM email_bodies WHERE email_id = ${ids([last.id])}`)[0].body === original + quote;
+    return ok(r && r.open === false && /^[·.…]+$/.test(r.pill || '') && r.quoteInside && !r.replyInside && r.replyShown && kept, `cita plegada tras «${r?.pill}»; la respuesta queda fuera del bloque y el cuerpo guardado sigue igual`, r ? `${JSON.stringify(r)}, cuerpo intacto=${kept}` : 'ningún mensaje abierto contiene la cita');
   } finally {
     sql(`UPDATE email_bodies SET body = ${ids([original])} WHERE email_id = ${ids([last.id])}`);
     await leaveThread();
@@ -231,7 +233,7 @@ await step('Inbox', 'menú ⋮ de un mensaje', 'el último mensaje abierto tiene
   const after = await js((m) => ({ open: document.querySelectorAll('[data-testid^="thread-message-action-"]').length, focus: document.activeElement === document.querySelector(m) }), menu);
   return ok(items.join() === 'reply,replyAll,forward,delete' && expanded === 'true' && after.open === 0 && after.focus, `${items.join(', ')}; Escape lo cierra y el foco vuelve al ⋮`, `opciones=${items.join()}, aria-expanded=${expanded}, tras Escape=${JSON.stringify(after)}`);
 });
-await step('Inbox', 'responder a un mensaje concreto', 'Reply en el primer mensaje del hilo apunta el panel de respuesta a ese mensaje, y Reply en el último mueve el mismo panel', async () => {
+await step('Inbox', 'responder a un mensaje concreto', 'Reply en el mensaje intermedio del hilo (el del propio usuario) apunta el panel de respuesta a ese mensaje, y Reply en el último mueve el mismo panel', async () => {
   const thread = bugThread(); const mine = thread.find((m) => m.sender_email === 'ulises@emailopslabs.dev'); const last = thread.at(-1);
   const reply = (id) => `[data-testid="thread-message-reply-${id}"]`;
   // The owner's own reply sits folded in the middle: unfold every older message first.
@@ -241,9 +243,9 @@ await step('Inbox', 'responder a un mensaje concreto', 'Reply en el primer mensa
   await js((q) => document.querySelector(q).click(), reply(mine.id)); await sleep(1200); const first = await scope();
   if (!(await exists(reply(last.id)))) return 'FAIL: el último mensaje perdió su Reply con el panel abierto';
   await js((q) => document.querySelector(q).click(), reply(last.id)); await sleep(1000); const second = await scope();
-  return ok(first.length === 1 && second.length === 1 && first[0] !== second[0] && /Marisol/.test(second[0]), `«${first[0]}» → «${second[0]}», un solo panel`, `primero=${JSON.stringify(first)}, después=${JSON.stringify(second)}`);
+  return ok(first.length === 1 && second.length === 1 && /Ulises/.test(first[0]) && /Marisol/.test(second[0]), `«${first[0]}» → «${second[0]}», un solo panel`, `primero=${JSON.stringify(first)}, después=${JSON.stringify(second)}`);
 });
-await step('Inbox', 'borrar un mensaje y deshacer', 'Delete en el ⋮ de un mensaje lo quita del hilo con el aviso «Message deleted · Undo»; Undo lo devuelve y la BD no lo borra', async () => {
+await step('Inbox', 'borrar un mensaje y deshacer', 'Delete en el ⋮ de un mensaje lo quita del hilo con el aviso «Message deleted · Undo»; Undo lo devuelve, el borrado no llega a intentarse y la BD lo conserva', async () => {
   const last = bugThread().at(-1); const menu = `[data-testid="thread-message-menu-${last.id}"]`;
   await closeToasts(); await leaveThread(); await openBugThread();
   // Menu and item back to back: any scroll of the thread closes the menu.
@@ -252,10 +254,12 @@ await step('Inbox', 'borrar un mensaje y deshacer', 'Delete en el ⋮ de un mens
   await sleep(500); const gone = !(await exists(menu)); const t = await toastText();
   const undone = await clickToastAction('Undo'); await sleep(1500);
   const back = await exists(menu);
-  await sleep(7000); // past the undo window: nothing may be deleted after Undo
+  await sleep(7000); // past the undo window: no delete may reach the provider after Undo
+  // Without credentials a delete that did fire is refused, so the DB keeps the message either way: the late toast is what tells.
+  const late = await toastText();
   const deleted = sql(`SELECT is_deleted AS d FROM emails WHERE id = ${ids([last.id])}`)[0]?.d;
   await closeToasts(); await leaveThread();
-  return ok(gone && /Message deleted/.test(t) && undone && back && deleted === 0, `aviso «${t}»; Undo lo devuelve; la BD lo conserva`, `quitado=${gone}, aviso «${t}», undo=${undone}, de vuelta=${back}, is_deleted=${deleted}`);
+  return ok(gone && /Message deleted/.test(t) && undone && back && deleted === 0 && !/Could not delete/.test(late), `aviso «${t}»; Undo lo devuelve; la BD lo conserva`, `quitado=${gone}, aviso «${t}», undo=${undone}, de vuelta=${back}, is_deleted=${deleted}, aviso tardío «${late}»`);
 });
 
 await step('Organizar', 'destacar desde la fila', 'la estrella de la fila de Nadia Brunner queda pulsada y la BD marca el hilo como destacado', async () => {
@@ -308,7 +312,7 @@ await step('Organizar', 'archivar en bloque y deshacer', 'Archive en la barra qu
   const late = await toastText();
   return ok(gone && /Archived 2 conversations/.test(t) && undone && back && mb.join() === 'inbox' && !/Could not archive/.test(late), `aviso «${t}»; Undo devuelve las filas; BD: ${mb.join()}`, `quitadas=${gone}, aviso «${t}», undo=${undone}, de vuelta=${back}, BD=${mb.join()}, aviso tardío «${late}»`);
 });
-await step('Organizar', 'marcar en bloque como no leído', 'Mark as unread en la barra guarda los hilos elegidos en la BD al momento, sin esperar al proveedor, y el contador de la pestaña All sube; Mark as read lo deshace', async () => {
+await step('Organizar', 'marcar en bloque como no leído', 'Mark as unread en la barra guarda los hilos elegidos en la BD al momento y el contador de la pestaña All sube; Mark as read lo deshace', async () => {
   const badge = () => js(() => Number(document.querySelector('[role="tab"] [data-testid="category-tab-unread-badge"]')?.textContent || 0));
   const unreadInDb = () => sql("SELECT COUNT(DISTINCT thread_id) AS n FROM emails WHERE sender IN ('Kwame Boateng', 'GlitchTip') AND account_id = 'demo-acct-work' AND mailbox = 'inbox' AND is_read = 0")[0].n;
   const pick = async () => { for (const who of ['Kwame Boateng', 'GlitchTip']) await inRow(who, '[data-testid="row-select"]', true); await sleep(500); };
@@ -316,6 +320,7 @@ await step('Organizar', 'marcar en bloque como no leído', 'Mark as unread en la
   await closeToasts(); if (await exists('[data-testid="bulk-clear"]')) { await press('bulk-clear'); await sleep(400); }
   const n0 = unreadInDb(); const b0 = await badge();
   if (n0) return `FAIL: ${n0} de los dos hilos ya estaban sin leer`;
+  try {
   await pick(); if (!(await press('bulk-mark-unread'))) return 'FAIL: no hay Mark as unread en la barra';
   await sleep(900); const n1 = unreadInDb(); await sleep(1500); const b1 = await badge();
   if (await exists('[data-testid="bulk-clear"]')) { await press('bulk-clear'); await sleep(400); }
@@ -323,6 +328,7 @@ await step('Organizar', 'marcar en bloque como no leído', 'Mark as unread en la
   if (await exists('[data-testid="bulk-clear"]')) await press('bulk-clear');
   await sleep(400); await closeToasts();
   return ok(n1 === 2 && b1 === b0 + 2 && n2 === 0 && b2 === b0, `BD 0 → 2 → 0 hilos sin leer; contador ${b0} → ${b1} → ${b2}`, `BD ${n0} → ${n1} → ${n2}; contador ${b0} → ${b1} → ${b2}`);
+  } finally { sql("UPDATE emails SET is_read = 1 WHERE sender IN ('Kwame Boateng', 'GlitchTip') AND account_id = 'demo-acct-work'"); }
 });
 await step('Organizar', 'archivar sin credenciales', 'archivar en la cuenta demo sin credenciales: tras la ventana de deshacer falla con un aviso visible y la fila vuelve a la bandeja (la BD no cambia)', async () => {
   await closeToasts();
@@ -432,14 +438,15 @@ await step('Búsqueda', '⌘K sigue buscando correo', 'un texto que no nombra ni
 const inboxTabs = () => js(() => [...document.querySelectorAll('[role="tablist"] [role="tab"]')].map((t) => ({ label: t.querySelectorAll('span')[1]?.textContent.trim() || t.innerText.trim(), badge: t.querySelector('[data-testid="category-tab-unread-badge"]')?.textContent ?? null, active: t.getAttribute('aria-selected') === 'true', disabled: t.disabled })));
 const openInboxTab = async (label) => { const hit = await js((l) => { const t = [...document.querySelectorAll('[role="tablist"] [role="tab"]')].find((x) => [...x.querySelectorAll('span')].some((y) => y.textContent.trim() === l)); t?.click(); return !!t; }, label); await sleep(1500); return hit; };
 const testClick = (id) => js((q) => { const x = document.querySelector(`[data-testid="${q}"]`); x?.click(); return !!x; }, id);
-// Inbox threads of the work account carrying a tag on any of their messages: the rule a category and a chip follow.
-const taggedSubjects = (type, value) => sql(`SELECT DISTINCT e.subject FROM emails e WHERE e.account_id = 'demo-acct-work' AND e.mailbox = 'inbox' AND e.is_deleted = 0 AND e.thread_id IN (SELECT x.thread_id FROM emails x JOIN email_tags t ON t.email_id = x.id WHERE x.account_id = 'demo-acct-work' AND x.mailbox = 'inbox' AND x.is_deleted = 0 AND t.tag_type = ${ids([type])} AND lower(t.tag_value) = lower(${ids([value])}))`).map((r) => r.subject);
+// Inbox threads of the work account with a tag on any live message outside Spam and Trash: the rule a category and a chip follow.
+const taggedSubjects = (type, value) => sql(`SELECT DISTINCT e.subject FROM emails e WHERE e.account_id = 'demo-acct-work' AND e.mailbox = 'inbox' AND e.is_deleted = 0 AND e.thread_id IN (SELECT x.thread_id FROM emails x JOIN email_tags t ON t.email_id = x.id WHERE x.account_id = 'demo-acct-work' AND x.mailbox NOT IN ('spam', 'trash') AND x.is_deleted = 0 AND t.tag_type = ${ids([type])} AND lower(t.tag_value) = lower(${ids([value])}))`).map((r) => r.subject);
 const VC_NAME = 'Verify complaints';
 const storedCategories = () => JSON.parse(sql("SELECT value FROM user_preferences WHERE key = 'virtual_categories'")[0]?.value || '[]');
-const closeCategories = async () => { await js(() => [...document.querySelectorAll('[data-testid="modal-overlay"] button')].find((x) => x.textContent.trim() === 'Close' || x.textContent.trim() === 'Cancel')?.click()); await sleep(600); };
+// Cancel only leaves the form, so a draft that failed to save takes a second press to close the manager.
+const closeCategories = async () => { for (let i = 0; i < 3 && (await exists('[data-testid="modal-overlay"]')); i++) { await js(() => [...document.querySelectorAll('[data-testid="modal-overlay"] button')].find((x) => x.textContent.trim() === 'Close' || x.textContent.trim() === 'Cancel')?.click()); await sleep(600); } };
 await step('Categorías virtuales', 'pestañas y contadores en IMAP', 'una cuenta IMAP muestra All, Primary y Newsletters (la que viene de serie), y el contador de All son las conversaciones sin leer de la BD', async () => {
   const tabs = await inboxTabs();
-  const unread = sql("SELECT COUNT(DISTINCT thread_id) AS n FROM emails WHERE account_id = 'demo-acct-work' AND mailbox = 'inbox' AND is_read = 0 AND is_deleted = 0")[0].n;
+  const unread = sql("SELECT COUNT(DISTINCT e.thread_id) AS n FROM emails e WHERE e.account_id = 'demo-acct-work' AND e.mailbox = 'inbox' AND e.is_deleted = 0 AND EXISTS (SELECT 1 FROM emails u WHERE u.account_id = e.account_id AND u.thread_id = e.thread_id AND u.is_read = 0 AND u.is_deleted = 0) AND NOT EXISTS (SELECT 1 FROM thread_snoozes s WHERE s.account_id = e.account_id AND s.thread_id = e.thread_id AND s.woke_at IS NULL)")[0].n;
   return ok(tabs.map((t) => t.label).join() === 'All,Primary,Newsletters' && tabs[0].active && Number(tabs[0].badge || 0) === unread, `${tabs.map((t) => `${t.label}${t.badge ? ` (${t.badge})` : ''}`).join(', ')}; BD: ${unread} sin leer`, `pestañas=${JSON.stringify(tabs)}, BD=${unread} sin leer`);
 });
 await step('Categorías virtuales', 'crear una categoría', 'una categoría nueva con intent=complaint se guarda, lista solo los hilos de la BD con esa etiqueta, los saca de Primary y los deja en All', async () => {
@@ -453,10 +460,11 @@ await step('Categorías virtuales', 'crear una categoría', 'una categoría nuev
   if (!saved) return `FAIL: la categoría no se guardó (${error || 'sin aviso'})`;
   if (!(await openInboxTab(VC_NAME))) return 'FAIL: la categoría no aparece como pestaña';
   const listed = await listRowTexts(); const strange = listed.filter((r) => !want.some((x) => r.includes(x)));
-  await openInboxTab('Primary'); const primary = (await listRowTexts()).filter((r) => want.some((x) => r.includes(x)));
+  await openInboxTab('Primary'); const primaryRows = await listRowTexts(); const primary = primaryRows.filter((r) => want.some((x) => r.includes(x)));
+  const primaryOk = (await inboxTabs()).find((t) => t.label === 'Primary')?.active && primaryRows.some((r) => r.includes('Nadia Brunner'));
   await openInboxTab('All'); const all = (await listRowTexts()).filter((r) => want.some((x) => r.includes(x)));
-  return ok(saved.hideFromPrimary === true && listed.length > 0 && listed.length <= want.length && !strange.length && !primary.length && all.length > 0, `${listed.length} filas en la pestaña, todas con la etiqueta; 0 en Primary, ${all.length} a la vista en All`,
-    `guardada=${JSON.stringify(saved)}, ${listed.length} filas para ${want.length} asuntos, ajenas: ${strange.join(' // ').slice(0, 160)}, en Primary=${primary.length}, en All=${all.length}`);
+  return ok(saved.hideFromPrimary === true && listed.length > 0 && listed.length <= want.length && !strange.length && primaryOk && !primary.length && all.length > 0, `${listed.length} filas en la pestaña, todas con la etiqueta; 0 en Primary, ${all.length} a la vista en All`,
+    `guardada=${JSON.stringify(saved)}, ${listed.length} filas para ${want.length} asuntos, ajenas: ${strange.join(' // ').slice(0, 160)}, en Primary=${primary.length} de ${primaryRows.length} (activa y con Nadia Brunner: ${primaryOk}), en All=${all.length}`);
 });
 await step('Categorías virtuales', 'chips de etiquetas', 'el botón de filtro abre la barra de chips; marcar uno deja solo los hilos con esa etiqueta y ofrece «Save as tab», que abre el diálogo con ella puesta; Clear restaura la lista', async () => {
   const before = (await listRowTexts()).length; await testClick('inbox-tag-filter-toggle'); await sleep(900);

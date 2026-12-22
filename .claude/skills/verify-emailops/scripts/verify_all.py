@@ -292,10 +292,13 @@ def reset_ui_prefs():
 
     `inbox_active_tab`, `virtual_categories`, a Lens's chart: the sweep creates
     a category and a chart and removes them; a run that dies in between would
-    leave the next one on another tab, or with a tab and a chart too many."""
+    leave the next one on another tab, or with a tab and a chart too many. The same goes for the
+    quote it appends to one message and the two threads it marks as unread."""
     prefs = [("chat_panel_open", "true"), ("lenses_enabled", "true"), ("inbox_active_tab", "all")]
     sql = ";".join(f"INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('{k}', '{v}')" for k, v in prefs)
     sql += ";DELETE FROM user_preferences WHERE key = 'virtual_categories';UPDATE lenses SET chart_json = NULL"
+    sql += ";UPDATE email_bodies SET body = substr(body, 1, instr(body, '<div class=\"gmail_quote\">') - 1) WHERE body LIKE '%VERIFY-QUOTED-HISTORY%'"
+    sql += ";UPDATE emails SET is_read = 1 WHERE sender IN ('Kwame Boateng', 'GlitchTip') AND account_id = 'demo-acct-work'"
     subprocess.run(["sqlite3", str(DEMO_DIR / "emailops.db"), sql], check=True)
 
 def layer_e2e():

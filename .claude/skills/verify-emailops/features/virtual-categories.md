@@ -29,7 +29,7 @@ Preconditions: baseline; inbox of `demo-acct-work`, no search in the box. The ta
 SELECT DISTINCT e.subject FROM emails e
 WHERE e.account_id = 'demo-acct-work' AND e.mailbox = 'inbox' AND e.is_deleted = 0
   AND e.thread_id IN (SELECT x.thread_id FROM emails x JOIN email_tags t ON t.email_id = x.id
-    WHERE x.account_id = 'demo-acct-work' AND x.mailbox = 'inbox' AND x.is_deleted = 0
+    WHERE x.account_id = 'demo-acct-work' AND x.mailbox NOT IN ('spam', 'trash') AND x.is_deleted = 0
       AND t.tag_type = 'intent' AND lower(t.tag_value) = 'complaint');
 ```
 
