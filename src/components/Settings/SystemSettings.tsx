@@ -24,13 +24,14 @@ export function SystemSettings() {
     [addLog],
   );
 
-  // The default mail app is chosen outside EmailOps: look again on return.
+  const load = useCallback(() => api.getSystemIntegration().then(setState).catch(fail), [fail]);
+
+  // The system may ask about the default mail app outside EmailOps: look again on return.
   useEffect(() => {
-    const load = () => api.getSystemIntegration().then(setState).catch(fail);
     void load();
     window.addEventListener('focus', load);
     return () => window.removeEventListener('focus', load);
-  }, [fail]);
+  }, [load]);
 
   const change = async (next: Partial<api.SystemIntegration>, save: () => Promise<void>) => {
     setError(null);
@@ -74,7 +75,7 @@ export function SystemSettings() {
                 <button
                   type="button"
                   data-testid="default-mail-app"
-                  onClick={() => void change({}, api.requestDefaultMailApp)}
+                  onClick={() => void change({}, () => api.requestDefaultMailApp().then(load))}
                   className="mt-2 rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
                 >
                   {t('settings:system.emailLinksButton')}

@@ -84,6 +84,20 @@ describe('SystemSettings', () => {
     expect(toggle(LOGIN)?.getAttribute('aria-checked')).toBe('true');
   });
 
+  it('shows the new default mail app at once when the system does not ask', async () => {
+    await mount();
+    vi.mocked(api.requestDefaultMailApp).mockImplementation(async () => {
+      vi.mocked(api.getSystemIntegration).mockResolvedValue({
+        keepRunning: true,
+        openAtLogin: false,
+        defaultMailApp: true,
+      });
+    });
+    await act(async () => linkButton()?.click());
+    expect(linkButton()).toBeNull();
+    expect(container.textContent).toContain('EmailOps opens your email links');
+  });
+
   it('reads the default mail app again when the window comes back', async () => {
     await mount();
     await act(async () => linkButton()?.click());

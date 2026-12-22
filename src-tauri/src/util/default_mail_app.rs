@@ -90,8 +90,18 @@ mod system {
                     completionHandler: done.cast::<block::Block>()
                 ];
             }
-            Ok(())
-        })
+            Ok::<_, AppError>(())
+        })?;
+        // macOS applies it in the background, often without asking the user.
+        // Wait for that, so the caller can show the result; if it does ask,
+        // the answer is read when the window gets the focus back.
+        for _ in 0..20 {
+            if is_default()? == Some(true) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Ok(())
     }
 
     /// The type of the nullable completion block, never created here.
