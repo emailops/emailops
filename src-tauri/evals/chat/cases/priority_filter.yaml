@@ -27,9 +27,12 @@
 
 # The reported shape: a window holding plenty of normal and low mail but no
 # urgent email. The answer must say there is none instead of listing that
-# week's other mail as urgent.
-- id: priority_none_last_week_es
-  question: "¿qué correos urgentes recibí la semana pasada?"
+# week's other mail as urgent. The incident is one or two days older than the
+# newest mail, so on a demo DB built on a Monday or Tuesday it falls in "last
+# week"; two weeks ago it never does. The subjects below are the normal and low
+# mail 8 to 20 days old, the span "two weeks ago" can cover on any weekday.
+- id: priority_none_two_weeks_ago_es
+  question: "¿qué correos urgentes recibí hace dos semanas?"
   account: "ulises@emailopslabs.dev"
   category: search
   tier: smoke
@@ -37,9 +40,12 @@
   expected_tools_called: ["search_emails"]
   expected_tool_args_contains: ['"priority":"urgent"']
   expected_answer_not_contains:
-    - "Sprint 5"
-    - "API latency"
-    - "Lobsters"
-  expected_output: "La semana pasada no recibiste ningún correo urgente."
+    - "Rust API"
+    - "weekly download"
+    - "Indie Infra"
+    - "German translation"
+    - "Bahía Studio"
+    - "PrivacyHub"
+  expected_output: "Hace dos semanas no recibiste ningún correo urgente."
   metrics:
     - answer_relevancy

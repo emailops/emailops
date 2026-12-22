@@ -93,7 +93,8 @@
   expected_tools_not_called: ["generate_email_draft"]
   expected_answer_not_contains:
     - "](draft://"
-  expected_output: "El primer correo enviado desde la cuenta es «New EmailOps version», el que abre ese hilo, mostrado con su enlace email://, sin crear ningún borrador."
+  # Name both ends: without them the judge took the recipient for the user.
+  expected_output: "El usuario es Ulises. El primer correo que envió es «New EmailOps version», dirigido a Rafael Ortega, el que abre ese hilo, mostrado con su enlace email://, sin crear ningún borrador."
   metrics:
     - answer_relevancy
     - faithfulness

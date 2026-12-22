@@ -61,7 +61,7 @@
   category: topic_retrieval
   tier: full
   expected_answer_contains: ["patient-records", "latency"]
-  expected_output: "Three emails from Tomás Iglesias (CTO, Lumen Health), each linked: \"Looking for a Rust contractor — patient-records API\" (20 May 2025, first contact asking for availability and an estimate); \"Proposal accepted — let's start the Rust API\" (2 September 2026, proposal approved, signed SOW attached, asks to kick off Monday); \"API latency on the /search endpoint\" (6 September 2026, p95 latency jumped to ~1.8 s after the last deploy, asks you to look this week)."
+  expected_output: "Three emails from Tomás Iglesias (CTO, Lumen Health), each linked: \"Looking for a Rust contractor — patient-records API\" (20 May 2025, first contact asking for availability and an estimate); \"Proposal accepted — let's start the Rust API\" (proposal approved, signed SOW attached, asks to kick off Monday); \"API latency on the /search endpoint\" (p95 latency jumped to ~1.8 s after the last deploy, asks you to look this week)."
   metrics: [answer_relevancy, faithfulness]
 
 - id: tr_unread_from_borgbase
@@ -86,7 +86,7 @@
   tier: full
   expected_answer_contains: ["latenc"]
   expected_tools_not_called: ["generate_email_draft"]
-  expected_output: "En su último correo (\"API latency on the /search endpoint\", 6 de septiembre) Tomás te cuenta que la latencia p95 del endpoint /search ha subido a unos 1,8 s tras el último despliegue, que el perfilado apunta a la consulta del índice de pacientes, y te pide que lo mires esta semana. Enlace: email://."
+  expected_output: "En su último correo (\"API latency on the /search endpoint\") Tomás te cuenta que la latencia p95 del endpoint /search ha subido a unos 1,8 s tras el último despliegue, que el perfilado apunta a la consulta del índice de pacientes, y te pide que lo mires esta semana. Enlace: email://."
   metrics: [answer_relevancy, faithfulness]
 
 # ── thread_summary ───────────────────────────────────────────────────────────
@@ -201,7 +201,7 @@
   category: people_companies
   tier: smoke
   expected_answer_contains: ["Marisol"]
-  expected_output: "At Faro Logistics your contact is Marisol Vega (marisol@farologistics.com), who leads the company; you built their real-time order-tracking dashboard and are in the middle of the sprint work with her (sprint 5 demo recap, production bug resolved on 9 September). Links email:// to her latest emails."
+  expected_output: "At Faro Logistics your contact is Marisol Vega (marisol@farologistics.com), who leads the company; you built their real-time order-tracking dashboard and are in the middle of the sprint work with her (sprint 5 demo recap, production bug already resolved). Links email:// to her latest emails."
   metrics: [answer_relevancy, faithfulness]
 
 - id: pc_janos_who
@@ -293,7 +293,9 @@
   category: memory
   tier: full
   expected_answer_contains: ["Lumen Health"]
-  expected_output: "Tomás Iglesias is the CTO of Lumen Health. He engaged you for a privacy-focused rewrite of their patient-records API in Rust: first contact in May 2025, proposal approved with a signed SOW on 2 September 2026 asking to kick off on Monday, and on 6 September he reported p95 latency of ~1.8 s on the /search endpoint after the last deploy."
+  # The demo DB dates these mails relative to the day it is built (only the May
+  # 2025 one is fixed): name the events, never their date.
+  expected_output: "Tomás Iglesias is the CTO of Lumen Health. He engaged you for a privacy-focused rewrite of their patient-records API in Rust: first contact in May 2025; later he approved the proposal with a signed SOW, asking to kick off on Monday; a few days later he reported p95 latency of ~1.8 s on the /search endpoint after a deploy, and you replied that a composite index was missing and that you would fix it."
   metrics: [answer_relevancy, faithfulness]
 
 - id: mem_open_conversations
