@@ -1,6 +1,7 @@
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { remoteContentPreferenceSaved } from '@/hooks/useRemoteContentPolicy';
 import { FALLBACK_LANGUAGE, isSupportedLanguage } from '@/i18n/resources';
 import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
@@ -232,6 +233,7 @@ export function PrivacySettings() {
       setAllowRemoteContent(value);
       try {
         await api.setPref('privacy.allow_remote_content', value ? 'true' : 'false');
+        remoteContentPreferenceSaved();
       } catch (e) {
         // Not saved: show the setting that is actually in effect.
         setAllowRemoteContent(!value);

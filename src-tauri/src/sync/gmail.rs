@@ -1335,9 +1335,12 @@ impl GmailClient {
         // and require a separate fetch via `/attachments/{id}`. Earlier the
         // attachment-id branch was silently dropped — rendered emails showed
         // broken `image.png` placeholders for every cid: reference.
-        if html.contains("cid:") {
+        if crate::util::html::has_cid_url(&html) {
             let refs = collect_inline_image_refs(payload);
             for r in refs {
+                if !crate::util::html::references_content_id(&html, &r.content_id) {
+                    continue;
+                }
                 let std_b64 = match r.inline_data {
                     Some(data) => {
                         // URL-safe → standard alphabet; data URIs use standard.
@@ -1377,9 +1380,10 @@ struct InlineImageRef {
     attachment_id: Option<String>,
 }
 
-/// Walk a Gmail payload and collect every `image/*` part that has a
-/// `Content-Id` header. Pure — no I/O — so it can be unit-tested without a
-/// network or a `GmailClient`.
+/// Walk a Gmail payload and collect every part that has a `Content-Id` header
+/// and may be an image: some mailers send theirs as `application/octet-stream`.
+/// Pure — no I/O — so it can be unit-tested without a network or a
+/// `GmailClient`.
 fn collect_inline_image_refs(payload: &GmailPayload) -> Vec<InlineImageRef> {
     let mut out = Vec::new();
     if let Some(ref parts) = payload.parts {
@@ -1390,19 +1394,21 @@ fn collect_inline_image_refs(payload: &GmailPayload) -> Vec<InlineImageRef> {
 
 fn collect_inline_image_refs_recursive(parts: &[GmailPart], out: &mut Vec<InlineImageRef>) {
     for part in parts {
-        if part.mime_type.starts_with("image/") {
+        let mime_type = part.mime_type.to_ascii_lowercase();
+        if mime_type.starts_with("image/") || mime_type == "application/octet-stream" {
             let content_id = part.headers.as_ref().and_then(|headers| {
                 headers
                     .iter()
                     .find(|h| h.name.eq_ignore_ascii_case("Content-Id"))
-                    .map(|h| h.value.trim_matches(|c| c == '<' || c == '>').to_string())
+                    .map(|h| crate::util::html::trim_content_id(&h.value).to_string())
+                    .filter(|s| !s.is_empty())
             });
 
             if let (Some(cid), Some(ref body)) = (content_id, &part.body) {
                 if body.data.is_some() || body.attachment_id.is_some() {
                     out.push(InlineImageRef {
                         content_id: cid,
-                        mime_type: part.mime_type.clone(),
+                        mime_type: mime_type.clone(),
                         inline_data: body.data.clone(),
                         attachment_id: body.attachment_id.clone(),
                     });
@@ -4380,6 +4386,48 @@ mod tests {
         let payload = make_payload("multipart/related", None, Some(vec![html, image]));
 
         assert!(client.extract_body("m-1", &payload).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_inline_image_is_found_however_its_part_is_written() {
+        for (mime_type, content_id) in [
+            ("image/png", "<img-1>"),
+            ("IMAGE/PNG", "<img-1>"),
+            ("application/octet-stream", "<img-1>"),
+            ("image/png", " <img-1> "),
+        ] {
+            let mut image = make_part(mime_type, Some("aGk="), None);
+            image.headers = Some(vec![GmailHeader {
+                name: "Content-ID".to_string(),
+                value: content_id.to_string(),
+            }]);
+            let html = make_part("text/html", Some(&encode(r#"<img src="cid:img-1">"#)), None);
+            let payload = make_payload("multipart/related", None, Some(vec![html, image]));
+
+            let body = gmail_client().extract_body("m-1", &payload).await.unwrap();
+
+            let shown_as = mime_type.to_lowercase();
+            assert_eq!(body, format!(r#"<img src="data:{shown_as};base64,aGk=">"#));
+        }
+    }
+
+    /// Gmail gives ordinary attachments a Content-ID too: downloading them to
+    /// read the body would cost a request each.
+    #[tokio::test]
+    async fn a_file_the_body_does_not_show_is_not_downloaded() {
+        let (client, _server) = client_whose_attachments_answer(403).await;
+        let mut file = make_part_with_attachment("application/octet-stream", "att-1");
+        file.headers = Some(vec![GmailHeader {
+            name: "Content-ID".to_string(),
+            value: "<file-1>".to_string(),
+        }]);
+        let html = make_part("text/html", Some(&encode(r#"<img src="cid:quoted">"#)), None);
+        let payload = make_payload("multipart/mixed", None, Some(vec![html, file]));
+
+        assert_eq!(
+            client.extract_body("m-1", &payload).await.unwrap(),
+            r#"<img src="cid:quoted">"#
+        );
     }
 
     /// Some mailers put a name on the ONLY html part. Skipping named parts

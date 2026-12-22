@@ -213,7 +213,76 @@ pub fn split_draft_body(body: &str) -> (String, Option<String>) {
 /// Largest body that inlining `cid:` images may produce.
 pub const MAX_INLINED_BODY_BYTES: usize = 32 * 1024 * 1024;
 
-/// Replace every `cid:{content_id}` reference in `html` with `replacement`.
+/// The id in a `Content-ID` header, or in Graph's `contentId`: without the
+/// whitespace and angle brackets around it.
+pub fn trim_content_id(raw: &str) -> &str {
+    raw.trim().trim_matches(|c| c == '<' || c == '>').trim()
+}
+
+/// Where the id starts in every `cid:` URL of `html`. The scheme has no case.
+fn cid_url_ids(html: &str) -> impl Iterator<Item = usize> + '_ {
+    html.match_indices(':').filter_map(|(colon, _)| {
+        let scheme = html.as_bytes().get(colon.checked_sub(3)?..colon)?;
+        scheme.eq_ignore_ascii_case(b"cid").then_some(colon + 1)
+    })
+}
+
+fn ends_cid_reference(c: char) -> bool {
+    matches!(c, '"' | '\'' | ')' | '>') || c.is_whitespace()
+}
+
+/// Longest `Content-ID` looked for: a header line cannot be longer (RFC 5322).
+/// Bounds the work a message made of `cid:` URLs can ask for.
+const MAX_CONTENT_ID_BYTES: usize = 998;
+
+/// Length of the id at the start of `rest` when it is `content_id`, written as
+/// is or percent-encoded (RFC 2392).
+fn content_id_len(rest: &str, content_id: &str) -> Option<usize> {
+    if content_id.len() > MAX_CONTENT_ID_BYTES {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let mut len = 0;
+    for expected in content_id.bytes() {
+        let escaped = || {
+            let hex = rest.get(len + 1..len + 3)?;
+            u8::from_str_radix(hex, 16).ok()
+        };
+        if *bytes.get(len)? == b'%' && escaped() == Some(expected) {
+            len += 3;
+        } else if bytes[len] == expected {
+            len += 1;
+        } else {
+            return None;
+        }
+    }
+    let after = rest.get(len..)?.chars().next();
+    after.is_none_or(ends_cid_reference).then_some(len)
+}
+
+/// Whether `html` holds any `cid:` URL.
+pub fn has_cid_url(html: &str) -> bool {
+    cid_url_ids(html).next().is_some()
+}
+
+/// Whether `html` points at the part carrying `content_id`.
+pub fn references_content_id(html: &str, content_id: &str) -> bool {
+    cid_url_ids(html).any(|start| content_id_len(&html[start..], content_id).is_some())
+}
+
+/// How many attributes and `url(…)` values of `html` hold a `cid:` URL. Text
+/// that only mentions the scheme does not count.
+pub fn count_cid_references(html: &str) -> usize {
+    cid_url_ids(html)
+        .filter(|start| {
+            let opened = html[..start - "cid:".len()].trim_end().ends_with(['"', '\'', '=', '(']);
+            opened && !html[*start..].starts_with(char::is_whitespace)
+        })
+        .count()
+}
+
+/// Replace every `cid:` URL of `html` that points at `content_id` with
+/// `replacement`.
 ///
 /// A reference only matches when the id ends there — at a quote, paren, `>`,
 /// whitespace or the end of the text. A plain substring replace let `cid:img1`
@@ -223,31 +292,31 @@ pub const MAX_INLINED_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// reference until the body is gigabytes. Once inlining would take the body
 /// past [`MAX_INLINED_BODY_BYTES`], the remaining references stay links.
 pub fn replace_cid_reference(html: &str, content_id: &str, replacement: &str) -> String {
-    let needle = format!("cid:{content_id}");
     let mut out = String::with_capacity(html.len());
-    let mut rest = html;
+    let mut copied = 0usize;
     // Length of the result if every reference left from here stays a link.
     let mut projected = html.len();
     let mut skipped = 0usize;
-    while let Some(pos) = rest.find(&needle) {
-        let after = &rest[pos + needle.len()..];
-        let terminated = after
-            .chars()
-            .next()
-            .is_none_or(|c| matches!(c, '"' | '\'' | ')' | '>') || c.is_whitespace());
-        let inlined = projected - needle.len() + replacement.len();
-        let fits = inlined <= MAX_INLINED_BODY_BYTES;
-        out.push_str(&rest[..pos]);
-        if terminated && fits {
-            out.push_str(replacement);
-            projected = inlined;
-        } else {
-            out.push_str(&needle);
-            skipped += usize::from(terminated);
+    for id_start in cid_url_ids(html) {
+        let Some(id_len) = content_id_len(&html[id_start..], content_id) else {
+            continue;
+        };
+        let (start, end) = (id_start - "cid:".len(), id_start + id_len);
+        // An id can itself hold `cid:`: this one was replaced with the last.
+        if start < copied {
+            continue;
         }
-        rest = after;
+        let inlined = projected - (end - start) + replacement.len();
+        if inlined > MAX_INLINED_BODY_BYTES {
+            skipped += 1;
+            continue;
+        }
+        out.push_str(&html[copied..start]);
+        out.push_str(replacement);
+        copied = end;
+        projected = inlined;
     }
-    out.push_str(rest);
+    out.push_str(&html[copied..]);
     if skipped > 0 {
         crate::services::logger::log(
             "debug",
@@ -274,6 +343,41 @@ mod tests {
         let html = "<img src='cid:a'> url(cid:a) cid:a\n<img src=cid:a>cid:a";
         let out = super::replace_cid_reference(html, "a", "X");
         assert_eq!(out, "<img src='X'> url(X) X\n<img src=X>X");
+    }
+
+    #[test]
+    fn cid_replacement_reads_the_reference_as_a_url() {
+        let cases = [
+            // The scheme has no case (RFC 3986).
+            (r#"<IMG SRC="CID:logo">"#, "logo", r#"<IMG SRC="X">"#),
+            // The id is percent-encoded (RFC 2392).
+            (r#"<img src="cid:logo%40host">"#, "logo@host", r#"<img src="X">"#),
+            // An id may hold a character that also ends a reference.
+            (r#"<img src="cid:logo (1)">"#, "logo (1)", r#"<img src="X">"#),
+            (r#"<img src="cid:logo%20(1)">"#, "logo (1)", r#"<img src="X">"#),
+            (r#"<img src="cid:logo%4">"#, "logo@", r#"<img src="cid:logo%4">"#),
+            // A match inside one already replaced.
+            ("cid:a cid:a cid:a", "a cid:a", "X cid:a"),
+            ("é:cid:ñ cid:é", "é", "é:cid:ñ X"),
+            ("cid:%C3%A9", "é", "X"),
+        ];
+        for (html, content_id, expected) in cases {
+            assert_eq!(super::replace_cid_reference(html, content_id, "X"), expected);
+        }
+    }
+
+    /// Comparing each reference with everything after it took time that grew
+    /// with the square of the body, so one crafted message stopped the sync.
+    #[test]
+    fn a_body_made_of_references_is_read_quickly() {
+        let html = "cid:".repeat(500_000);
+        let long_id = "cid:".repeat(100_000) + "x";
+        let started = std::time::Instant::now();
+        for id in ["logo", long_id.as_str()] {
+            assert!(!super::references_content_id(&html, id));
+            assert_eq!(super::replace_cid_reference(&html, id, "X"), html);
+        }
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
     fn data_uri_of(bytes: usize) -> String {

@@ -11,6 +11,7 @@ use crate::db::Database;
 use crate::models::error::{AppError, Result};
 use crate::services::logger::log;
 use crate::sync::provider::EmailProvider;
+use crate::util::html::count_cid_references;
 
 use super::provider::build_provider_for_account;
 
@@ -37,19 +38,11 @@ fn mark_answered(email_id: &str) {
         .insert(email_id.to_string());
 }
 
-/// Pure: how many images `body` still points at by content id.
-fn unresolved_images(body: &str) -> usize {
-    ["src=\"cid:", "src='cid:", "src=cid:"]
-        .iter()
-        .map(|reference| body.matches(reference).count())
-        .sum()
-}
-
 /// The body of `email_id`, with the inline images it lost if the provider can
 /// give them back. A failure only logs: the stored body is still worth showing.
 pub async fn body_with_inline_images(db: &Arc<Database>, email_id: &str) -> Result<String> {
     let body = db.get_email_body(email_id)?;
-    if unresolved_images(&body) == 0 || answered(email_id) {
+    if count_cid_references(&body) == 0 || answered(email_id) {
         return Ok(body);
     }
     let Some(email) = db.get_email(email_id)? else {
@@ -58,7 +51,8 @@ pub async fn body_with_inline_images(db: &Arc<Database>, email_id: &str) -> Resu
     let Some(account) = db.get_account(&email.account_id)? else {
         return Ok(body);
     };
-    // Only these two ever stored a body without its images.
+    // IMAP is left out: its ids are UIDs, which a server can renumber, so the
+    // fetch could bring back another message and overwrite this one's body.
     if !matches!(account.provider.as_str(), "gmail" | "outlook") {
         return Ok(body);
     }
@@ -93,7 +87,7 @@ async fn repair_body(db: &Database, email_id: &str, body: String, provider: &dyn
         }
     };
     mark_answered(email_id);
-    if unresolved_images(&fresh.body) >= unresolved_images(&body) {
+    if count_cid_references(&fresh.body) >= count_cid_references(&body) {
         return body;
     }
     match db.set_email_body(email_id, &fresh.body) {
@@ -137,11 +131,15 @@ mod tests {
             (r#"<img src="cid:a">"#, 1),
             ("<img src='cid:a'><img src='cid:b'>", 2),
             ("<img src=cid:a>", 1),
+            (r#"<IMG SRC="CID:a">"#, 1),
+            (r#"<img src = "cid:a">"#, 1),
+            (r#"<td background="cid:a">"#, 1),
+            ("<p style='background:url(cid:a)'>", 1),
             (r#"<img src="data:image/png;base64,AAA">"#, 0),
             ("<p>The header is called cid: in the spec</p>", 0),
         ];
         for (body, images) in cases {
-            assert_eq!(unresolved_images(body), images, "{body}");
+            assert_eq!(count_cid_references(body), images, "{body}");
         }
     }
 
@@ -194,7 +192,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn imap_mail_never_lost_its_images_and_is_left_alone() {
+    async fn imap_mail_is_not_fetched_again() {
         let db = stored("repair-imap", "imap");
 
         let body = body_with_inline_images(&db, "repair-imap").await.expect("body");

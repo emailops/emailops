@@ -57,9 +57,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Inline images missing from Outlook mail.** A message whose only attachments
   were the images inside its text showed empty boxes in their place, whatever
-  the remote content setting. New mail now arrives with them, and mail already
-  downloaded gets them back when you open it. In new mail those images also
-  appear as attachments, as they do for Gmail and IMAP (#423).
+  the remote content setting, and so did images over about 3 MB and those past
+  the first page of a long attachment list. New mail now arrives with them, and
+  mail already downloaded gets them back when you open it. In new mail those
+  images also appear as attachments, as they do for Gmail and IMAP (#423).
+- **Inline images that some mail programs write differently.** Images whose
+  reference is percent-encoded or in capitals now load on every provider, and
+  on Gmail also those sent with a generic file type. On IMAP this covers new
+  mail only (#423).
+- **The remote content setting did not reach the open email.** Turning
+  **Settings → Privacy → Allow remote content in emails** on or off now updates
+  the email behind the dialog, its banner included, without reopening it (#423).
 - **Creating a classification rule from an email in All accounts targeted the
   wrong account.** Choosing **Create classification rule…** on an email while in
   the unified view now selects that email's account in **Settings →
