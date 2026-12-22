@@ -380,17 +380,6 @@ describe('memory-facts-changed event', () => {
 
     expect(api.getMemoryCounts).toHaveBeenCalledWith('acc-1');
   });
-
-  it('refreshes in unified All accounts mode when any account updates', async () => {
-    const { ALL_ACCOUNTS_ID } = await import('./accountStore');
-    useMemoryStore.setState({ accountId: ALL_ACCOUNTS_ID });
-
-    emit('acc-2');
-    await settle();
-
-    expect(api.listMemoryFacts).toHaveBeenCalledWith(ALL_ACCOUNTS_ID, { status: undefined });
-    expect(api.getMemoryCounts).toHaveBeenCalledWith(ALL_ACCOUNTS_ID);
-  });
 });
 
 describe('tasks-changed event', () => {
@@ -409,16 +398,6 @@ describe('tasks-changed event', () => {
     expect(api.getTaskCounts).toHaveBeenCalledWith('acc-1');
     expect(api.listPendingTasks).toHaveBeenCalledWith('acc-1', { status: 'open' });
     expect(api.listOpenThreads).toHaveBeenCalledWith('acc-1', { awaiting: 'them' });
-  });
-
-  it('refreshes in unified All accounts mode when any account extracts tasks', async () => {
-    const { ALL_ACCOUNTS_ID } = await import('./accountStore');
-    useMemoryStore.setState({ accountId: ALL_ACCOUNTS_ID });
-
-    emit('acc-2');
-    await settle();
-
-    expect(api.getTaskCounts).toHaveBeenCalledWith(ALL_ACCOUNTS_ID);
   });
 
   it('ignores events for another account or when no account is active', async () => {

@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import * as api from '@/lib/api';
+import { errorText } from '@/lib/errors';
 import { filterFromQuery } from '@/lib/filterQuery';
 import { createKeyedCoalescer } from '@/lib/refreshScheduling';
 import { ALL_ACCOUNTS_ID, toQueryAccountId } from '@/stores/accountStore';
 import { useEmailStore } from '@/stores/emailStore';
+import { useLogStore } from '@/stores/logStore';
 import type { ActiveFilter, SmartFilter, SmartFilterPref, TagStat } from '@/types';
 
 const TAG_RANK_LIMIT = 40;
@@ -365,9 +367,13 @@ useEmailStore.subscribe((state, prev) => {
     useFilterStore.setState((s) => filterReducer(s, { type: 'SYNC_FROM_QUERY', query: state.searchQuery }));
   }
   if (state.filterStatsRevision > prev.filterStatsRevision) {
-    void useFilterStore
+    useFilterStore
       .getState()
       .refreshTags()
-      .catch(() => {});
+      .catch((error) => {
+        useLogStore
+          .getState()
+          .addLog('error', 'system', `Failed to refresh smart filters after an email change: ${errorText(error)}`);
+      });
   }
 });

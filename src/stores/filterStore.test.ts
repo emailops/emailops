@@ -29,6 +29,7 @@ vi.mock('@/lib/api', () => ({
 
 import * as api from '@/lib/api';
 import { useEmailStore } from '@/stores/emailStore';
+import { useLogStore } from '@/stores/logStore';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -562,5 +563,17 @@ describe('refreshTags', () => {
 
     expect(vi.mocked(api.getSavedSuggestions)).toHaveBeenCalledWith('acc-A');
     expect(vi.mocked(api.getTagBoardStats)).toHaveBeenCalledWith('acc-A', 'intent', { matchList: true }, 40);
+  });
+
+  it('logs a failed refresh after an email mutation instead of dropping it', async () => {
+    useFilterStore.setState({ currentAccountId: 'acc-A' });
+    useLogStore.getState().clear();
+    vi.mocked(api.getSavedSuggestions).mockRejectedValueOnce(new Error('db locked'));
+
+    useEmailStore.getState().bumpFilterStats();
+    await new Promise((r) => setTimeout(r, 0));
+
+    const errors = useLogStore.getState().entries.filter((e) => e.level === 'error');
+    expect(errors.map((e) => e.message)).toEqual([expect.stringContaining('db locked')]);
   });
 });
