@@ -313,7 +313,7 @@ await step('Organizar', 'archivar en bloque y deshacer', 'Archive en la barra qu
   return ok(gone && /Archived 2 conversations/.test(t) && undone && back && mb.join() === 'inbox' && !/Could not archive/.test(late), `aviso «${t}»; Undo devuelve las filas; BD: ${mb.join()}`, `quitadas=${gone}, aviso «${t}», undo=${undone}, de vuelta=${back}, BD=${mb.join()}, aviso tardío «${late}»`);
 });
 await step('Organizar', 'marcar en bloque como no leído', 'Mark as unread en la barra guarda los hilos elegidos en la BD al momento y el contador de la pestaña All sube; Mark as read lo deshace', async () => {
-  const badge = () => js(() => Number(document.querySelector('[role="tab"] [data-testid="category-tab-unread-badge"]')?.textContent || 0));
+  const badge = () => js(() => Number(document.querySelector('[role="tablist"] [role="tab"]')?.querySelector('[data-testid="category-tab-unread-badge"]')?.textContent || 0));
   const unreadInDb = () => sql("SELECT COUNT(DISTINCT thread_id) AS n FROM emails WHERE sender IN ('Kwame Boateng', 'GlitchTip') AND account_id = 'demo-acct-work' AND mailbox = 'inbox' AND is_read = 0")[0].n;
   const pick = async () => { for (const who of ['Kwame Boateng', 'GlitchTip']) await inRow(who, '[data-testid="row-select"]', true); await sleep(500); };
   const press = (id) => js((q) => { const x = document.querySelector(`[data-testid="${q}"]`); x?.click(); return !!x; }, id);
@@ -328,7 +328,7 @@ await step('Organizar', 'marcar en bloque como no leído', 'Mark as unread en la
   if (await exists('[data-testid="bulk-clear"]')) await press('bulk-clear');
   await sleep(400); await closeToasts();
   return ok(n1 === 2 && b1 === b0 + 2 && n2 === 0 && b2 === b0, `BD 0 → 2 → 0 hilos sin leer; contador ${b0} → ${b1} → ${b2}`, `BD ${n0} → ${n1} → ${n2}; contador ${b0} → ${b1} → ${b2}`);
-  } finally { sql("UPDATE emails SET is_read = 1 WHERE sender IN ('Kwame Boateng', 'GlitchTip') AND account_id = 'demo-acct-work'"); }
+  } finally { sql("UPDATE emails SET is_read = 1, read_push_pending_since = NULL WHERE sender IN ('Kwame Boateng', 'GlitchTip') AND account_id = 'demo-acct-work'"); }
 });
 await step('Organizar', 'archivar sin credenciales', 'archivar en la cuenta demo sin credenciales: tras la ventana de deshacer falla con un aviso visible y la fila vuelve a la bandeja (la BD no cambia)', async () => {
   await closeToasts();
@@ -407,31 +407,39 @@ const PALETTE = '//div[contains(@class, "fixed") and contains(@class, "inset-0")
 const paletteRows = () => js(() => [...document.querySelectorAll('[data-testid="palette-row"]')].map((r) => ({ text: r.innerText.replace(/\n+/g, ' ').trim(), color: !!r.querySelector('[data-testid="palette-account-color"]') })));
 const askPalette = async (q) => { if (!(await exists(PALETTE))) { await click('button*=Search emails'); await sleep(600); } await type(PALETTE, q); await sleep(700); return paletteRows(); };
 const closePalette = async () => { await js(() => { const f = [...document.querySelectorAll('.fixed.inset-0 form')].find((x) => x.querySelector('input')); f?.querySelector('button[type="button"]')?.click(); }); await sleep(500); };
+// After Enter: did the palette close by itself? A palette left open is closed here, and the step says so.
+const paletteClosed = async () => { const closed = !(await exists(PALETTE)); if (!closed) await closePalette(); return closed; };
+const workAccount = async () => { await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1500); };
 const listQuery = () => js(() => document.querySelector('input[placeholder^="Search…"]')?.value ?? null);
 const headerText = () => js(() => document.querySelector('h2')?.textContent.trim() || '');
 await step('Búsqueda', '⌘K abre una vista', '«sen» en ⌘K pone Sent por encima de la fila «Search mail for», y Enter abre Sent sin escribir nada en el buscador', async () => {
+  try {
   const found = await askPalette('sen');
   // Only the key: the palette runs the highlighted row itself, and a submitted form would search instead.
   await b.keys('Enter'); await sleep(1800);
-  const h = await headerText(); const q = await listQuery(); await closePalette();
-  await click('button=Inbox'); await sleep(1200);
-  return ok(/^Sent/.test(found[0]?.text || '') && found.some((r) => /^Search mail for .sen.$/.test(r.text)) && /^Sent/.test(h) && !q, `${found.map((r) => r.text).join(' · ')}; Enter → «${h}»`, `filas=${JSON.stringify(found)}, cabecera «${h}», buscador «${q}»`);
+  const h = await headerText(); const q = await listQuery(); const closed = await paletteClosed();
+  return ok(closed && /^Sent/.test(found[0]?.text || '') && found.some((r) => /^Search mail for .sen.$/.test(r.text)) && /^Sent/.test(h) && !q, `${found.map((r) => r.text).join(' · ')}; Enter → «${h}»`, `filas=${JSON.stringify(found)}, cabecera «${h}», buscador «${q}», paleta cerrada=${closed}`);
+  } finally { await closePalette(); await click('button=Inbox'); await sleep(1200); }
 });
 await step('Búsqueda', '⌘K cambia de cuenta', '«fast» pone primero la cuenta ulises@fastmail.com con su color, y Enter la deja como cuenta activa', async () => {
   const name = sql("SELECT name FROM accounts WHERE id = 'demo-acct-personal'")[0].name;
+  try {
   const found = await askPalette('fast');
   await b.keys('Enter'); await sleep(1800);
-  const h = await headerText(); await closePalette();
-  await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1500);
-  return ok(/ulises@fastmail\.com/.test(found[0]?.text || '') && found[0].color && h === `Inbox — ${name}`, `«${found[0]?.text}» con color; cabecera «${h}»`, `filas=${JSON.stringify(found)}, cabecera «${h}»`);
+  const h = await headerText(); const closed = await paletteClosed();
+  return ok(closed && /ulises@fastmail\.com/.test(found[0]?.text || '') && found[0].color && h === `Inbox — ${name}`, `«${found[0]?.text}» con color; cabecera «${h}»`, `filas=${JSON.stringify(found)}, cabecera «${h}», paleta cerrada=${closed}`);
+  } finally { await closePalette(); await workAccount(); }
 });
-await step('Búsqueda', '⌘K sigue buscando correo', 'un texto que no nombra ningún lugar deja solo la búsqueda, Enter la lleva al buscador de la lista, y la sintaxis de búsqueda no ofrece lugares', async () => {
-  const syntax = await askPalette('-spam'); const found = await askPalette('Ollama');
+await step('Búsqueda', '⌘K sigue buscando correo', 'un texto que no nombra ningún lugar deja solo la búsqueda, Enter la lleva al buscador de la lista; la sintaxis de búsqueda no ofrece ninguna fila y Enter la aplica igual', async () => {
+  try {
+  // Search syntax has no palette rows by design (`rankPalette`): an empty list alone proves nothing, so Enter must still run it.
+  const syntax = await askPalette('-spam'); await enter(); await sleep(1800); const applied = await listQuery(); await closePalette();
+  const found = await askPalette('Ollama');
   await b.keys('Enter'); await sleep(1800);
-  const q = await listQuery(); const n = await rows(); await closePalette();
-  await click('form:has(input[placeholder^="Search…"]) button'); await sleep(1200);
-  const onlySearch = (list) => list.every((r) => /^Search mail for/.test(r.text));
-  return ok(found.length === 1 && onlySearch(found) && onlySearch(syntax) && q === 'Ollama' && n === 1, `«${found[0]?.text}»; buscador «${q}», ${n} fila`, `Ollama=${JSON.stringify(found)}, -spam=${JSON.stringify(syntax)}, buscador «${q}», ${n} filas`);
+  const q = await listQuery(); const n = await rows(); const closed = await paletteClosed();
+  const onlySearch = (list) => list.length === 1 && list.every((r) => /^Search mail for/.test(r.text));
+  return ok(closed && onlySearch(found) && !syntax.length && applied === '-spam' && q === 'Ollama' && n === 1, `«${found[0]?.text}»; buscador «${q}», ${n} fila`, `Ollama=${JSON.stringify(found)}, -spam=${JSON.stringify(syntax)} aplicada como «${applied}», buscador «${q}», ${n} filas, paleta cerrada=${closed}`);
+  } finally { await closePalette(); if (await listQuery()) { await click('form:has(input[placeholder^="Search…"]) button'); await sleep(1200); } }
 });
 
 // ---------- Categorías virtuales y chips de etiquetas ----------
@@ -449,8 +457,48 @@ await step('Categorías virtuales', 'pestañas y contadores en IMAP', 'una cuent
   const unread = sql("SELECT COUNT(DISTINCT e.thread_id) AS n FROM emails e WHERE e.account_id = 'demo-acct-work' AND e.mailbox = 'inbox' AND e.is_deleted = 0 AND EXISTS (SELECT 1 FROM emails u WHERE u.account_id = e.account_id AND u.thread_id = e.thread_id AND u.is_read = 0 AND u.is_deleted = 0) AND NOT EXISTS (SELECT 1 FROM thread_snoozes s WHERE s.account_id = e.account_id AND s.thread_id = e.thread_id AND s.woke_at IS NULL)")[0].n;
   return ok(tabs.map((t) => t.label).join() === 'All,Primary,Newsletters' && tabs[0].active && Number(tabs[0].badge || 0) === unread, `${tabs.map((t) => `${t.label}${t.badge ? ` (${t.badge})` : ''}`).join(', ')}; BD: ${unread} sin leer`, `pestañas=${JSON.stringify(tabs)}, BD=${unread} sin leer`);
 });
+await step('Categorías virtuales', '⌘K abre una categoría', '«news» en ⌘K pone Newsletters primero, y Enter deja activa su pestaña en la bandeja', async () => {
+  try {
+    const found = await askPalette('news'); await b.keys('Enter'); await sleep(1800);
+    const closed = await paletteClosed(); const active = (await inboxTabs()).find((t) => t.active)?.label; const h = await headerText();
+    return ok(closed && /^Newsletters/.test(found[0]?.text || '') && active === 'Newsletters' && /^Inbox/.test(h), `«${found[0].text}»; Enter → pestaña ${active}`, `filas=${JSON.stringify(found)}, pestaña activa=${active}, cabecera «${h}», paleta cerrada=${closed}`);
+  } finally { await closePalette(); await openInboxTab('All'); }
+});
+await step('Categorías virtuales', 'categoría de una sola cuenta', 'con el tipo Company el campo sugiere las empresas del buzón; una categoría limitada a la cuenta de trabajo no sale en la otra, y en All accounts lista solo sus hilos bajo un aviso con el nombre de la cuenta', async () => {
+  const NAME = 'Verify Lumen'; const want = taggedSubjects('company', 'lumenhealth'); if (!want.length) return 'FAIL: la BD demo no tiene hilos de lumenhealth';
+  const account = sql("SELECT name FROM accounts WHERE id = 'demo-acct-work'")[0].name;
+  try {
+    await testClick('manage-virtual-categories-btn'); await sleep(900); await testClick('vc-new-btn'); await sleep(500);
+    await type('[data-testid="vc-name-input"]', NAME);
+    await testClick('vc-scope-selected-btn'); await sleep(400);
+    for (const { id } of sql('SELECT id FROM accounts')) {
+      const on = await js((q) => document.querySelector(`[data-testid="vc-account-checkbox-${q}"]`)?.checked, id);
+      if (on !== (id === 'demo-acct-work')) await testClick(`vc-account-checkbox-${id}`);
+    }
+    await js(() => { const x = document.querySelector('select[data-testid="vc-tag-type-select"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(x, 'company'); x.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(400);
+    await type('[data-testid="vc-tag-value-input"]', 'lumen'); await sleep(1500);
+    const offered = await js(() => [...document.querySelectorAll('[data-testid^="vc-company-option-"]')].map((o) => o.textContent.trim()));
+    await b.keys('Enter'); await sleep(400);
+    await testClick('vc-save-btn'); await sleep(1200); await closeCategories();
+    const saved = storedCategories().find((c) => c.name === NAME); if (!saved) return `FAIL: la categoría no se guardó; sugerencias: ${offered.join(', ')}`;
+    await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@fastmail.com")]'); await sleep(1500);
+    const elsewhere = (await inboxTabs()).some((t) => t.label === NAME);
+    await click('button=All accounts'); await sleep(1500);
+    if (!(await openInboxTab(NAME))) return 'FAIL: la categoría no aparece en All accounts';
+    const banner = await js(() => document.querySelector('[data-testid="virtual-category-accounts-banner"]')?.innerText.replace(/\s+/g, ' ') || '');
+    const listed = await listRowTexts(); const strange = listed.filter((r) => !want.some((x) => r.includes(x)));
+    return ok(offered.includes('lumenhealth') && saved.accountIds.join() === 'demo-acct-work' && !elsewhere && banner.includes(account) && listed.length > 0 && !strange.length, `sugiere ${offered.join(', ')}; ausente en la otra cuenta; «${banner}» y ${listed.length} filas`,
+      `sugerencias=${offered.join(', ')}, guardada=${JSON.stringify(saved)}, en la otra cuenta=${elsewhere}, aviso «${banner}», ${listed.length} filas, ajenas: ${strange.join(' // ').slice(0, 160)}`);
+  } finally {
+    await closeCategories(); await workAccount();
+    const mine = storedCategories().find((c) => c.name === NAME);
+    if (mine) { await testClick('manage-virtual-categories-btn'); await sleep(900); await testClick(`vc-delete-${mine.id}`); await sleep(1200); await closeCategories(); }
+    await openInboxTab('All');
+  }
+});
 await step('Categorías virtuales', 'crear una categoría', 'una categoría nueva con intent=complaint se guarda, lista solo los hilos de la BD con esa etiqueta, los saca de Primary y los deja en All', async () => {
   const want = taggedSubjects('intent', 'complaint'); if (!want.length) return 'FAIL: la BD demo no tiene hilos con intent=complaint';
+  try {
   if (!(await testClick('manage-virtual-categories-btn'))) return 'FAIL: no hay botón para gestionar las categorías';
   await sleep(900); await testClick('vc-new-btn'); await sleep(500);
   await type('[data-testid="vc-name-input"]', VC_NAME); await type('[data-testid="vc-tag-value-input"]', 'complaint'); await sleep(300);
@@ -465,8 +513,10 @@ await step('Categorías virtuales', 'crear una categoría', 'una categoría nuev
   await openInboxTab('All'); const all = (await listRowTexts()).filter((r) => want.some((x) => r.includes(x)));
   return ok(saved.hideFromPrimary === true && listed.length > 0 && listed.length <= want.length && !strange.length && primaryOk && !primary.length && all.length > 0, `${listed.length} filas en la pestaña, todas con la etiqueta; 0 en Primary, ${all.length} a la vista en All`,
     `guardada=${JSON.stringify(saved)}, ${listed.length} filas para ${want.length} asuntos, ajenas: ${strange.join(' // ').slice(0, 160)}, en Primary=${primary.length} de ${primaryRows.length} (activa y con Nadia Brunner: ${primaryOk}), en All=${all.length}`);
+  } finally { await closeCategories(); await openInboxTab('All'); }
 });
 await step('Categorías virtuales', 'chips de etiquetas', 'el botón de filtro abre la barra de chips; marcar uno deja solo los hilos con esa etiqueta y ofrece «Save as tab», que abre el diálogo con ella puesta; Clear restaura la lista', async () => {
+  try {
   const before = (await listRowTexts()).length; await testClick('inbox-tag-filter-toggle'); await sleep(900);
   const chip = await js(() => { const c = [...document.querySelectorAll('[data-testid^="tag-chip-"]')].find((x) => /^tag-chip-(topic|intent|company)-/.test(x.getAttribute('data-testid'))); if (!c) return null; const id = c.getAttribute('data-testid'); c.click(); return id; });
   if (!chip) return 'FAIL: la barra no ofrece ningún chip';
@@ -481,6 +531,10 @@ await step('Categorías virtuales', 'chips de etiquetas', 'el botón de filtro a
   await testClick('inbox-tag-filter-toggle'); await sleep(900); const after = (await listRowTexts()).length;
   return ok(pressed === 'true' && listed.length > 0 && !strange.length && prefilled.includes(value) && after === before, `${type_}=${value}: ${listed.length} filas, todas con la etiqueta; diálogo con «${prefilled}»; Clear → ${after} filas`,
     `${chip} pulsado=${pressed}, ${listed.length} filas, ajenas: ${strange.join(' // ').slice(0, 160)}, diálogo «${prefilled}», filas ${before} → ${after}`);
+  } finally {
+    await closeCategories(); await testClick('clear-tag-chips-btn'); await sleep(400);
+    if (await existsAny('[data-testid^="tag-chip-"]')) await testClick('inbox-tag-filter-toggle');
+  }
 });
 await step('Categorías virtuales', 'borrar la categoría', 'Delete en el gestor quita la categoría de la BD y su pestaña; Newsletters sigue', async () => {
   const mine = storedCategories().find((c) => c.name === VC_NAME); if (!mine) return 'SKIP: la categoría no llegó a crearse';
@@ -685,9 +739,13 @@ await step('Cuentas', 'cambiar a fastmail', 'la lista cambia a la cuenta persona
   const h2 = await js(() => document.querySelector('h2')?.textContent.trim());
   return ok(/Inbox/.test(h2 || ''), `${h2}, ${await rows()} filas`, `cabecera: ${h2}`);
 });
-await step('Cuentas', 'All accounts', 'la vista unificada muestra más filas que una cuenta sola', async () => {
-  const single = await rows(); await click('button=All accounts'); await sleep(1500); const all = await rows();
-  return ok(all >= single, `${all} filas (cuenta sola: ${single})`, `${all} < ${single}`);
+await step('Cuentas', 'All accounts', 'la vista unificada mezcla en una lista hilos de más de una cuenta', async () => {
+  // The list is virtualized: how many rows fit says nothing, whose they are does.
+  await click('button=All accounts'); await sleep(1500); const listed = await listRowTexts();
+  const inboxes = sql("SELECT DISTINCT account_id AS a, subject AS s FROM emails WHERE mailbox = 'inbox' AND is_deleted = 0");
+  const only = (acct) => { const other = new Set(inboxes.filter((x) => x.a !== acct).map((x) => x.s)); return inboxes.filter((x) => x.a === acct && !other.has(x.s)).map((x) => x.s); };
+  const seen = [...new Set(inboxes.map((x) => x.a))].filter((acct) => only(acct).some((s) => listed.some((r) => r.includes(s))));
+  return ok(seen.length > 1, `${listed.length} filas a la vista, de ${seen.join(' y ')}`, `${listed.length} filas, solo de: ${seen.join(', ') || 'ninguna cuenta'}`);
 });
 await step('Cuentas', 'volver a la cuenta de trabajo', 'la cuenta demo-acct-work vuelve a estar seleccionada', async () => { await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1200); return `${await rows()} filas`; });
 await step('Cuentas', 'estrella en GitHub', 'el botón de estrella junto a Feedback abre un diálogo de confirmación; Cancel lo cierra sin abrir el navegador', async () => {
@@ -755,6 +813,7 @@ await step('Lenses', 'gráfico de una lens', 'Chart dibuja sobre la tabla las fi
   await click('button*=Lenses'); await sleep(1500);
   const openLens = await js((n) => { const x = [...document.querySelectorAll('main button, main [role="button"], aside button, nav button')].find((y) => y.textContent.includes(n)); x?.click(); return !!x; }, LENS);
   if (!openLens) return `FAIL: la vista Lenses no lista «${LENS}»`;
+  try {
   await sleep(1500); await testClick('lens-chart-button'); await sleep(1500);
   const panel = () => js(() => { const p = document.querySelector('[data-testid="lens-chart-panel"]'); return p ? { text: p.innerText.replace(/\s+/g, ' '), bars: p.querySelectorAll('[data-testid="lens-chart-bar-fill"]').length } : null; });
   const count = await panel();
@@ -765,6 +824,7 @@ await step('Lenses', 'gráfico de una lens', 'Chart dibuja sobre la tabla las fi
   const left = await exists('[data-testid="lens-chart-panel"]'); const dropped = lensChart() === null;
   return ok(/Rows per month/.test(count?.text || '') && /Total: 1\b/.test(count.text) && count.bars === 1 && summed && /Total: 4[.,\s]?200\b/.test(sum?.text || '') && saved?.aggregate === 'sum' && !left && dropped, `«${count?.text.slice(0, 60)}» → «${sum?.text.slice(0, 80)}»; guardado y quitado`,
     `recuento=${JSON.stringify(count)}, suma elegida=${summed}, suma=${JSON.stringify(sum)}, BD=${JSON.stringify(saved)}, sigue=${left}, quitado de la BD=${dropped}`);
+  } finally { if (await exists('[data-testid="lens-chart-panel"]')) { await pressButton('Remove chart', '[data-testid="lens-chart-panel"]'); await sleep(1200); } sql(`UPDATE lenses SET chart_json = NULL WHERE name = '${LENS}'`); }
 });
 await step('Lenses', 'abrir el correo de una fila', 'clic en el asunto de una fila abre el correo junto a la tabla, que sigue a la vista con la fila marcada; «Open in the inbox» lo pasa a la bandeja', async () => {
   const hit = await js(() => { const x = document.querySelector('table button[title]:has(.truncate)'); x?.click(); return x?.innerText.split('\n')[0] ?? null; });
@@ -773,8 +833,26 @@ await step('Lenses', 'abrir el correo de una fila', 'clic en el asunto de una fi
   const r = await js(() => ({ h1: document.querySelector('header h1')?.textContent.trim() || '', table: !!document.querySelector('table')?.offsetParent, selected: document.querySelectorAll('table tr[aria-selected="true"]').length }));
   const moved = await js(() => { const x = document.querySelector('button[title="Open in the inbox"]'); x?.click(); return !!x; }); await sleep(1800);
   const inbox = await js(() => ({ h1: document.querySelector('header h1')?.textContent.trim() || '', table: !!document.querySelector('table th')?.offsetParent }));
-  await leaveThread();
-  return ok(r.h1 === hit && r.table && r.selected === 1 && moved && inbox.h1 === hit && !inbox.table, `«${hit}» junto a la tabla y después en la bandeja`, `fila «${hit}», al lado=${JSON.stringify(r)}, botón=${moved}, en la bandeja=${JSON.stringify(inbox)}`);
+  // Back from the thread must land on the inbox list, not on the Lens.
+  await leaveThread(); const list = { h2: await headerText(), rows: (await listRowTexts()).length };
+  return ok(r.h1 === hit && r.table && r.selected === 1 && moved && inbox.h1 === hit && !inbox.table && /^Inbox/.test(list.h2) && list.rows > 0, `«${hit}» junto a la tabla y después en la bandeja`, `fila «${hit}», al lado=${JSON.stringify(r)}, botón=${moved}, en la bandeja=${JSON.stringify(inbox)}, al volver=${JSON.stringify(list)}`);
+});
+
+// ---------- Attachments con All accounts ----------
+await step('Adjuntos', 'todas las cuentas', 'con All accounts la lista reúne los adjuntos de las dos cuentas, cada fila con su cuenta; Select all con el chip invoice marca todos los de la BD; View Email abre el correo de la otra cuenta sin salir de All accounts', async () => {
+  const total = sql("SELECT COUNT(*) AS n FROM attachments a, json_each(a.tags_json) t WHERE t.value = 'invoice'")[0].n;
+  const mine = sql("SELECT filename, subject FROM attachments WHERE account_id = 'demo-acct-personal' ORDER BY email_timestamp DESC LIMIT 1")[0];
+  try {
+    await click('button=All accounts'); await sleep(1500); await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "Attachments")]'); await sleep(1800);
+    await pressButton('invoice', 'main'); await sleep(1200);
+    const chips = await js(() => [...new Set([...document.querySelectorAll('[data-testid="attachment-account-chip"]')].map((c) => c.textContent.trim()))]);
+    await js(() => [...document.querySelectorAll('label')].find((l) => /^Select all$/.test(l.textContent.trim()))?.querySelector('input').click()); await sleep(1000);
+    const picked = await js(() => [...document.querySelectorAll('label')].map((l) => l.textContent.trim()).find((x) => /^\d+ selected$/.test(x)) || '');
+    await js((f) => [...document.querySelectorAll('main span.truncate')].find((x) => x.textContent.trim() === f)?.click(), mine.filename); await sleep(1500);
+    const pressed = await pressButton('View Email'); await sleep(1800);
+    const h1 = await js(() => document.querySelector('header h1')?.textContent.trim() || ''); await leaveThread(); const h2 = await headerText();
+    return ok(chips.length === 2 && picked === `${total} selected` && pressed && h1 === mine.subject && /All accounts/.test(h2), `cuentas: ${chips.join(', ')}; ${picked}; «${h1}» y después «${h2}»`, `cuentas=${chips.join(', ')}, marcados «${picked}» de ${total}, View Email=${pressed}, correo «${h1}» (esperado «${mine.subject}»), cabecera «${h2}»`);
+  } finally { await leaveThread(); await workAccount(); await click('button=Inbox'); await sleep(1200); }
 });
 
 // ---------- Contacts detail & Dashboard panels (PERF-02, PERF-04, FE-05) ----------

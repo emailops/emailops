@@ -55,6 +55,7 @@ Preconditions: baseline. The demo email *Corrected Larkspur Freight renewal quot
 | a row's email beside the table, then in the inbox | e2e (`Lenses/abrir el correo de una fila`) |
 | Lens CRUD and runs | integration (`*lens*`, `backfill_*` — the latter are counted under Accounts by their name) |
 | attachment and Lens command arguments (`confirmed` included) | contract (`src/lib/apiContract/lenses.api.test.ts`) |
+| All accounts: both accounts' rows with their chip, **Select all** under a tag, **View Email** of the other account | e2e (`Adjuntos/todas las cuentas`) |
 | All accounts: scope, disabled accounts, tie order, tag filter and chips, select-all ids, download summary, account prefix, quarantine of every copy | unit (`services::attachments` `all_enabled_scope_*`, `paging_*`, `tag_filter_*`, `tags_are_unioned_*`, `attachment_ids_*`, `bulk_download_*`) |
 | All accounts: list scope, debounced events, rules account, refresh that keeps the selection, select all | vitest (`useAttachments`, `attachmentStore`, `Attachments/AttachmentList.render`, `Attachments/AttachmentToolbar.download`, `Inbox/EmailActionsMenu.rulePrefill`, `lib/chatContext`) |
 | dialog, hook, viewer, rule modal, stores | vitest (`useOpenAttachment`, `AttachmentTabView`, `Attachments/*`, `attachmentStore`, `Lenses/*`) |

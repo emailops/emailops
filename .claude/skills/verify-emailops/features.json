@@ -1,5 +1,5 @@
 {
-  "_doc": "Feature manifest for verify_all.py. Each feature lists how its tests are recognised per layer: `rust` = test-path prefixes (module::submodule; the longest matching prefix across features wins, as for `vitest`), `vitest` = file-path prefixes, `e2e` = sweep feature names or `Feature/step` regexes, `oracle` = tagboard_check kinds, `evals` = case-id regexes, `contract` = rust/vitest name regexes (vitest: matched against the file path; `src/lib/apiContract/<feature>.api.test.ts` holds each feature's api.ts ↔ Rust command contract) that count as contract tests instead of unit tests. `integration_names` = keywords looked up in an integration test's name, first feature in file order wins. `paths` = path prefixes of files that are neither a Rust module nor under `src/`, such as a feature's doc. Top-level `transversal.paths` = path prefixes every feature shares, listed with the reason, so that \"sin mapear\" only ever means a file nobody has placed yet. Unmatched tests land in `Transversal`.",
+  "_doc": "Feature manifest for verify_all.py. Each feature lists how its tests are recognised per layer: `rust` = test-path prefixes (module::submodule; the longest matching prefix across features wins, as for `vitest`), `vitest` = file-path prefixes, `e2e` = sweep feature names or `Feature/step` regexes, `oracle` = tagboard_check kinds, `evals` = case-id regexes, `contract` = rust/vitest name regexes (vitest: matched against the file path; `src/lib/apiContract/<feature>.api.test.ts` holds each feature's api.ts ↔ Rust command contract) that count as contract tests instead of unit tests. `integration_names` = keywords looked up in an integration test's name, first feature in file order wins; a full test name listed here (or in `transversal.integration_names`) wins over any keyword. `paths` = path prefixes of files that are neither a Rust module nor under `src/`, such as a feature's doc. Top-level `transversal.paths` = path prefixes every feature shares, listed with the reason, so that \"sin mapear\" only ever means a file nobody has placed yet. Unmatched tests land in `Transversal`.",
   "types": [
     "unit",
     "integration",
@@ -443,7 +443,10 @@
         "draft",
         "reply",
         "send",
-        "sent_copy"
+        "sent_copy",
+        "hostile_draft_attachment_paths_reject_traversal_and_cross_account_theft",
+        "hostile_gmail_draft_drops_half_typed_recipient_over_wire",
+        "draft_attachments_reject_cross_account_and_windows_backslash_traversal"
       ]
     },
     {
@@ -550,7 +553,8 @@
       "integration_names": [
         "chat",
         "turn",
-        "planner"
+        "planner",
+        "every_default_read_chat_tool_is_isolated_to_active_account"
       ]
     },
     {
@@ -839,13 +843,17 @@
       "vitest": [],
       "e2e": [],
       "integration_names": [
-        "cli"
+        "_cli_"
       ],
       "contract_note": "el envelope --json se comprueba en la capa contract"
     }
   ],
   "transversal": {
     "_doc": "Path prefixes of files that belong to every feature: the app shell, the shared types, the single integration test file (its tests are attributed one by one through integration_names), the Tauri config, the frontend API module, the project logs, the user docs (checked by `make docs-check`, not here), the build, release and developer tooling (its own tests run in the static layer), the architectural guards and the hostile-provider corpus (their tests are attributed by name, like the integration ones) and the verification tooling itself. A change here is reviewed through the feature it serves.",
+    "integration_names": [
+      "every_production_http_client_sets_timeouts_and_redirect_policy",
+      "every_email_prompt_builder_uses_prompt_guard"
+    ],
     "paths": [
       ".claude/skills/",
       "CHANGELOG.md",

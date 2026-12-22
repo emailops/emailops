@@ -120,9 +120,13 @@ def feature_for_rust(path):
             if (path.startswith(pref + "::") or path == pref) and (best is None or len(pref) > len(best[0])): best = (pref, f["name"])
     return best[1] if best else "Transversal"
 def feature_for_integration(name):
-    low = name.lower()
+    # A test listed by its full name wins over every keyword; then the first feature with a keyword in it.
+    # The added underscores let `_cli_` match the word and not `http_client`.
+    low = name.lower(); padded = f"_{low}_"
+    for f in [dict(MANIFEST["transversal"], name="Transversal"), *FEATURES]:
+        if low in f.get("integration_names", []): return f["name"]
     for f in FEATURES:
-        if any(k in low for k in f.get("integration_names", [])): return f["name"]
+        if any(k in padded for k in f.get("integration_names", [])): return f["name"]
     return "Transversal"
 def feature_for_vitest(file):
     rel = os.path.relpath(file, REPO) if os.path.isabs(file) else file
@@ -178,7 +182,9 @@ def layer_static():
         ("tablas del backup al día con las migraciones", "uv run --no-project scripts/check_backup_tables.py", "fail"),
         # The scripts the other gates, the release and the worktrees rely on, then the skills' own helpers.
         ("tests de scripts/ (pytest)", "uv run --no-project --with pytest --with pyyaml pytest -q scripts/tests", "fail"),
-        ("tests de los scripts de verificación", "cd .claude/skills/verify-emailops/scripts && python3 -m unittest -q", "fail"),
+        ("tests de los scripts de verificación", "cd .claude/skills/verify-emailops/scripts && python3 -m unittest -q && cd ../../maintain-verification/scripts && python3 -m unittest -q", "fail"),
+        ("tests de los scripts de analyze-bug-patterns", "cd .claude/skills/analyze-bug-patterns/scripts && python3 -m unittest -q", "fail"),
+        ("tests de los validadores de security-audit", "cd .claude/skills/security-audit && node --test", "fail"),
         ("ids deterministas de la BD demo", "cd scripts && python3 -m unittest -q test_generate_demo_db", "fail"),
         # Published docs: structure, quoted labels and paths, and full claim coverage.
         # The per-claim verification itself is `make docs-check` (maintain-docs skill).
@@ -252,8 +258,8 @@ def layer_contract():
         if okshape and d.get("data"): meta["ai"] = {k: d["data"].get(k) for k in ("provider", "model", "embeddingModel", "aiEnabled")}
         add(CLI, "contract", "emailops-cli doctor --json: envelope {ok,data,error}", "ok" if okshape else "fail", "" if okshape else f"claves: {sorted(d)}", desc="La CLI devuelve siempre el mismo sobre JSON {ok, data, error} para que un agente pueda parsear éxito y fallo con una sola forma", trace=body[:2000] if not okshape else "")
         v = d.get("data") or {}; newest = max(int(f.name[1:].split("__")[0]) for f in (REPO / "src-tauri/migrations").glob("V*__*.sql"))
-        good = v.get("schemaVersion") == v.get("latestMigration") == newest
-        add(CLI, "contract", "emailops-cli doctor --json: versión de esquema", "ok" if good else "fail", "" if good else f"schemaVersion={v.get('schemaVersion')}, latestMigration={v.get('latestMigration')}, fichero más nuevo V{newest}", desc="doctor dice qué migración tiene la BD y cuál trae el binario; en la BD demo recién construida ambas son la última de src-tauri/migrations")
+        good = v.get("schemaVersion") == v.get("latestMigration") == newest and v.get("ok") is True and v.get("warnings") == []
+        add(CLI, "contract", "emailops-cli doctor --json: versión de esquema", "ok" if good else "fail", "" if good else f"schemaVersion={v.get('schemaVersion')}, latestMigration={v.get('latestMigration')}, fichero más nuevo V{newest}, ok={v.get('ok')}, avisos={v.get('warnings')}", desc="doctor dice qué migración tiene la BD y cuál trae el binario; en la BD demo recién construida ambas son la última de src-tauri/migrations, y la instalación sale lista y sin avisos")
     except Exception as e:
         add(CLI, "contract", "emailops-cli doctor --json: envelope {ok,data,error}", "fail", f"sin JSON: {e}", trace=(out + err)[-2000:])
         return
@@ -293,12 +299,12 @@ def reset_ui_prefs():
     `inbox_active_tab`, `virtual_categories`, a Lens's chart: the sweep creates
     a category and a chart and removes them; a run that dies in between would
     leave the next one on another tab, or with a tab and a chart too many. The same goes for the
-    quote it appends to one message and the two threads it marks as unread."""
+    quote it appends to one message and the two threads it marks as unread. No read state may be waiting for a provider."""
     prefs = [("chat_panel_open", "true"), ("lenses_enabled", "true"), ("inbox_active_tab", "all")]
     sql = ";".join(f"INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('{k}', '{v}')" for k, v in prefs)
     sql += ";DELETE FROM user_preferences WHERE key = 'virtual_categories';UPDATE lenses SET chart_json = NULL"
     sql += ";UPDATE email_bodies SET body = substr(body, 1, instr(body, '<div class=\"gmail_quote\">') - 1) WHERE body LIKE '%VERIFY-QUOTED-HISTORY%'"
-    sql += ";UPDATE emails SET is_read = 1 WHERE sender IN ('Kwame Boateng', 'GlitchTip') AND account_id = 'demo-acct-work'"
+    sql += ";UPDATE emails SET read_push_pending_since = NULL;UPDATE emails SET is_read = 1 WHERE sender IN ('Kwame Boateng', 'GlitchTip') AND account_id = 'demo-acct-work'"
     subprocess.run(["sqlite3", str(DEMO_DIR / "emailops.db"), sql], check=True)
 
 def layer_e2e():

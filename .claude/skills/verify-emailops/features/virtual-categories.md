@@ -38,7 +38,10 @@ WHERE e.account_id = 'demo-acct-work' AND e.mailbox = 'inbox' AND e.is_deleted =
 - Chips → `$V wd click '[data-testid=inbox-tag-filter-toggle]'`, click a `tag-chip-<type>-<value>` → `aria-pressed="true"` and only threads with that tag; `clear-tag-chips-btn` brings the list back.
 - Delete → `vc-delete-<id>` in the manager removes the row and the tab.
 
-The sweep runs the four as `Categorías virtuales/*`.
+- Scope → in the manager, `vc-scope-selected-btn` and `vc-account-checkbox-<id>` limit a category to an account: its tab is missing from the other accounts, and in **All accounts** it lists only that account's threads under `virtual-category-accounts-banner`. With the tag type **Company** (`vc-tag-type-select`), `lumen` in the value field offers `lumenhealth`; Enter adds it.
+- ⌘K → `news` + Enter makes **Newsletters** the active tab.
+
+The sweep runs the six as `Categorías virtuales/*`.
 
 ## Gotchas
 
@@ -54,6 +57,6 @@ The sweep runs the four as `Categorías virtuales/*`.
 | tab keys, visible tabs, fallback to All, filter per tab, refetch after classification, migration of the old preference | vitest (`inboxCategories`, `useInboxActiveTab`, `useInboxTabUnreadCounts`, `emailStore.inboxFilter`) |
 | manager, chip bar, banner, badges, company suggestions, blocked after a failed load | vitest (`VirtualCategoriesModal`, `InboxTagFilterBar`, `Inbox.virtualCategories`) |
 | command arguments and results | contract (`src/lib/apiContract/{inbox,ajustes}.api.test.ts`, which check every command of `emails.rs` and `preferences.rs`) |
-| tabs and counts, create + hide from Primary, chips + Save as tab, delete | e2e (`Categorías virtuales/*`) |
+| tabs and counts, ⌘K, one-account scope with company suggestions and banner, create + hide from Primary, chips + Save as tab, delete | e2e (`Categorías virtuales/*`) |
 | integration with a provider | n/a: the tabs read local tags, nothing goes to the provider |
 | eval | n/a: no model in the path; the tags' quality belongs to classification |
