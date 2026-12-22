@@ -801,6 +801,8 @@
     "title": "Signatures",
     "help": "Added to the messages you write from each account. You can still change or delete it in any message.",
     "account": "Account",
+    "accountUnsavedOption": "{{email}} (unsaved)",
+    "unsavedOtherAccounts": "Unsaved signature changes in:",
     "editorPlaceholder": "Your name, role, phone…",
     "useForNew": "Insert in new messages",
     "useForReplies": "Insert in replies and forwards",

@@ -801,6 +801,8 @@
     "title": "Firmas",
     "help": "Se añade a los mensajes que escribes desde cada cuenta. Puedes cambiarla o borrarla en cualquier mensaje.",
     "account": "Cuenta",
+    "accountUnsavedOption": "{{email}} (sin guardar)",
+    "unsavedOtherAccounts": "Cambios de firma sin guardar en:",
     "editorPlaceholder": "Tu nombre, cargo, teléfono…",
     "useForNew": "Insertar en mensajes nuevos",
     "useForReplies": "Insertar en respuestas y reenvíos",

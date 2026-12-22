@@ -36,10 +36,19 @@ interface InspectionEntry {
   result: SignatureInspection;
 }
 
+interface UnsavedSignatureDraft {
+  input: SignatureInput;
+  mode: EditorMode;
+}
+
 const INSPECT_DEBOUNCE_MS = 250;
 
 function inputOf(signature: AccountSignature): SignatureInput {
   return { html: signature.html, useForNew: signature.useForNew, useForReplies: signature.useForReplies };
+}
+
+function sameSignatureInput(a: SignatureInput, b: SignatureInput): boolean {
+  return a.html === b.html && a.useForNew === b.useForNew && a.useForReplies === b.useForReplies;
 }
 
 function oversizedInspection(byteLength: number): SignatureInspection {
@@ -109,6 +118,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [error, setError] = useState<string | null>(null);
   const [inspectionEntry, setInspectionEntry] = useState<InspectionEntry | null>(null);
+  const [unsavedDrafts, setUnsavedDrafts] = useState<Record<string, UnsavedSignatureDraft>>({});
   const [allowRemotePreview, setAllowRemotePreview] = useState(false);
   const [approvedRemoteUrls, setApprovedRemoteUrls] = useState<string[]>([]);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -119,6 +129,8 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
   modeRef.current = mode;
   const draftHtmlRef = useRef(draft?.html ?? '');
   draftHtmlRef.current = draft?.html ?? '';
+  const unsavedDraftsRef = useRef(unsavedDrafts);
+  unsavedDraftsRef.current = unsavedDrafts;
   const inspectSeqRef = useRef(0);
   const immediateInspectRef = useRef(true);
 
@@ -183,8 +195,24 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
       }
       const next = inputOf(signature);
       setSavedInput(next);
-      setDraft(next);
-      setVisualSeedHtml(next.html);
+      const pending = unsavedDraftsRef.current[accountId];
+      if (pending && !sameSignatureInput(pending.input, next)) {
+        setDraft(pending.input);
+        setVisualSeedHtml(pending.input.html);
+        setMode(pending.mode);
+      } else {
+        if (pending) {
+          setUnsavedDrafts((prev) => {
+            if (!(accountId in prev)) return prev;
+            const copy = { ...prev };
+            delete copy[accountId];
+            unsavedDraftsRef.current = copy;
+            return copy;
+          });
+        }
+        setDraft(next);
+        setVisualSeedHtml(next.html);
+      }
     });
     return () => {
       stale = true;
@@ -238,13 +266,36 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
     );
   }
 
-  const dirty =
-    draft !== null &&
-    savedInput !== null &&
-    (draft.html !== savedInput.html ||
-      draft.useForNew !== savedInput.useForNew ||
-      draft.useForReplies !== savedInput.useForReplies);
+  const dirty = draft !== null && savedInput !== null && !sameSignatureInput(draft, savedInput);
   const busy = status.kind === 'busy' || switchingMode || addingImage;
+
+  const clearUnsavedDraft = (forAccountId: string) => {
+    setUnsavedDrafts((prev) => {
+      if (!(forAccountId in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[forAccountId];
+      unsavedDraftsRef.current = copy;
+      return copy;
+    });
+  };
+
+  const handleAccountChange = (nextAccountId: string) => {
+    if (nextAccountId === accountId || busy) return;
+    if (draft && savedInput && !sameSignatureInput(draft, savedInput)) {
+      const updated = { ...unsavedDraftsRef.current, [accountId]: { input: draft, mode } };
+      unsavedDraftsRef.current = updated;
+      setUnsavedDrafts(updated);
+    } else if (accountId in unsavedDraftsRef.current) {
+      clearUnsavedDraft(accountId);
+    }
+    const pendingNext = unsavedDraftsRef.current[nextAccountId];
+    if (pendingNext) {
+      setMode(pendingNext.mode);
+    }
+    setAccountId(nextAccountId);
+  };
+
+  const otherUnsavedAccounts = accounts.filter((a) => a.id !== accountId && Boolean(unsavedDrafts[a.id]));
 
   const blockingInspectionError = currentInspection?.oversized
     ? t('settings:signatures.warnings.oversized', {
@@ -323,6 +374,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
     setStatus({ kind: 'busy', label: t('settings:signatures.saving') });
     try {
       const stored = await save(targetAccount, draft);
+      clearUnsavedDraft(targetAccount);
       if (accountIdRef.current !== targetAccount) return;
       const next = inputOf(stored);
       immediateInspectRef.current = true;
@@ -423,6 +475,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
 
   const handleDiscard = () => {
     if (!savedInput) return;
+    clearUnsavedDraft(accountId);
     immediateInspectRef.current = true;
     setDraft(savedInput);
     setVisualSeedHtml(savedInput.html);
@@ -467,14 +520,42 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
       )}
 
       {accounts.length > 1 && (
-        <Select
-          ariaLabel={t('settings:signatures.account')}
-          value={accountId}
-          options={accounts.map((a) => ({ value: a.id, label: a.email }))}
-          onChange={setAccountId}
-          disabled={busy}
-          size="sm"
-        />
+        <div className="space-y-2">
+          <Select
+            ariaLabel={t('settings:signatures.account')}
+            testId="signature-account-select"
+            value={accountId}
+            options={accounts.map((a) => {
+              const hasUnsaved = a.id === accountId ? dirty : Boolean(unsavedDrafts[a.id]);
+              return {
+                value: a.id,
+                label: hasUnsaved ? t('settings:signatures.accountUnsavedOption', { email: a.email }) : a.email,
+              };
+            })}
+            onChange={handleAccountChange}
+            disabled={busy}
+            size="sm"
+          />
+          {otherUnsavedAccounts.length > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-1.5 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+              data-testid="signature-other-unsaved"
+            >
+              <span>{t('settings:signatures.unsavedOtherAccounts')}</span>
+              {otherUnsavedAccounts.map((other) => (
+                <button
+                  key={other.id}
+                  type="button"
+                  onClick={() => handleAccountChange(other.id)}
+                  disabled={busy}
+                  className="underline font-medium hover:text-amber-950 disabled:opacity-50"
+                >
+                  {other.email}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {draft && (

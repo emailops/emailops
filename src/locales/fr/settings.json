@@ -801,6 +801,8 @@
     "title": "Signatures",
     "help": "Ajoutée aux messages que vous écrivez depuis chaque compte. Vous pouvez toujours la modifier ou la supprimer dans un message.",
     "account": "Compte",
+    "accountUnsavedOption": "{{email}} (non enregistré)",
+    "unsavedOtherAccounts": "Modifications de signature non enregistrées pour :",
     "editorPlaceholder": "Votre nom, fonction, téléphone…",
     "useForNew": "Insérer dans les nouveaux messages",
     "useForReplies": "Insérer dans les réponses et transferts",

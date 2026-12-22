@@ -426,4 +426,58 @@ describe('SignaturesSettings — HTML source mode, preview and feedback (#405)',
     expect(container.textContent).toContain('cid:');
     expect(container.textContent).toContain('Unsafe or relative URLs (src)');
   });
+
+  it('preserves unsaved signature edits and mode when switching accounts and clears them on save/discard', async () => {
+    vi.mocked(api.getAccountSignature).mockImplementation(async (id) =>
+      id === gmail.id ? stored(gmail.id, '<p>Gmail saved</p>') : stored(imap.id, '<p>IMAP saved</p>'),
+    );
+    vi.mocked(api.saveAccountSignature).mockImplementation(async (id, input) => ({
+      accountId: id,
+      ...input,
+      updatedAt: 2,
+    }));
+
+    const selectAccount = async (emailPrefix: string) => {
+      const trigger = container.querySelector<HTMLButtonElement>('[data-testid="signature-account-select"]');
+      await act(async () => {
+        trigger?.click();
+      });
+      const option = [...container.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find((b) =>
+        b.textContent?.startsWith(emailPrefix),
+      );
+      await act(async () => {
+        option?.click();
+        await Promise.resolve();
+      });
+    };
+
+    await render([gmail, imap]);
+    expect(editor()?.value).toBe('<p>Gmail saved</p>');
+
+    // Switch Gmail to HTML mode and edit without saving.
+    await act(async () => modeButton('html')?.click());
+    await editHtmlSource('<p>Gmail unsaved edit</p>');
+
+    // Switch to IMAP — Gmail's unsaved edit should be flagged in the banner and selector.
+    await selectAccount(imap.email);
+    expect(htmlSource()?.value).toBe('<p>IMAP saved</p>');
+    const banner = container.querySelector('[data-testid="signature-other-unsaved"]');
+    expect(banner?.textContent).toContain(gmail.email);
+
+    // Jump back to Gmail via the banner button — unsaved HTML and HTML mode are intact.
+    await act(async () => {
+      banner?.querySelector('button')?.click();
+      await Promise.resolve();
+    });
+    expect(htmlSource()?.value).toBe('<p>Gmail unsaved edit</p>');
+    expect(button('Save signature')?.disabled).toBe(false);
+
+    // Save Gmail, switch back to IMAP — unsaved banner is gone.
+    await act(async () => {
+      button('Save signature')?.click();
+      await Promise.resolve();
+    });
+    await selectAccount(imap.email);
+    expect(container.querySelector('[data-testid="signature-other-unsaved"]')).toBeNull();
+  });
 });

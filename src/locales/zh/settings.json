@@ -801,6 +801,8 @@
     "title": "签名",
     "help": "添加到你从各账户撰写的邮件中。你仍然可以在任何一封邮件里修改或删除它。",
     "account": "账户",
+    "accountUnsavedOption": "{{email}}（未保存）",
+    "unsavedOtherAccounts": "以下账户有未保存的签名更改：",
     "editorPlaceholder": "你的姓名、职务、电话…",
     "useForNew": "插入到新邮件",
     "useForReplies": "插入到回复和转发",

@@ -801,6 +801,8 @@
     "title": "Signaturen",
     "help": "Wird an die Nachrichten angefügt, die Sie von jedem Konto schreiben. Sie können sie in jeder Nachricht noch ändern oder löschen.",
     "account": "Konto",
+    "accountUnsavedOption": "{{email}} (ungespeichert)",
+    "unsavedOtherAccounts": "Ungespeicherte Signaturänderungen in:",
     "editorPlaceholder": "Ihr Name, Ihre Funktion, Telefon…",
     "useForNew": "In neue Nachrichten einfügen",
     "useForReplies": "In Antworten und Weiterleitungen einfügen",
