@@ -15,10 +15,6 @@ priority.
   GGUF (~17.6 GB) as a chat option for Apple Silicon Macs with ≥24 GB RAM,
   if it measures better than the Qwen 3.5 27B it would sit next to.
 - **More chat tools that act on the app itself.**
-- **Keep running in the background.** Closing the window ends the app today,
-  so sync, notifications and scheduled messages stop with it. Next: stay
-  available after closing the window, start with the computer, and open
-  `mailto:` links.
 - **winget and Scoop packages for Windows.**
 
 ## On the radar
