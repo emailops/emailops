@@ -120,6 +120,9 @@ body {
 .ProseMirror th {
   outline: 1px dashed #d1d5db;
   outline-offset: -1px;
+}
+.ProseMirror td:not([width]):not([style*="width"]),
+.ProseMirror th:not([width]):not([style*="width"]) {
   min-width: 1.5rem;
 }
 /* Header cells and the caption, which Preflight leaves looking like any
@@ -1714,4 +1717,24 @@ body {
 .dark .ProseMirror p.is-editor-empty:first-child::before,
 .dark .ProseMirror[data-placeholder]:empty::before {
   color: oklch(58% 0.027 262);
+}
+
+/* Signatures are authored for a light email page (matching the HTML mode preview's
+ * light paper), so dark brand ink like rgb(31, 32, 33) stays legible under the
+ * app's dark theme. */
+.signature-paper,
+.dark .signature-paper {
+  background-color: #ffffff;
+  color: #1f2937;
+}
+.dark .signature-paper a {
+  color: #0284c7;
+}
+.dark .signature-paper td,
+.dark .signature-paper th {
+  outline-color: rgba(209, 213, 219, 0.5);
+}
+.dark .signature-paper p.is-editor-empty:first-child::before,
+.dark .signature-paper[data-placeholder]:empty::before {
+  color: #9ca3af;
 }

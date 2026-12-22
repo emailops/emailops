@@ -596,7 +596,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
           </div>
 
           {mode === 'visual' ? (
-            <div className="bg-white rounded border border-gray-300 text-gray-900">
+            <div className="bg-white rounded border border-gray-300 text-gray-900 overflow-hidden">
               <RichTextEditor
                 key={accountId}
                 value={visualSeedHtml}
@@ -605,6 +605,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
                   update({ html });
                 }}
                 placeholder={t('settings:signatures.editorPlaceholder')}
+                contentClassName="signature-paper"
                 disabled={busy}
               />
             </div>
@@ -651,7 +652,7 @@ export function SignaturesSettings({ accounts }: { accounts: Account[] }) {
                   </p>
                 )}
 
-                <div className="rounded border border-gray-200 bg-white p-3 max-h-72 overflow-y-auto">
+                <div className="signature-paper rounded border border-gray-200 p-3 max-h-72 overflow-y-auto">
                   {frameHtml.trim() ? (
                     <EmailHtmlFrame
                       html={frameHtml}

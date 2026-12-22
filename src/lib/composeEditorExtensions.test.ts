@@ -827,6 +827,50 @@ describe('composeEditorExtensions — linked images and HTML signatures (#405, #
     editor.destroy();
   });
 
+  it('preserves orphan <td>/<tr> table fragments, styled <a> links, and plain brand domains on HTML paste', () => {
+    const editor = new Editor({ element: document.createElement('div'), extensions: composeEditorExtensions });
+    const orphanCells =
+      '<meta charset="utf-8"><!--StartFragment-->' +
+      `<td valign="middle" style="vertical-align: middle; padding: 0px 14px 0px 0px"><a href="https://acme.example/" style="text-decoration: none"><img src="${PNG_A}" width="60" height="60" alt="Acme"></a></td>` +
+      '<td width="2" bgcolor="#f3a85c" style="width: 2px; background-color: rgb(243, 168, 92)"><div>&nbsp;</div></td>' +
+      '<td valign="middle" style="vertical-align: middle; padding: 0px 0px 0px 14px">' +
+      '<div style="color: rgb(31, 32, 33)">Alex Rivera</div>' +
+      '<div style="color: rgb(31, 32, 33)">Acme<span style="color: rgb(156, 92, 27)">.ai</span></div>' +
+      '<div><a href="https://acme.example/" style="font-weight: 600; color: rgb(31, 32, 33); text-decoration: none">acme.example</a>' +
+      '<span style="color: rgb(95, 87, 79)"> · </span>' +
+      '<a href="mailto:alex@acme.example" style="color: rgb(95, 87, 79); text-decoration: none">alex@acme.example</a></div>' +
+      '</td><!--EndFragment-->';
+    const pasteEvent = new Event('paste') as ClipboardEvent;
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        getData: (type: string) => (type === 'text/html' ? orphanCells : ''),
+      },
+    });
+    editor.view.pasteHTML(orphanCells, pasteEvent);
+    const root = parse(editor.getHTML());
+
+    // 3-column table layout survived intact instead of flattening into vertical paragraphs.
+    const cells = root.querySelectorAll('table tr > td');
+    expect(cells).toHaveLength(3);
+    expect(cells[1].getAttribute('width')).toBe('2');
+    expect(cells[1].getAttribute('bgcolor')).toBe('#f3a85c');
+
+    // Existing styled links kept their https:// href, color, and text-decoration: none.
+    const links = Array.from(root.querySelectorAll('a'));
+    const siteLink = links.find((a) => a.textContent === 'acme.example');
+    expect(siteLink?.getAttribute('href')).toBe('https://acme.example/');
+    expect(siteLink?.getAttribute('style')).toContain('text-decoration: none');
+    expect(siteLink?.getAttribute('style')).toContain('color: rgb(31, 32, 33)');
+
+    const mailLink = links.find((a) => a.textContent === 'alex@acme.example');
+    expect(mailLink?.getAttribute('href')).toBe('mailto:alex@acme.example');
+    expect(mailLink?.getAttribute('style')).toContain('text-decoration: none');
+
+    // Plain brand text "Acme.ai" was NOT turned into an unwanted hyperlink.
+    expect(links.some((a) => a.textContent?.includes('Acme.ai'))).toBe(false);
+    editor.destroy();
+  });
+
   it('normalizes HTML headlessly over an inert document without creating <img> on window.document', () => {
     const createElSpy = vi.spyOn(document, 'createElement');
     const out = normalizeComposeHtml(

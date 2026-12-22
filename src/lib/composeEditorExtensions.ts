@@ -33,9 +33,10 @@ import {
   Mark,
   mergeAttributes,
   Node,
+  PasteRule,
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { dropUnreadableColors } from './pastedColors';
+import { dropUnreadableColors, parsePastedHtmlFragment } from './pastedColors';
 
 /**
 /** Attributes carried verbatim: parsed from and rendered to the same HTML attribute. */
@@ -452,7 +453,7 @@ const SAFE_TEXT_DECORATION_LINES = new Set(['none', 'underline', 'line-through',
  *  traps and drops WebKit/Blink computed-style clipboard noise while preserving
  *  shorthand `text-decoration` when WebKit expands it to `text-decoration-line`. */
 function stripUnsafePastedCss(html: string): string {
-  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const doc = parsePastedHtmlFragment(html);
   for (const el of Array.from(doc.body.querySelectorAll('[style]'))) {
     const raw = el.getAttribute('style') ?? '';
     const uncommented = raw.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ');
@@ -811,6 +812,8 @@ export const composeEditorExtensions: Extensions = [
   // Align with docSchema.ts: strip `target` so tauri-plugin-shell cannot open
   // `<a target="_blank">` clicks directly without ExternalLinkDialog confirmation,
   // while preserving inline `style` (signature/CTA link styling).
+  // Also guard Tiptap's stock link paste rules so HTML pastes never clobber
+  // existing styled `<a>` marks or auto-link plain brand names (e.g. "Acme.ai").
   Link.extend({
     addAttributes() {
       const { target: _target, ...attributes } = this.parent?.() ?? {};
@@ -818,6 +821,38 @@ export const composeEditorExtensions: Extensions = [
         ...attributes,
         ...verbatim('style'),
       };
+    },
+    addPasteRules() {
+      const rules = this.parent?.() ?? [];
+      const linkType = this.type;
+      return rules.map(
+        (rule) =>
+          new PasteRule({
+            find: rule.find,
+            handler(props) {
+              if (props.pasteEvent?.clipboardData?.getData('text/html')) return null;
+              if (props.state.doc.rangeHasMark(props.range.from, props.range.to, linkType)) return null;
+              if (!/^(?:https?:\/\/|mailto:)/i.test((props.match[0] ?? '').trim())) return null;
+              return rule.handler(props);
+            },
+          }),
+      );
+    },
+    addProseMirrorPlugins() {
+      const plugins = this.parent?.() ?? [];
+      return plugins.map((plugin) => {
+        const origAppend = plugin.spec.appendTransaction;
+        if (!origAppend) return plugin;
+        return new Plugin({
+          ...plugin.spec,
+          appendTransaction(transactions, oldState, newState) {
+            if (transactions.some((tr) => tr.getMeta('paste') || tr.getMeta('uiEvent') === 'paste')) {
+              return null;
+            }
+            return origAppend(transactions, oldState, newState);
+          },
+        });
+      });
     },
   }).configure({
     openOnClick: false,

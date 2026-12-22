@@ -19,8 +19,37 @@ const MIN_CONTRAST = 3;
 /** The page a message renders on when nothing declares a background. */
 const PAGE_LUMINANCE = 1;
 
+/**
+ * Parse a clipboard HTML fragment without letting the HTML5 parser discard
+ * leading table-internal elements (`<td>`, `<tr>`, `<tbody>`, etc.) that
+ * WebKit/Blink place on the clipboard when a user drags a selection inside a
+ * rendered table.
+ */
+export function parsePastedHtmlFragment(html: string): Document {
+  const leading = html.replace(
+    /^(?:\s|<!--[\s\S]*?-->|<meta\b[^>]*>|<link\b[^>]*>|<style\b[\s\S]*?<\/style>|<span\b[^>]*class=["']?Apple-interchange-newline["']?[^>]*><\/span>|<br\b[^>]*class=["']?Apple-interchange-newline["']?[^>]*>)+/i,
+    '',
+  );
+  const firstTag = /^<([a-z0-9]+)/i.exec(leading)?.[1]?.toLowerCase() ?? '';
+  let wrapped = `<body>${html}</body>`;
+  if (firstTag === 'td' || firstTag === 'th') {
+    wrapped = `<body><table><tbody><tr>${html}</tr></tbody></table></body>`;
+  } else if (firstTag === 'tr') {
+    wrapped = `<body><table><tbody>${html}</tbody></table></body>`;
+  } else if (
+    firstTag === 'tbody' ||
+    firstTag === 'thead' ||
+    firstTag === 'tfoot' ||
+    firstTag === 'colgroup' ||
+    firstTag === 'caption'
+  ) {
+    wrapped = `<body><table>${html}</table></body>`;
+  }
+  return new DOMParser().parseFromString(wrapped, 'text/html');
+}
+
 export function dropUnreadableColors(html: string): string {
-  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const doc = parsePastedHtmlFragment(html);
   for (const el of Array.from(doc.body.querySelectorAll<HTMLElement>('[style], font[color]'))) {
     const color = el.tagName === 'FONT' && el.hasAttribute('color') ? el.getAttribute('color') : el.style.color;
     const text = color ? relativeLuminance(color) : null;
