@@ -23,6 +23,8 @@
 | Gmail, Outlook and IMAP in one inbox | Yes | Usually one provider | Yes |
 | Works with the AI switched off | Yes | Varies | Yes |
 | Source code | Open, Apache 2.0 | Closed | Varies |
+| Hardware the AI needs | An Apple Silicon Mac or about 8 GB of GPU memory | None, it runs on their servers | No AI to run |
+| Phone app | No | Usually | Varies |
 
 ## Screenshots
 
@@ -38,7 +40,7 @@
 
 ![The Tag Board with one block of conversations per company](.github/assets/tag-board.webp)
 
-*All screenshots show a synthetic demo mailbox. Build it yourself with `make demo`.*
+*All screenshots show a synthetic demo mailbox. Build it yourself with `make demo`. They come from the current source: Lens charts, Lenses that read attached PDFs and custom inbox tabs arrive in the release after v0.7.1.*
 
 ## Download
 
@@ -69,7 +71,7 @@ Checksums and older versions are on the [Releases page](https://github.com/email
 
 - **Chat with your mailbox**: ask a question and get an answer that cites the emails it used
 - **Reply drafts** that follow the thread, your instructions and your writing style. You always review and send
-- **Lenses**: describe the data you want, such as invoice number, amount and due date, and get a table filled in from your mail and its PDFs
+- **Lenses**: describe the data you want, such as invoice number, amount and due date, and get a table filled in from your mail and its PDFs (PDFs in the release after v0.7.1)
 - **Tag Board**: mail grouped by company, priority, intent and topic, tagged by your rules and a local model
 - **Semantic search**: find a message by what it was about
 - **External tools (MCP)**: let the chat call tools from servers you add. Nothing is on by default, and each call asks first unless you choose **Always allow** for that tool
@@ -81,9 +83,10 @@ The [documentation](https://getemailops.com/en/docs/) covers each one.
 - **Email content** is stored in SQLite in your OS app data directory. EmailOps does not encrypt it, so keep it on an encrypted disk.
 - **OAuth tokens and IMAP passwords** go to the OS credential store, never to a config file.
 - **AI** runs in-process by default. Your mail reaches another machine only if you choose OpenRouter or a server elsewhere, or approve an external tool call that contains it.
-- **Network**: EmailOps talks to your mail and calendar providers, to Hugging Face when you download a model, and to getemailops.com once a day to read the latest version number (you can turn that off).
+- **Network**: EmailOps talks to your mail and calendar providers, and to Hugging Face when you download a model. It also sends an empty request to Cloudflare's 1.1.1.1 every 15 seconds to see whether you are online, and reads the latest version number from getemailops.com once a day (you can turn that off). That daily request carries no identifier, but the web host logs its IP address, and we count the requests to estimate how many copies are in use.
+- **Footer**: messages you send end with a "Sent with EmailOps" link. Turn it off in **Settings → Signatures**.
 
-The [privacy page](https://getemailops.com/en/docs/privacy-security/) lists every connection, and [SECURITY.md](SECURITY.md) explains how to report a vulnerability.
+The [privacy page](https://getemailops.com/en/docs/privacy-security/) has the full list of connections, and [SECURITY.md](SECURITY.md) explains how to report a vulnerability.
 
 ## Troubleshooting
 
@@ -241,7 +244,7 @@ make hooks
 
 ## Contributing
 
-Bug reports, translations and code are welcome. Start with the [good first issues](https://github.com/emailops/emailops/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), and open an issue before a larger change so we can agree on the approach. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, coding standards and PR guidelines.
+Bug reports, translations and code are welcome. Pick something from the [open issues](https://github.com/emailops/emailops/issues), and open one before a larger change so we can agree on the approach. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, coding standards and PR guidelines.
 
 EmailOps is developed with [bahia](https://github.com/gerodp/bahia).
 

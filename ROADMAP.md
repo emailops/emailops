@@ -41,8 +41,8 @@ priority.
   ~4–9B class (Qwen 3.5 9B, Qwen 3.5 4B and similar) often emit tool
   calls as plain text or stop at a "Drafting the reply…" narration
   instead of chaining `search_emails → generate_email_draft`. A
-  registry-aware text salvager and a one-shot nudge land in 0.5.x as
-  partial mitigations; longer term we want intent-based preseeded
+  registry-aware text salvager and a one-shot nudge already mitigate
+  part of it; longer term we want intent-based preseeded
   multi-call chains for draft / forward / reply requests, progressive
   nudging, and stricter JSON-schema requireds (e.g. `email_id` for
   reply drafts) so the model literally cannot omit the arg.
@@ -52,7 +52,7 @@ priority.
   messages), partial-batch failures + resume, history-id resets,
   attachment-only deltas, Outlook delta-token expiry, label / folder
   rename across runs, and rate-limit backoff. Goal: every regression
-  we currently catch by running `make demo` against a real account
+  we currently catch only by syncing a real account
   should be reproducible in CI from a cassette.
 - **Dependency hygiene.** `.github/dependabot.yml` is wired.
 - **Audit existing `#[allow(clippy::unwrap_used \| expect_used)]` opt-outs**

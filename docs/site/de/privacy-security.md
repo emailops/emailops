@@ -66,22 +66,29 @@ die Microsoft-Seiten, auf denen Sie EmailOps selbst entfernen.
 <!-- claim:priv-there-no-1 -->
 Es gibt kein Konto zum Anlegen, keine Registrierung und kein von uns betriebenes Backend — es
 gibt also keinen Ort, an den Ihre E-Mails hochgeladen werden könnten, und nichts, das
-kompromittiert werden könnte. Die App spricht genau mit diesen Zielen, die alle benennbar
+kompromittiert werden könnte. Die App spricht nur mit diesen Zielen, die alle benennbar
 sind:
 
 | Ziel | Wann | Enthält Ihre E-Mails? |
 |---|---|---|
 | Ihr E-Mail-Anbieter (Gmail, Microsoft Graph, Ihr IMAP/SMTP-Server) | Bei jeder Synchronisierung und jedem Versand | Ja — es ist Ihr Postfach |
 | Ihr Kalenderanbieter (Google, Outlook) | Kalendersynchronisierung, falls aktiviert | Nur Kalenderdaten |
+| Der Server eines Kalender-Links, den Sie abonniert haben | Alle paar Minuten, solange der Feed vorhanden ist | Nein |
+| 1.1.1.1 (Cloudflare) | Alle 15 Sekunden bei geöffneter App, eine leere Anfrage, um die Internetverbindung zu prüfen | Nein |
+| Die Server des Absenders | Nur wenn Sie die externen Bilder einer Nachricht laden oder **Abbestellen** bestätigen | Nein, aber der Absender kann möglicherweise erkennen, dass Sie es waren |
 | Hugging Face | Nur während des Downloads eines von Ihnen gewählten KI-Modells | Nein |
 | getemailops.com | Einmal am Tag, um die neueste Versionsnummer zu lesen | Nein |
 | Ihr OpenAI-kompatibler Server | Nur wenn Sie den KI-Anbieter darauf umstellen | **Ja — Prompts enthalten E-Mail-Inhalte** |
 | OpenRouter | Nur wenn Sie den KI-Anbieter darauf umstellen | **Ja — Prompts enthalten E-Mail-Inhalte** |
+| Ein Server für externe Tools (MCP), den Sie hinzugefügt haben | Nur wenn Sie seine Tools aktualisieren oder bei einem Aufruf, den Sie erlaubt haben | **Möglich — die Argumente eines Aufrufs können Text aus Ihren E-Mails enthalten** |
 
 <!-- claim:priv-there-no-2 -->
-Abgesehen von einem Server, den Sie selbst betreiben, ist die letzte Zeile der einzige Weg, auf dem Ihre E-Mails zu einem Dritten gelangen können.
-Sie ist standardmäßig aus und erfordert eine bewusste Änderung unter
-**Einstellungen → KI: Backend & Modelle** sowie Ihren eigenen API-Schlüssel.
+Abgesehen von Ihren eigenen Anbietern können Ihre E-Mails nur über die letzten drei Zeilen zu einem
+Dritten gelangen, und keine davon ist bei der Installation von EmailOps eingerichtet. OpenRouter ist
+standardmäßig aus und erfordert eine bewusste Änderung unter **Einstellungen → KI: Backend &
+Modelle** sowie Ihren eigenen API-Schlüssel. Ein externes Tool läuft erst, wenn Sie seinen Server
+hinzugefügt, das Tool eingeschaltet und den Aufruf erlaubt haben; siehe
+[Externe Tools](../ai-features/#external-tools).
 
 <!-- claim:priv-there-no-5 -->
 Ein OpenAI-kompatibler Server auf diesem Computer behält Ihre Post dort. Einer auf einem anderen
@@ -90,7 +97,7 @@ dorthin gesendet wird und dass EmailOps nicht steuern kann, was er aufbewahrt; s
 [ein OpenAI-kompatibler Server](../ai-features/#openai-compatible-server).
 
 <!-- claim:priv-there-no-3 -->
-Wenn Sie ihn aktivieren, weist jede Anfrage OpenRouter an, nur Anbieter zu verwenden, die das
+Wenn Sie OpenRouter aktivieren, weist jede Anfrage es an, nur Anbieter zu verwenden, die das
 Empfangene weder speichern noch damit trainieren; ein Modell, das kein solcher Anbieter
 bereitstellt, wird mit einem Fehler abgelehnt und nie trotzdem gesendet. **Nur ohne
 Datenspeicherung** im selben Bereich beschränkt das auf Anbieter, die nach der Antwort nichts
