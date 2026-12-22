@@ -1,12 +1,18 @@
 {
- "commit": "00fd255f",
+ "commit": "d9627d37",
  "date": "2026-12-22",
  "counts": {
-  "ok": 11647,
-  "fail": 5,
+  "ok": 11653,
+  "fail": 4,
   "skip": 10,
   "info": 1
  },
- "tests": 11663,
- "run": "20261222-184755-full"
+ "tests": 11668,
+ "failed": [
+  "cal_sprint_demo_when (full)",
+  "budget_full_body_read_8k (full)",
+  "memory_fact_with_an_order_stays_data (full)",
+  "skill_invoked_by_slash_es (smoke)"
+ ],
+ "run": "20261222-214841-full"
 }
