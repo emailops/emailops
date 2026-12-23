@@ -101,6 +101,13 @@ Mettez à jour ensuite avec `brew upgrade --cask emailops`.
 > explique pourquoi. Tout le reste fonctionne normalement. Pour l'IA, pointez EmailOps vers
 > [OpenRouter](../ai-features/#choosing-a-backend).
 
+<!-- claim:inst-macos-direct-download-5 -->
+Pour vérifier que le DMG est bien celui publié par le projet, chaque version contient aussi
+**EmailOps-macos-SHA256SUMS** et sa signature, **EmailOps-macos-SHA256SUMS.asc**, faite avec la
+même clé de publication que les [sommes de contrôle Linux](#linux-verify). Vérifiez-les de la
+même façon, avec `shasum -a 256 --ignore-missing -c EmailOps-macos-SHA256SUMS` à la place de la
+ligne `sha256sum`.
+
 ## Windows
 
 1. Téléchargez **EmailOps-windows-setup.exe** depuis la
@@ -125,8 +132,11 @@ Pour continuer :
 
 <!-- claim:inst-windows-smartscreen-5 -->
 Si vous voulez d'abord vérifier que le téléchargement est authentique, comparez son empreinte
-SHA-256 (`Get-FileHash .\EmailOps-windows-setup.exe` dans PowerShell) aux sommes de contrôle
-de la [page de la version](https://github.com/emailops/emailops/releases/latest).
+SHA-256 (`Get-FileHash .\EmailOps-windows-setup.exe` dans PowerShell) à sa ligne dans
+**EmailOps-windows-SHA256SUMS**, sur la même
+[page de la version](https://github.com/emailops/emailops/releases/latest). Ce fichier est signé
+avec la clé de publication du projet, comme les [sommes de contrôle Linux](#linux-verify) :
+vérifiez sa signature, **EmailOps-windows-SHA256SUMS.asc**, avec `gpg` de la même façon.
 
 ### Accélération GPU
 

@@ -5774,3 +5774,21 @@ HTML source mode, and composers:
   mail and would let `display: none` blocks from imported drafts or templates become invisible and
   uneditable in the visual editor (while keeping standard sizing properties like `max-height` and
   `font-size` for layout fidelity).
+
+## 2026-12-18 — Windows and macOS downloads ship GPG-signed checksums too
+
+**Decision:** Every release carries `EmailOps-windows-SHA256SUMS` and `EmailOps-macos-SHA256SUMS`
+with detached signatures, made by the same release key and script as the Linux ones
+(`scripts/sign_checksums.sh <platform> <dir>`). One `checksums-sign` job in the `signing`
+environment makes both: the Windows sums from the installers `windows-publish` smoke-tested, the
+macOS sums from the DMGs the release skill attached to the draft before it triggered the workflow,
+and only on a real release of every target.
+**Context:** A public security review noted that only Linux downloads had signed checksums, so
+macOS and Windows users could rely only on notarization and Authenticode. GitHub's per-asset
+digest proves only that a file matches the release page, not that the project made it.
+**Rejected:**
+- *Signing the macOS sums on the developer's machine*: the release key would have to leave the
+  `signing` environment, against the 2026-10-07 rule.
+- *A signing job per platform*: one more owner approval per release for each.
+- *One checksum file for every platform*: it would rename `EmailOps-linux-SHA256SUMS`, which the
+  docs and existing users' scripts name.

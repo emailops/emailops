@@ -357,7 +357,7 @@ jobs:
       - name: Sign checksums
         env:
           RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
-        run: bash scripts/sign_linux_checksums.sh release
+        run: bash scripts/sign_checksums.sh linux release
 
       - name: Upload checksums (dry run only)
         if: ${{ inputs.dry_run }}
@@ -891,3 +891,77 @@ jobs:
           # publishes it only after every platform's binaries are attached.
           # Without this, the action finalizes (publishes) an existing draft.
           draft: true
+
+  # GPG-signed checksums for the Windows and macOS installers: the same
+  # EmailOps-<platform>-SHA256SUMS + .asc pair linux-sign makes, verifiable
+  # against docs/release-signing-key.asc, under the same rule (the `signing`
+  # environment, nothing built here). The Windows sums cover the installers
+  # windows-publish smoke-tested and attached. The macOS sums cover the DMGs
+  # the release skill attached to the draft before it triggered this workflow
+  # (macOS is built and notarized locally, see the top of this file), so they
+  # are made only on a real release of every target. Both platforms share one
+  # job to keep the approvals to one more per release.
+  checksums-sign:
+    name: Windows and macOS sign checksums
+    needs: [resolve, windows-publish]
+    runs-on: ubuntu-24.04
+    environment: signing
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      SIGN_MACOS: ${{ !inputs.dry_run && inputs.targets == 'all' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: windows-*-installers
+          merge-multiple: true
+          path: release/windows
+
+      # Fails when a DMG is missing: a release without them would ship
+      # without macOS checksums.
+      - name: Download the macOS DMGs from the draft release
+        if: ${{ env.SIGN_MACOS == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release/macos \
+            --pattern EmailOps-macos.dmg --pattern EmailOps-CLI-macos.dmg
+          test -f release/macos/EmailOps-macos.dmg
+          test -f release/macos/EmailOps-CLI-macos.dmg
+
+      - name: Sign checksums
+        env:
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+        run: |
+          bash scripts/sign_checksums.sh windows release/windows
+          if [ "$SIGN_MACOS" = "true" ]; then
+            bash scripts/sign_checksums.sh macos release/macos
+          fi
+
+      - name: Upload checksums (dry run only)
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: emailops-windows-checksums-dry-run
+          path: |
+            release/windows/EmailOps-windows-SHA256SUMS
+            release/windows/EmailOps-windows-SHA256SUMS.asc
+          if-no-files-found: error
+
+      # Only the checksum files: the installers are already on the draft.
+      # --clobber keeps a re-run idempotent.
+      - name: Attach checksums to the draft release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            release/*/EmailOps-*-SHA256SUMS release/*/EmailOps-*-SHA256SUMS.asc

@@ -1,4 +1,4 @@
-"""Behaviour of scripts/sign_linux_checksums.sh with throwaway GPG keys.
+"""Behaviour of scripts/sign_checksums.sh with throwaway GPG keys.
 
 Each test generates its own ed25519 key in a private GNUPGHOME, so the real
 release key is never involved. GPG's agent socket must live on a short path
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "sign_linux_checksums.sh"
+SCRIPT = Path(__file__).resolve().parents[1] / "sign_checksums.sh"
 SUMS = "EmailOps-linux-SHA256SUMS"
 
 pytestmark = pytest.mark.skipif(shutil.which("gpg") is None, reason="gpg not installed")
@@ -54,14 +54,14 @@ def art(tmp_path):
     return d
 
 
-def _run(target: Path, tmp_path: Path, private: str | None, public: str) -> subprocess.CompletedProcess:
+def _run(target: Path, tmp_path: Path, private: str | None, public: str, platform: str = "linux") -> subprocess.CompletedProcess:
     pub_file = tmp_path / "published.asc"
     pub_file.write_text(public)
     env = {**os.environ, "TMPDIR": "/tmp", "RELEASE_SIGNING_PUBLIC_KEY": str(pub_file)}
     env.pop("RELEASE_GPG_PRIVATE_KEY", None)
     if private is not None:
         env["RELEASE_GPG_PRIVATE_KEY"] = private
-    return subprocess.run(["bash", str(SCRIPT), str(target)], env=env, capture_output=True, text=True, timeout=60)
+    return subprocess.run(["bash", str(SCRIPT), platform, str(target)], env=env, capture_output=True, text=True, timeout=60)
 
 
 def test_lists_the_linux_installers_with_their_sha256(art, tmp_path, release_key):
@@ -124,3 +124,34 @@ def test_a_directory_without_installers_fails(tmp_path, release_key):
 
     assert result.returncode != 0
     assert not (empty / SUMS).exists()
+
+
+@pytest.mark.parametrize(
+    ("platform", "installers", "others"),
+    [
+        ("windows", ["EmailOps-windows-setup.exe", "EmailOps-windows.msi"], ["EmailOps-linux.deb", "EmailOps-macos.dmg"]),
+        ("macos", ["EmailOps-macos.dmg", "EmailOps-CLI-macos.dmg"], ["EmailOps-linux.deb", "EmailOps-windows.msi"]),
+    ],
+)
+def test_each_platform_lists_only_its_own_installers(tmp_path, release_key, platform, installers, others):
+    d = tmp_path / "release"
+    d.mkdir()
+    for name in installers + others:
+        (d / name).write_bytes(f"{name} payload".encode())
+
+    result = _run(d, tmp_path, *release_key, platform=platform)
+
+    assert result.returncode == 0, result.stderr
+    sums = f"EmailOps-{platform}-SHA256SUMS"
+    lines = sorted((d / sums).read_text().splitlines())
+    expected = sorted(f"{hashlib.sha256((d / name).read_bytes()).hexdigest()}  {name}" for name in installers)
+    assert lines == expected
+    assert (d / f"{sums}.asc").exists()
+
+
+def test_an_unknown_platform_fails_before_writing_anything(art, tmp_path, release_key):
+    result = _run(art, tmp_path, *release_key, platform="beos")
+
+    assert result.returncode != 0
+    assert "beos" in result.stderr
+    assert not list(art.glob("*SHA256SUMS*"))
