@@ -684,13 +684,6 @@ inbox (dedup is `(account_id, thread_id)`).
   P0 (`includeLensRow`, `getAiUsage`, `resetAiUsage`). The rest that are missing
   features rather than leftovers: `rebuildFtsIndex` (the only FTS-corruption
   repair), `regenerateEmbeddingsBlocking`, `getPendingEmbeddingsCount`.
-- **`isTagBoardRange`** (`src/lib/tagBoard.ts:49`) has zero references, while its
-  two identically-shaped siblings `isTagBoardType` and `isTagBoardDensity` are both
-  imported at `App.tsx:57` and used as `parse:` validators for persisted prefs at
-  `:153` and `:159`. `TagBoardView.tsx:86` keeps the range in plain `useState`. So
-  the Tag Board remembers your tag-type tab and your density across sessions and
-  silently resets the date range to "All" every time. The validator was written
-  for exactly this wiring; the wiring never happened.
 - **Memory fact embeddings are computed on every sync and never read.**
   `embed_pending_facts` is live (`commands/memory.rs:291`, `sync.rs:1125`); the
   read half `hybrid_search_facts` (`memory/embeddings.rs:80`) has zero callers.
@@ -947,8 +940,7 @@ Every item gets an explicit decision; nothing stays in the "exists but
 unreachable" state.
 
 27. **Wire:** `start_resync_mailbox` (the recovery for P0-4),
-    `reextract_email_attachments`, `rebuildFtsIndex`, `isTagBoardRange` as the
-    `parse:` validator for a persisted range pref, the `classification-progress`
+    `reextract_email_attachments`, `rebuildFtsIndex`, the `classification-progress`
     listener, `validate_ai_base_url` in `ollama_base_url()`, and
     `hybrid_search_facts` **or** delete the whole fact-embedding pass and correct
     the stale comment. (The three class-H items ship in Phase 1.)

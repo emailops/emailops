@@ -11,6 +11,7 @@ import {
   fitsInOneRow,
   initialTagBoardState,
   isTagBoardDensity,
+  isTagBoardSavedRange,
   isTagBoardType,
   mapWithConcurrency,
   moveColumnKey,
@@ -729,6 +730,22 @@ describe('isTagBoardDensity', () => {
     expect(isTagBoardDensity('wide')).toBe(false);
     expect(isTagBoardDensity(null)).toBe(false);
     expect(isTagBoardDensity(2)).toBe(false);
+  });
+});
+
+describe('isTagBoardSavedRange', () => {
+  it('accepts every range that means the same on any day', () => {
+    for (const range of ['all', 'today', 'yesterday', 'last7']) expect(isTagBoardSavedRange(range)).toBe(true);
+  });
+
+  it('rejects custom, which is nothing without its dates', () => {
+    expect(isTagBoardSavedRange('custom')).toBe(false);
+  });
+
+  it('rejects anything else, including a non-string pref', () => {
+    expect(isTagBoardSavedRange('last30')).toBe(false);
+    expect(isTagBoardSavedRange(null)).toBe(false);
+    expect(isTagBoardSavedRange(7)).toBe(false);
   });
 });
 
