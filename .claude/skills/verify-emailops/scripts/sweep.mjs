@@ -844,7 +844,9 @@ await step('Lenses', 'abrir el correo de una fila', 'clic en el asunto de una fi
   const moved = await js(() => { const x = document.querySelector('button[title="Open in the inbox"]'); x?.click(); return !!x; }); await sleep(1800);
   const inbox = await js(() => ({ h1: document.querySelector('header h1')?.textContent.trim() || '', table: !!document.querySelector('table th')?.offsetParent }));
   // Back from the thread must land on the inbox list, not on the Lens.
-  await leaveThread(); const list = { h2: await headerText(), rows: (await listRowTexts()).length };
+  // With the display asleep the window paints no frames, and the list learns it is visible again up to a few seconds late.
+  await leaveThread(); await b.waitUntil(async () => (await listRowTexts()).length > 0, { timeout: 8000 }).catch(() => {});
+  const list = { h2: await headerText(), rows: (await listRowTexts()).length };
   return ok(r.h1 === hit && r.table && r.selected === 1 && moved && inbox.h1 === hit && !inbox.table && /^Inbox/.test(list.h2) && list.rows > 0, `«${hit}» junto a la tabla y después en la bandeja`, `fila «${hit}», al lado=${JSON.stringify(r)}, botón=${moved}, en la bandeja=${JSON.stringify(inbox)}, al volver=${JSON.stringify(list)}`);
 });
 
