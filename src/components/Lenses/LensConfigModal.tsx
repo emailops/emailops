@@ -1,5 +1,4 @@
 // Combined Lens configuration modal with two tabs: Scope and Prompt.
-// Replaces the separate LensScopeEditor + LensPromptEditor modals.
 // - Scope tab: filters that determine which emails are analyzed (no version bump on save).
 // - Prompt tab: the extraction prompt (bumps prompt_version on save, marking existing rows stale).
 
