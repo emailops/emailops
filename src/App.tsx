@@ -94,7 +94,14 @@ import { createThrottle } from '@/lib/refreshScheduling';
 import { parseRightDockContent, type RightDockContent, railButtons, rightDockMode } from '@/lib/rightDockLayout';
 import { DEFAULT_SIDEBAR_DENSITY, isSidebarDensity, type SidebarDensity } from '@/lib/sidebarDensity';
 import { createStreamBatcher } from '@/lib/streamBatcher';
-import { isTagBoardDensity, isTagBoardType, type TagBoardDensity, type TagBoardType } from '@/lib/tagBoard';
+import {
+  isTagBoardDensity,
+  isTagBoardSavedRange,
+  isTagBoardType,
+  type TagBoardDensity,
+  type TagBoardSavedRange,
+  type TagBoardType,
+} from '@/lib/tagBoard';
 import {
   baseViewToken,
   isEmailListView,
@@ -281,6 +288,12 @@ function AppInner() {
   // layout the user left it in.
   const [tagBoardDensity, setTagBoardDensity] = usePersistedPref<TagBoardDensity>('tagboard_density', 'granular', {
     parse: (raw) => (isTagBoardDensity(raw) ? raw : null),
+    serialize: (v) => v,
+  });
+  // Time slice. A custom range is not remembered: the board keeps it, and its
+  // dates, only while it is open.
+  const [tagBoardRange, setTagBoardRange] = usePersistedPref<TagBoardSavedRange>('tagboard_range', 'all', {
+    parse: (raw) => (isTagBoardSavedRange(raw) ? raw : null),
     serialize: (v) => v,
   });
   // Sidebar row spacing (Settings → Appearance); plain-string pref like
@@ -2220,6 +2233,8 @@ function AppInner() {
                 onChangeTagType={setTagBoardType}
                 density={tagBoardDensity}
                 onChangeDensity={setTagBoardDensity}
+                savedRange={tagBoardRange}
+                onChangeSavedRange={setTagBoardRange}
                 cardActions={{
                   onAddSenderFilter: addSenderAsFilter,
                   onHideSenderFromFilters: handleHideSenderFromFilters,

@@ -27,6 +27,7 @@ import {
   type TagBoardColumn,
   type TagBoardDensity,
   type TagBoardRange,
+  type TagBoardSavedRange,
   type TagBoardType,
   tagBoardReducer,
   tagBoardStatsLimit,
@@ -57,6 +58,9 @@ interface TagBoardViewProps {
   /** Persisted block width. */
   density: TagBoardDensity;
   onChangeDensity: (density: TagBoardDensity) => void;
+  /** Persisted time slice and its setter. Never `custom`. */
+  savedRange: TagBoardSavedRange;
+  onChangeSavedRange: (range: TagBoardSavedRange) => void;
   /** The inbox row's ⋮ actions, offered on every card. */
   cardActions?: TagEmailCardProps['actions'];
 }
@@ -78,13 +82,16 @@ export function TagBoardView({
   onChangeTagType,
   density,
   onChangeDensity,
+  savedRange,
+  onChangeSavedRange,
   cardActions,
 }: TagBoardViewProps) {
   const { t } = useTranslation(['tagboard', 'common']);
   const addLog = useLogStore((s) => s.addLog);
   const [state, dispatch] = useReducer(tagBoardReducer, { ...initialTagBoardState, tagType });
 
-  const [range, setRange] = useState<TagBoardRange>('all');
+  const [customChosen, setCustomChosen] = useState(false);
+  const range: TagBoardRange = customChosen ? 'custom' : savedRange;
   const [custom, setCustom] = useState<CustomRange>({ from: '', to: '' });
   const [selectedCategories, setSelectedCategories] = useState<Set<EmailCategory>>(new Set());
   // Same preference the inbox's "Hide junk" checkbox writes, so the two
@@ -430,8 +437,9 @@ export function TagBoardView({
         onChangeTagType={onChangeTagType}
         range={range}
         onChangeRange={(r) => {
+          setCustomChosen(r === 'custom');
           if (r === 'custom') setCustom((c) => customRangeOnSelect(c, new Date()));
-          setRange(r);
+          else onChangeSavedRange(r);
         }}
         custom={custom}
         onChangeCustom={setCustom}

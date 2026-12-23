@@ -81,6 +81,7 @@ const WRITABLE_PREF_KEYS: &[&str] = &[
     "right_dock_content",
     "tagboard_tag_type",
     "tagboard_density",
+    "tagboard_range",
     "release_notes_seen_version",
     "sheet_basics_notice_dismissed",
     "ui.after_thread_leave",
@@ -587,6 +588,7 @@ mod tests {
     fn ordinary_pref_keys_are_exposed() {
         assert!(ensure_pref_key_exposed("ai_provider").is_ok());
         assert!(ensure_pref_key_exposed("privacy.allow_remote_content").is_ok());
+        assert!(ensure_pref_key_exposed("tagboard_range").is_ok());
     }
 
     #[test]

@@ -51,6 +51,14 @@ export function isTagBoardRange(value: unknown): value is TagBoardRange {
   return typeof value === 'string' && (TAG_BOARD_RANGES as readonly string[]).includes(value);
 }
 
+/** A range that means the same on any day, so it can be remembered. `custom`
+ *  is nothing without its two dates, which are not stored. */
+export type TagBoardSavedRange = Exclude<TagBoardRange, 'custom'>;
+
+export function isTagBoardSavedRange(value: unknown): value is TagBoardSavedRange {
+  return isTagBoardRange(value) && value !== 'custom';
+}
+
 export interface CustomRange {
   /** `YYYY-MM-DD`, inclusive. */
   from: string;

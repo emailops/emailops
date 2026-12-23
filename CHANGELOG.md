@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   email carries that are already on this computer, so an invoice whose amount
   is only in the attached PDF fills its amount column. Re-extract a row
   (**↻**) to read an existing one again.
+- **The Tag Board remembers its date range.** The board opens on the range you
+  last chose, as it already does for the tag type and the density. A **Custom**
+  range is not kept.
 - **Indent in the editor.** The compose and reply toolbars have Increase and
   Decrease indent buttons (⌘] / ⌘[, Ctrl+] / Ctrl+[ elsewhere): a paragraph
   moves one step from the margin, and a list item nests under the one above.
