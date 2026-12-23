@@ -60,6 +60,14 @@ async function step(feature, name, expect, fn) {
 }
 const ok = (cond, good, bad) => cond ? good : `FAIL: ${bad}`;
 
+// ---------- Arranque ----------
+await step('Inbox', 'arranque en All accounts', 'con más de una cuenta, la app abre con All accounts seleccionada en la barra lateral', async () => {
+  const selected = await js(() => [...document.querySelectorAll('nav li > div, aside li > div')].filter((d) => d.classList.contains('bg-primary-600')).map((d) => d.innerText.trim()));
+  return ok(selected.some((s) => s.startsWith('All accounts')), 'All accounts seleccionada', `seleccionado: ${selected.join(', ') || 'nada'}`);
+});
+// The steps below read the work account's own inbox.
+await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1500);
+
 // ---------- Inbox ----------
 await click('button=Inbox'); await sleep(1500);
 await step('Inbox', 'lista inicial', 'la bandeja de la cuenta demo muestra filas', async () => { const r = await rows(); return ok(r > 5, `${r} filas`, `solo ${r} filas`); });

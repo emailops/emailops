@@ -34,6 +34,7 @@ admite:
 <!-- claim:start-connect-5 -->
 Añade más cuentas cuando quieras con el botón **+** junto a **Cuentas** en la barra lateral. Con
 varias conectadas obtienes una bandeja unificada "Todas las cuentas" además de las vistas por cuenta.
+La aplicación se abre en ella.
 
 ## Diseño de la bandeja {#inbox-layout}
 

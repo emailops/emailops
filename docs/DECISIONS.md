@@ -5774,3 +5774,14 @@ HTML source mode, and composers:
   mail and would let `display: none` blocks from imported drafts or templates become invisible and
   uneditable in the visual editor (while keeping standard sizing properties like `max-height` and
   `font-size` for layout fidelity).
+
+## 2026-12-23 — The app opens on "All accounts" when there are several
+
+**Decision:** With more than one account, the first account load selects "All accounts"
+(`planInitialAccountId`). With one account it selects that account. A view already selected
+is never changed by a reload of the account list.
+**Context:** The app opened on the first account of the sidebar, which hid new mail from the
+others until the user switched.
+**Rejected:**
+- *Keeping the first account as the default:* it depends on the sidebar order, not on where new
+  mail is.

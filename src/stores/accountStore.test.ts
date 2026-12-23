@@ -238,10 +238,29 @@ describe('selectIsSyncing', () => {
 // ── store actions vs. the sentinel ───────────────────────────────────────────
 
 describe('fetchAccounts', () => {
-  it('auto-selects the first account when none is active', async () => {
+  it('opens on All accounts when there are several accounts', async () => {
     vi.mocked(api.listAccounts).mockResolvedValue([makeAccount('a'), makeAccount('b')]);
     await useAccountStore.getState().fetchAccounts();
+    expect(useAccountStore.getState().activeAccountId).toBe(ALL_ACCOUNTS_ID);
+  });
+
+  it('opens on the only account when there is just one', async () => {
+    vi.mocked(api.listAccounts).mockResolvedValue([makeAccount('a')]);
+    await useAccountStore.getState().fetchAccounts();
     expect(useAccountStore.getState().activeAccountId).toBe('a');
+  });
+
+  it('selects nothing when there are no accounts', async () => {
+    vi.mocked(api.listAccounts).mockResolvedValue([]);
+    await useAccountStore.getState().fetchAccounts();
+    expect(useAccountStore.getState().activeAccountId).toBeNull();
+  });
+
+  it('keeps the account the user picked on a refetch', async () => {
+    vi.mocked(api.listAccounts).mockResolvedValue([makeAccount('a'), makeAccount('b')]);
+    useAccountStore.setState({ activeAccountId: 'b' });
+    await useAccountStore.getState().fetchAccounts();
+    expect(useAccountStore.getState().activeAccountId).toBe('b');
   });
 
   it('does NOT clobber the All-accounts sentinel (regression)', async () => {

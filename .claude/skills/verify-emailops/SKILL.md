@@ -51,7 +51,8 @@ What it does, and why each part exists:
 Ready signal in the log: `App running` / Vite `ready in`. A failure shows as the launcher
 exiting (`launcher exited before the app came up`, log tail printed) or a timeout.
 
-Expected on screen after launch: the inbox of `ulises@emailopslabs.dev` and red
+Expected on screen after launch: the **All accounts** inbox (the app opens on it when there is
+more than one account) and red
 **"Authentication required for account …"** banners, one per demo account. The banners are normal: the demo
 accounts have no keychain credentials, so sync cannot run. Everything read-only works.
 

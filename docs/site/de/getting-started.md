@@ -34,7 +34,7 @@ EmailOps unterstützt:
 <!-- claim:start-connect-5 -->
 Weitere Konten fügen Sie jederzeit über die Schaltfläche **+** neben **Konten** in der Seitenleiste
 hinzu. Mit mehreren verbundenen Konten erhalten Sie zusätzlich zu den Einzelansichten einen vereinten Posteingang
-„Alle Konten“.
+„Alle Konten“. Die App öffnet sich damit.
 
 ## Layout des Posteingangs {#inbox-layout}
 
