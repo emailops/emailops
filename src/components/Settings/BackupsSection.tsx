@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { InlineError } from '@/components/common/InlineError';
 import { Select } from '@/components/shared/Select';
 import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
@@ -118,11 +119,7 @@ export function BackupsSection() {
     <section>
       <h3 className="text-sm font-semibold text-gray-700 mb-1">{t('settings:privacy.backups.title')}</h3>
       <p className="text-xs text-gray-500 mb-3">{t('settings:privacy.backups.help')}</p>
-      {error && (
-        <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm" role="alert">
-          {error}
-        </div>
-      )}
+      <InlineError message={error} className="mb-3" />
       {status && (
         <div className="rounded-lg border border-gray-200 bg-white px-4 py-3 space-y-4">
           <Row label={t('settings:privacy.backups.time')}>

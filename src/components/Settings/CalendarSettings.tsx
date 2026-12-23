@@ -229,15 +229,7 @@ export function CalendarSettings() {
   };
 
   return (
-    <SettingsPanel
-      header={
-        error && (
-          <div className="flex-shrink-0 mx-6 mt-4 border border-red-200 bg-red-50 text-red-800 text-sm rounded p-3">
-            {error}
-          </div>
-        )
-      }
-    >
+    <SettingsPanel error={error}>
       <section>
         <h3 className="text-sm font-semibold text-gray-700 mb-1">{t('settings:calendar.accountsLabel')}</h3>
         <p className="text-xs text-gray-500 mb-2">{t('settings:calendar.accountsDesc')}</p>

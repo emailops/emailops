@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { InlineError } from '@/components/common/InlineError';
 import type { PromptInfo } from '@/lib/api';
 import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
@@ -166,11 +167,7 @@ export function PromptEditorBlock({ promptId, title, description, bodyHeightPx =
   };
 
   if (loadError) {
-    return (
-      <div className="border border-red-200 bg-red-50 rounded p-3">
-        <p className="text-xs text-red-700">{t('settings:promptEditor.loadFailed', { error: loadError })}</p>
-      </div>
-    );
+    return <InlineError message={t('settings:promptEditor.loadFailed', { error: loadError })} />;
   }
 
   if (!prompt) {
@@ -226,8 +223,8 @@ export function PromptEditorBlock({ promptId, title, description, bodyHeightPx =
       </div>
 
       {saveError && (
-        <div className="px-4 py-2 border-b border-gray-200 bg-red-50">
-          <p className="text-xs text-red-700">{t('settings:promptEditor.saveFailed', { error: saveError })}</p>
+        <div className="px-4 py-2 border-b border-gray-200">
+          <InlineError message={t('settings:promptEditor.saveFailed', { error: saveError })} />
         </div>
       )}
 
