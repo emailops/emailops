@@ -128,6 +128,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The connection check no longer contacts Cloudflare.** To know whether you
+  are online, the app sent an empty request to `1.1.1.1` every 15 seconds. It
+  now asks only your own mail servers, every three minutes, or every 15 seconds
+  while there is no connection.
 - **Bulk mark as read/unread and star apply locally immediately.** Selecting
   many conversations and changing their read or star state now writes every
   conversation locally first (updating unread counters and views right away)

@@ -502,8 +502,8 @@ pub(crate) async fn gmail_poll_loop(
         ticker.tick().await;
 
         // Offline: the network call would just fail with a transport error
-        // that the user can't act on, so skip silently. The probe runs every
-        // 15 s and will resume polling automatically on the next reconnect.
+        // that the user can't act on, so skip silently. The probe retries
+        // every 15 s while offline, so polling resumes soon after a reconnect.
         if !online_flag.load(Ordering::Relaxed) {
             continue;
         }
@@ -964,8 +964,10 @@ pub(crate) async fn imap_idle_watcher(
         // Don't attempt the IDLE handshake while we know we're offline — it
         // would just fail and trip the reconnect-backoff path on every probe
         // cycle. Poll the flag at a fixed cadence; the connectivity monitor
-        // ticks every 15 s so a 5 s wait here is cheap and responsive.
+        // retries every 15 s so a 5 s wait here is cheap and responsive. The
+        // failures behind us were the outage's, so the backoff starts over.
         if !online_flag.load(Ordering::Relaxed) {
+            backoff = Duration::from_secs(INITIAL_BACKOFF_SECS);
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
@@ -998,7 +1000,18 @@ pub(crate) async fn imap_idle_watcher(
             "sync",
             format!("{reason} for {email}; reconnecting in {}s", wait.as_secs()),
         );
-        tokio::time::sleep(wait).await;
+        wait_while_online(wait, &online_flag).await;
+    }
+}
+
+/// Waits `wait`, or less if the app goes offline meanwhile: an outage noticed
+/// late has already grown the backoff to minutes, and sitting it out would
+/// delay the reconnect long after the network is back.
+async fn wait_while_online(wait: Duration, online_flag: &AtomicBool) {
+    let deadline = tokio::time::Instant::now() + wait;
+    while online_flag.load(Ordering::Relaxed) && tokio::time::Instant::now() < deadline {
+        let step = (tokio::time::Instant::now() + Duration::from_secs(5)).min(deadline);
+        tokio::time::sleep_until(step).await;
     }
 }
 
@@ -1727,6 +1740,21 @@ mod tests {
         assert_eq!(count.load(Ordering::SeqCst), 1, "must sync after reconnect");
 
         handle.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_reconnect_wait_ends_early_when_the_app_goes_offline() {
+        let start = tokio::time::Instant::now();
+        wait_while_online(Duration::from_secs(12), &AtomicBool::new(true)).await;
+        assert_eq!(start.elapsed().as_secs(), 12, "online: the full wait");
+
+        let online = AtomicBool::new(true);
+        let start = tokio::time::Instant::now();
+        tokio::join!(wait_while_online(Duration::from_secs(160), &online), async {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            online.store(false, Ordering::Relaxed);
+        });
+        assert!(start.elapsed().as_secs() <= 25, "offline: stops within one step");
     }
 
     // ── plan_watcher_kind ─────────────────────────────────────────────────────

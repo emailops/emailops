@@ -6,19 +6,21 @@ import * as api from '@/lib/api';
  * Hybrid connectivity tracking.
  *
  * We combine two signals, but they are not equals:
- *   1. The backend probe (`app-connectivity-changed`, one per 15s) is
- *      **authoritative**. It performs a real HTTP request from this machine,
- *      so it catches captive portals, broken DNS and VPN drops that
- *      `navigator.onLine` lies about — and it is the same flag the Rust sync
- *      scheduler gates on, so the banner and the actual behaviour agree.
+ *   1. The backend probe (`app-connectivity-changed`) is **authoritative**. It
+ *      contacts the user's own mail servers, so it catches most captive portals,
+ *      broken DNS and VPN drops that `navigator.onLine` lies about — and it is
+ *      the same flag the Rust sync scheduler gates on, so the banner and the
+ *      actual behaviour agree.
  *   2. The browser `offline` event is a **hint** that buys latency: it lets us
- *      show the banner the instant the link drops instead of up to 15s later.
+ *      show the banner the instant the link drops. The probe runs only every
+ *      few minutes while online, so both browser events also ask it to check
+ *      now.
  *
  * The hint may only pull us offline, never keep us there. WKWebView fires a
  * bare `offline` on transient link changes with no matching `online` to
  * follow, so anything that let the browser signal veto a later probe would
  * pin the banner forever — which is exactly the bug this shape fixes. Every
- * probe result overwrites the hint, so the worst case is one stale interval.
+ * probe result overwrites the hint, and the check it asked for is on its way.
  *
  * Per CLAUDE.md, components must destructure reactive fields
  * (`const { isOnline } = useConnectivityStore()`); reading via
@@ -54,14 +56,18 @@ export const useConnectivityStore = create<ConnectivityStore>((set) => ({
     initInFlight = (async () => {
       // Browser events — cheap to attach and respond instantly to OS-level
       // network changes.
+      const recheck = () => {
+        api.recheckConnectivity().catch((e) => console.error('Failed to request a connectivity check:', e));
+      };
       const onOnline = () => {
         // The link is back, but only the probe knows whether the internet is.
         set((s) => ({ isOnline: s.backendOnline }));
+        recheck();
       };
       const onOffline = () => {
-        // Show the banner now rather than up to a probe interval later. If the
-        // event was spurious, the next probe undoes this.
+        // Show the banner now. If the event was spurious, the check undoes this.
         set({ isOnline: false });
+        recheck();
       };
       window.addEventListener('online', onOnline);
       window.addEventListener('offline', onOffline);
@@ -78,8 +84,8 @@ export const useConnectivityStore = create<ConnectivityStore>((set) => ({
         unlistenBackend();
       };
 
-      // Seed with the backend's cached state so we don't wait up to 15s for
-      // the first event if startup happened while offline.
+      // Seed with the backend's cached state so we don't wait for the
+      // first event if startup happened while offline.
       try {
         const backendOnline = await api.isOnline();
         set({ backendOnline, isOnline: backendOnline, initialized: true });

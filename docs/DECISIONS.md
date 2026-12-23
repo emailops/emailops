@@ -5678,6 +5678,30 @@ command palette, without losing the existing mail search.
 - *Fuzzy subsequence matching*: scattered letters ("ana" in "Calendario") would take Enter
   away from the mail search.
 
+## 2026-12-22 — The connectivity probe contacts only the user's own mail servers
+
+**Decision:** The probe no longer contacts `https://1.1.1.1/`. It checks the servers of the
+enabled accounts: an empty HTTPS request to the Gmail or Graph API, and, only when no API
+answered, a TCP connection with no payload to the stored IMAP hosts. It runs every 3 minutes
+while online, every 15 seconds after a failure, and early when the browser reports a link
+change. Two consecutive failures mean offline. A refused connection counts as an
+answer. A mail bridge on the same computer is not asked, and with no server to ask the
+app counts as online. This replaces the first half of the 2026-11-03 decision.
+**Context:** A request to a third party every 15 seconds contradicts Privacy First, and no
+released version told the user about it. The interval is 3 minutes because an IMAP server can
+take repeated connections that never log in for a scan and ban the address (fail2ban's usual
+limit is 5 in 10 minutes). Three costs are accepted. An outage the system does not report, such
+as a router that loses its line, can take a little over 3 minutes to show; until then syncs
+fail instead of being skipped. And when every mail server of the user is unreachable without
+refusing (a server behind a VPN that is off), the app says it is offline although the internet
+works, which pauses calendar feeds and the update check too. Last, with IMAP accounts only, a captive
+portal that refuses connections reads as online, and a link that keeps dropping can go over the
+connection limit above, because each change asks for a check (at most one every 15 seconds).
+**Rejected:**
+- *Keeping `1.1.1.1` as a fallback*: it is still a third party, now only at the worst moment.
+- *Checking the mail servers every 15 seconds*: 40 connections in 10 minutes risk an IMAP ban.
+- *Using getemailops.com*: it would turn a daily request into a constant one and log the IP.
+
 ## 2026-12-22 — Closing the window keeps EmailOps running on macOS and Windows
 
 **Decision:** Closing the window hides EmailOps instead of quitting it, on by default once

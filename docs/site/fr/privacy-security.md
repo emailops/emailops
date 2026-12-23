@@ -70,10 +70,9 @@ ne communique qu'avec ces destinations, toutes identifiables :
 
 | Destination | Quand | Contient votre courrier ? |
 |---|---|---|
-| Votre fournisseur de messagerie (Gmail, Microsoft Graph, votre serveur IMAP/SMTP) | À chaque synchronisation et envoi | Oui — c'est votre boîte |
+| Votre fournisseur de messagerie (Gmail, Microsoft Graph, votre serveur IMAP/SMTP) | À chaque synchronisation et envoi, et une vérification vide toutes les quelques minutes, plus souvent tant qu'elle échoue, pour savoir s'il y a une connexion | Oui — c'est votre boîte |
 | Votre fournisseur d'agenda (Google, Outlook) | Synchronisation du calendrier, si activée | Données d'agenda uniquement |
 | Le serveur d'un lien de calendrier auquel vous êtes abonné | Toutes les quelques minutes, tant que le flux est présent | Non |
-| 1.1.1.1 (Cloudflare) | Toutes les 15 secondes quand l'application est ouverte, une requête vide pour savoir s'il y a une connexion internet | Non |
 | Les serveurs de l'expéditeur | Uniquement quand vous chargez les images distantes d'un message ou confirmez **Se désabonner** | Non, mais l'expéditeur peut parfois savoir que c'était vous |
 | Hugging Face | Uniquement pendant le téléchargement d'un modèle que vous avez choisi | Non |
 | getemailops.com | Une fois par jour, pour lire quelle est la dernière version | Non |
