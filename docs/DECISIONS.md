@@ -5678,6 +5678,30 @@ command palette, without losing the existing mail search.
 - *Fuzzy subsequence matching*: scattered letters ("ana" in "Calendario") would take Enter
   away from the mail search.
 
+## 2026-12-22 — Closing the window keeps EmailOps running on macOS and Windows
+
+**Decision:** Closing the window hides EmailOps instead of quitting it, on by default once
+onboarding is finished, with one notification the first time and a switch in Settings → System.
+Hiding locks the app again when a main password is set, as quitting did, once open drafts
+and messages being sent are safe (a minute at most, with the mailbox covered); Quit always works while locked, even
+if research is running. macOS hides the
+application (Dock icon, ⌘Tab); Windows gets a tray icon. Linux keeps quitting on close.
+Starting at sign-in is offered, never turned on by EmailOps; the login entry itself is the
+state (LaunchAgent, `Run` key, autostart entry). EmailOps asks to be the `mailto:` handler
+only when the user presses the button.
+**Context:** Sync, new-mail notifications, snoozes and scheduled messages stopped with the
+window, which makes a mail client easy to forget.
+**Rejected:**
+- *Off by default*: few people would find the switch, and scheduled messages would keep
+  failing to go out on time without anyone knowing why.
+- *A tray icon on Linux*: it needs libappindicator at run time and GNOME shows no tray, so a
+  hidden EmailOps could have no visible way to quit.
+- *`tauri-plugin-single-instance`, `-autostart` and `-deep-link`*: three dependencies for a
+  request file in the data folder and one login entry per system.
+- *Writing `Software\Classes\mailto` on Windows*, as the Tauri bundler does: it takes over a
+  key every mail app shares, and removing it on uninstall would break the others. EmailOps
+  registers its own class and lets the user choose it in Windows Settings.
+
 ## 2026-12-21 — HTML signatures: inline linked images, source editor, and backend inspection (#405, #406)
 
 **Decision:** Keep the single `account_signatures.html` model (no DB migration) and extend the

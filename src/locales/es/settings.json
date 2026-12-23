@@ -3,6 +3,8 @@
   "tabs": {
     "appearance": "Apariencia",
     "appearanceDesc": "Tema, idioma, diseño de la bandeja y densidad de la barra lateral",
+    "system": "Sistema",
+    "systemDesc": "Segundo plano, inicio de sesión y enlaces de correo",
     "signatures": "Firmas",
     "signaturesDesc": "Firma de correo de cada cuenta",
     "notifications": "Notificaciones",
@@ -886,5 +888,15 @@
     "website": "Sitio web",
     "sourceCode": "Código fuente en GitHub",
     "sponsor": "Apoya el proyecto ♥"
+  },
+  "system": {
+    "keepRunning": "Seguir abierto al cerrar la ventana",
+    "keepRunningHelp": "El correo nuevo, las notificaciones y los envíos programados siguen funcionando. Para salir, usa el menú de la app en macOS o el icono de la bandeja en Windows. Si tienes una contraseña principal, EmailOps la vuelve a pedir.",
+    "openAtLogin": "Abrir EmailOps al iniciar sesión en el ordenador",
+    "openAtLoginHelp": "Arranca en segundo plano si puede seguir abierto así.",
+    "emailLinks": "Enlaces de correo",
+    "emailLinksHelp": "Abre en EmailOps los enlaces mailto: de webs y otras apps.",
+    "emailLinksOn": "EmailOps abre tus enlaces de correo.",
+    "emailLinksButton": "Usar EmailOps para los enlaces de correo"
   }
 }

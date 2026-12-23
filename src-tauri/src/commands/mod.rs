@@ -28,6 +28,7 @@ pub mod sender_controls;
 pub mod shared_docs;
 pub mod skills;
 pub mod system;
+pub mod system_integration;
 pub mod translation;
 pub mod trusted_senders;
 

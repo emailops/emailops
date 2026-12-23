@@ -440,6 +440,8 @@ export interface ComposeTab {
   /** Backing draft row id when this tab was opened to edit an existing draft.
    *  Auto-save upserts this row instead of creating a new one. */
   draftId?: string;
+  /** The tab holds edits its draft does not: save them when it opens. */
+  unsaved?: boolean;
   /** File-path attachments carried over from the draft being edited, so the tab
    *  can display them, preserve them across auto-saves, and send them. */
   attachments?: DraftAttachment[];
@@ -521,6 +523,8 @@ interface EmailStore {
       insertSignature?: boolean;
     },
   ) => void;
+  /** Put what a compose tab holds back in the store, before it is unmounted. */
+  updateComposeTab: (tabId: string, content: Partial<Omit<ComposeTab, 'type' | 'id'>>) => void;
   closeTab: (tabId: string) => void;
   setActiveTab: (tabId: string | null) => void;
   /** `accountId: null` = unified ("All accounts") view — merged across every
@@ -831,7 +835,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
   },
 
   openComposeTab: (accountId, toAddresses = [], subject = '', bodyHtml = '', opts) => {
-    const id = `compose-${Date.now()}`;
+    const id = `compose-${crypto.randomUUID()}`;
     const newTab: ComposeTab = {
       type: 'compose',
       id,
@@ -849,6 +853,11 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     };
     set((state) => ({ tabs: [...state.tabs, newTab], activeTabId: id }));
   },
+
+  updateComposeTab: (tabId, content) =>
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.type === 'compose' && t.id === tabId ? { ...t, ...content } : t)),
+    })),
 
   closeTab: (tabId) => {
     const { tabs, activeTabId } = get();

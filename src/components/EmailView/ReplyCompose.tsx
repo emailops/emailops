@@ -14,6 +14,7 @@ import { useFormatters } from '@/hooks/useFormatters';
 import { useSenderOptions } from '@/hooks/useSenderOptions';
 import type { DraftSource, EmailAttachment, RecipientSuggestion } from '@/lib/api';
 import * as api from '@/lib/api';
+import { delayLock, useBeforeLock } from '@/lib/beforeLock';
 import {
   type ComposeDraftState,
   canSend,
@@ -595,6 +596,11 @@ export function ReplyCompose({
     const debounced = debouncedRef.current;
     return () => debounced.flushPending();
   }, []);
+  // Nor must the lock screen, after which nothing can be saved.
+  useBeforeLock(async () => {
+    debouncedRef.current.flushPending();
+    await autosaverRef.current?.flush();
+  });
 
   /** Stop autosaving and return the id of the draft saved so far, if any. */
   const settleDraft = async (): Promise<string | undefined> => {
@@ -802,7 +808,7 @@ export function ReplyCompose({
   };
 
   const handleSendKey = useComposerSendKey(
-    () => void handleSend(),
+    () => delayLock(handleSend()),
     isSending || isLoadingDraft || attachmentsLoading || draftFiles.isStoring,
   );
   const outgoing = useMemo(() => prepareOutgoingHtml(bodyHtml), [bodyHtml]);
@@ -1119,8 +1125,8 @@ export function ReplyCompose({
                     ? t('compose:sendReplyAll')
                     : t('compose:sendReply')
           }
-          onSend={() => void handleSend()}
-          onSchedule={(at) => void handleSend(false, at)}
+          onSend={() => delayLock(handleSend())}
+          onSchedule={(at) => delayLock(handleSend(false, at))}
           disabled={isSending || isLoadingDraft || attachmentsLoading || draftFiles.isStoring || !readyToSend}
         />
       </div>
@@ -1129,7 +1135,7 @@ export function ReplyCompose({
         <div className="mt-3">
           <SendWarningBanner
             warnings={sendWarnings}
-            onSendAnyway={() => void handleSend(true, warnedScheduleAt.current)}
+            onSendAnyway={() => delayLock(handleSend(true, warnedScheduleAt.current))}
             onReview={() => setSendWarnings(null)}
           />
         </div>

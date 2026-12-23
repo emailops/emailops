@@ -21,6 +21,7 @@ import type {
   RecipientSuggestion,
 } from '@/lib/api';
 import * as api from '@/lib/api';
+import { delayLock, useBeforeLock } from '@/lib/beforeLock';
 import {
   type ComposeDraftState,
   canSend,
@@ -169,7 +170,7 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
       api.saveDraft,
       (err) => addLog('debug', 'system', `Draft auto-save failed: ${errorText(err)}`),
       tab.draftId,
-      tab.draftId ? draftState() : undefined,
+      tab.draftId && !tab.unsaved ? draftState() : undefined,
       (id, accountId) => api.deleteDraft?.(id, accountId) ?? Promise.resolve(),
     );
   }
@@ -238,6 +239,38 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
     const debounced = debouncedRef.current;
     return () => debounced.cancel();
   }, []);
+
+  // The lock screen unmounts this tab: it must come back as it is now, on the
+  // same draft. The text goes first, as the save may outlast the lock.
+  useBeforeLock(async () => {
+    if (sent || isDiscarding) return;
+    const state = draftState();
+    const { toAddresses, ccAddresses, bccAddresses } = state;
+    const keep = () =>
+      useEmailStore.getState().updateComposeTab(tab.id, {
+        accountId: fromAccountId,
+        toAddresses,
+        ccAddresses,
+        bccAddresses,
+        subject,
+        bodyHtml,
+        draftId: autosaverRef.current?.currentId(),
+        unsaved: !autosaverRef.current?.holds(state),
+        attachments: draftFiles.files.map((f) => ({
+          id: f.filePath,
+          draftId: autosaverRef.current?.currentId() ?? '',
+          filePath: f.filePath,
+          filename: f.filename ?? '',
+          mimeType: f.mimeType ?? '',
+        })),
+        fileAttachments: attachments,
+        insertSignature: false,
+      });
+    keep();
+    debouncedRef.current.flushPending();
+    await autosaverRef.current?.flush();
+    keep();
+  });
 
   const recipientFields = {
     to: { list: toRecipients, setList: setToRecipients, setInput: setToInput },
@@ -457,7 +490,7 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
       if (scheduleAt) {
         // The queued copy owns the content now; the draft leaves Drafts.
         await outbox.schedule(message, scheduleAt, draftId);
-        if (staleDraft) api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
+        if (staleDraft) delayLock(api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {}));
         setSent(true);
         onClose();
         return;
@@ -468,7 +501,7 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
         sendDirect: () => sendDirect(message, draftId, staleDraft, prepared.inlineImages),
       });
       if (outcome === 'queued') {
-        if (staleDraft) api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
+        if (staleDraft) delayLock(api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {}));
         setSent(true);
         onClose();
       }
@@ -516,9 +549,9 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
     // Drop the backing draft (local + provider copy) now that it's sent, so it
     // doesn't linger in Drafts or get re-pulled on the next sync.
     if (draftId) {
-      api.deleteDraft?.(draftId, autosaverRef.current?.currentAccountId() ?? fromAccountId).catch(() => {});
+      delayLock(api.deleteDraft?.(draftId, autosaverRef.current?.currentAccountId() ?? fromAccountId).catch(() => {}));
     } else if (staleDraft) {
-      api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
+      delayLock(api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {}));
     }
     addLog('success', 'sync', `Email sent to ${message.to.join(', ')}`);
     setSent(true);
@@ -528,7 +561,7 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
     setTimeout(onClose, 1200);
   };
 
-  const handleSend = () => void submit(null);
+  const handleSend = () => delayLock(submit(null));
   const handleSendKey = useComposerSendKey(handleSend, isSending || sent || isGeneratingDraft);
 
   // The autosaved draft keeps the text, not the files: those live here until
@@ -834,7 +867,7 @@ export function ComposeTabView({ tab, accounts, onClose, ref, isActive = true }:
           testId="compose-tab-send"
           label={isSending ? t('compose:sending') : t('compose:send')}
           onSend={handleSend}
-          onSchedule={(at) => void submit(at)}
+          onSchedule={(at) => delayLock(submit(at))}
           disabled={isSending || sent || draftFiles.isStoring || isGeneratingDraft || !readyToSend}
         />
       </div>

@@ -3,6 +3,8 @@
   "tabs": {
     "appearance": "Apparence",
     "appearanceDesc": "Thème, langue, disposition de la boîte et densité de la barre latérale",
+    "system": "Système",
+    "systemDesc": "Arrière-plan, ouverture de session et liens e-mail",
     "signatures": "Signatures",
     "signaturesDesc": "Signature de chaque compte",
     "notifications": "Notifications",
@@ -886,5 +888,15 @@
     "website": "Site web",
     "sourceCode": "Code source sur GitHub",
     "sponsor": "Soutenir le projet ♥"
+  },
+  "system": {
+    "keepRunning": "Rester ouvert quand la fenêtre est fermée",
+    "keepRunningHelp": "Le nouveau courrier, les notifications et les envois programmés continuent. Pour quitter, utilisez le menu de l’app sur macOS ou l’icône de la zone de notification sur Windows. Si vous avez un mot de passe principal, EmailOps le redemande.",
+    "openAtLogin": "Ouvrir EmailOps à l’ouverture de session",
+    "openAtLoginHelp": "L’app démarre en arrière-plan si elle peut y rester ouverte.",
+    "emailLinks": "Liens e-mail",
+    "emailLinksHelp": "Ouvre dans EmailOps les liens mailto: des sites web et des autres apps.",
+    "emailLinksOn": "EmailOps ouvre vos liens e-mail.",
+    "emailLinksButton": "Utiliser EmailOps pour les liens e-mail"
   }
 }

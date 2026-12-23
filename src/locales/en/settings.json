@@ -3,6 +3,8 @@
   "tabs": {
     "appearance": "Appearance",
     "appearanceDesc": "Theme, language, inbox layout and sidebar density",
+    "system": "System",
+    "systemDesc": "Background, sign-in and email links",
     "signatures": "Signatures",
     "signaturesDesc": "Per-account email signatures",
     "notifications": "Notifications",
@@ -886,5 +888,15 @@
     "website": "Website",
     "sourceCode": "Source code on GitHub",
     "sponsor": "Sponsor the project ♥"
+  },
+  "system": {
+    "keepRunning": "Keep running when the window is closed",
+    "keepRunningHelp": "New mail, notifications and scheduled messages keep working. To quit, use the app menu on macOS or the tray icon on Windows. If you set a main password, EmailOps asks for it again.",
+    "openAtLogin": "Open EmailOps when you sign in to your computer",
+    "openAtLoginHelp": "It starts in the background where it can keep running there.",
+    "emailLinks": "Email links",
+    "emailLinksHelp": "Open mailto: links from websites and other apps in EmailOps.",
+    "emailLinksOn": "EmailOps opens your email links.",
+    "emailLinksButton": "Use EmailOps for email links"
   }
 }

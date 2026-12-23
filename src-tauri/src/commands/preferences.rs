@@ -87,6 +87,7 @@ const WRITABLE_PREF_KEYS: &[&str] = &[
     "ui.conversation_view",
     "ui.keyboard_shortcuts_enabled",
     "ui.archive_delete_undo_secs",
+    "keep_running_in_background",
     // Compose
     "compose.default_from_account",
     "compose.undo_send_delay_secs",
@@ -317,6 +318,9 @@ pub async fn get_auto_n_ctx() -> Result<u32, AppError> {
 /// revealed after the UI is ready, avoiding the transparent blank-window flash.
 #[tauri::command]
 pub async fn show_main_window(window: tauri::WebviewWindow) -> Result<(), AppError> {
+    if crate::background_shell::stays_hidden() {
+        return Ok(());
+    }
     window.show().map_err(|e| AppError::IoError(e.to_string()))
 }
 
