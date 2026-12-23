@@ -72,6 +72,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the preview by default with a per-session button to load them). **Add
   image** inserts inline `<img>` markup with explicit dimensions at the cursor
   in HTML mode.
+- **Signed checksums for macOS and Windows.** Every release now carries
+  `EmailOps-macos-SHA256SUMS` and `EmailOps-windows-SHA256SUMS`, signed with the
+  same release key as the Linux ones, so you can check that a DMG or installer
+  is the one the project published.
 
 ### Fixed
 

@@ -81,7 +81,7 @@ def test_workflow_token_defaults_to_read_only():
 
 def test_only_publishing_jobs_get_a_write_token():
     writers = {name for name in _jobs() if _contents_permission(name) == "write"}
-    assert writers == {"linux-sign", "windows-publish"}
+    assert writers == {"linux-sign", "windows-publish", "checksums-sign"}
 
 
 def test_jobs_that_run_the_dependency_tree_cannot_write():

@@ -23,10 +23,12 @@ gotchas and release invariants; read it before changing any release step.
 - **Linux + Windows**: built in CI (`.github/workflows/release.yml`),
   smoke-tested on the runners, and attached to the same **draft** release
   (Phase 7b). The skill triggers this and waits for it. Windows is
-  Authenticode-signed (Certum) and Linux gets GPG-signed checksums
-  (`EmailOps-linux-SHA256SUMS` + `.asc`), both by jobs in the `signing`
-  environment — so the run **pauses for the developer's approval** three
-  times (Linux checksums, Windows binaries, Windows installers). Tell the
+  Authenticode-signed (Certum), and every platform gets GPG-signed checksums
+  (`EmailOps-<linux|windows|macos>-SHA256SUMS` + `.asc`; the macOS ones are
+  made from the DMGs already on the draft, so attach them first), all by jobs
+  in the `signing` environment — so the run **pauses for the developer's
+  approval** four times (Linux checksums, Windows binaries, Windows
+  installers, Windows + macOS checksums). Tell the
   developer when a run is waiting: *Review deployments* on the run page.
 - **The release is always created as a draft** and stays one until every
   platform's binaries are attached. Publishing it is the one step the skill
@@ -394,8 +396,9 @@ gh run watch <run-id>
 - **While waiting**: `gh run view <run-id> --json jobs` shows a job with
   status `waiting` when it needs the `signing` approval; tell the developer
   instead of assuming the run is stuck.
-- **On success**: both `.deb`/`.AppImage` (plus `EmailOps-linux-SHA256SUMS`
-  and its `.asc`) and `.msi`/setup `.exe` are already
+- **On success**: both `.deb`/`.AppImage` and `.msi`/setup `.exe`, plus
+  `EmailOps-linux-SHA256SUMS`, `EmailOps-windows-SHA256SUMS` and
+  `EmailOps-macos-SHA256SUMS` with their `.asc`, are already
   attached to the `vX.Y.Z` draft (`softprops/action-gh-release` finds the draft
   by tag and only adds files). The workflow sets `draft: true` on that step —
   without it the action *publishes* an existing draft once its uploads finish,
@@ -426,8 +429,10 @@ shasum -a 256 release/EmailOps-macos.dmg release/EmailOps-CLI-macos.dmg
 The draft must be `isDraft: true` and carry every expected asset:
 `EmailOps-macos.dmg`, `EmailOps-CLI-macos.dmg`, `EmailOps-linux.AppImage`,
 `EmailOps-linux.deb`, `EmailOps-windows.msi`, `EmailOps-windows-setup.exe`,
-`EmailOps-windows-cuda.msi`, `EmailOps-windows-cuda-setup.exe` (plus the
-optional `EmailOps-linux.rpm`). The macOS digests must match the local
+`EmailOps-windows-cuda.msi`, `EmailOps-windows-cuda-setup.exe`, and
+`EmailOps-linux-SHA256SUMS`, `EmailOps-windows-SHA256SUMS`,
+`EmailOps-macos-SHA256SUMS` with their `.asc` (plus the optional
+`EmailOps-linux.rpm`). The macOS digests must match the local
 `shasum` output. Anything missing or mismatched: stop and report.
 
 Apply the final GitHub notes now (`gh release edit vX.Y.Z --draft=true

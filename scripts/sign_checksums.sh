@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Write and GPG-sign the SHA256 checksums of the Linux installers.
+# Write and GPG-sign the SHA256 checksums of one platform's installers.
 #
-#   scripts/sign_linux_checksums.sh <dir>
+#   scripts/sign_checksums.sh <linux|windows|macos> <dir>
 #
-# Produces <dir>/EmailOps-linux-SHA256SUMS (one `sha256sum` line per .deb,
-# .AppImage and .rpm in <dir>) and its detached, armored signature
-# EmailOps-linux-SHA256SUMS.asc. Users check the signature against the
-# project's public key, then the files against the sums — the "GPG-signed
-# checksums published with the download" route to an integrity-verified
-# Linux download.
+# Produces <dir>/EmailOps-<platform>-SHA256SUMS (one `sha256sum` line per
+# installer of that platform in <dir>: .deb/.AppImage/.rpm, .exe/.msi or .dmg)
+# and its detached, armored signature EmailOps-<platform>-SHA256SUMS.asc.
+# Users check the signature against the project's public key, then the files
+# against the sums — the "GPG-signed checksums published with the download"
+# route to an integrity-verified download.
 #
-# Runs in the release workflow's linux-sign job, in the `signing` environment,
-# the only place RELEASE_GPG_PRIVATE_KEY exists. Before publishing anything it
+# Runs in the release workflow's signing jobs (linux-sign, checksums-sign), in
+# the `signing` environment, the only place RELEASE_GPG_PRIVATE_KEY exists. Before publishing anything it
 # checks the signature against the public key committed in the repo, so a
 # secret that drifted from the published key fails the release instead of
 # shipping signatures nobody can verify.
@@ -23,22 +23,30 @@
 
 set -euo pipefail
 
-DIR="${1:-}"
+PLATFORM="${1:-}"
+DIR="${2:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PUBLIC_KEY="${RELEASE_SIGNING_PUBLIC_KEY:-$ROOT/docs/release-signing-key.asc}"
-SUMS="EmailOps-linux-SHA256SUMS"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
-[ -n "$DIR" ] || die "usage: $0 <dir>"
+case "$PLATFORM" in
+  linux)   PATTERNS=(-name '*.deb' -o -name '*.AppImage' -o -name '*.rpm') ;;
+  windows) PATTERNS=(-name '*.exe' -o -name '*.msi') ;;
+  macos)   PATTERNS=(-name '*.dmg') ;;
+  *) die "unknown platform '$PLATFORM' (usage: $0 <linux|windows|macos> <dir>)" ;;
+esac
+SUMS="EmailOps-$PLATFORM-SHA256SUMS"
+
+[ -n "$DIR" ] || die "usage: $0 <linux|windows|macos> <dir>"
 [ -d "$DIR" ] || die "not a directory: $DIR"
 [ -n "${RELEASE_GPG_PRIVATE_KEY:-}" ] || die "RELEASE_GPG_PRIVATE_KEY is not set"
 [ -f "$PUBLIC_KEY" ] || die "published public key not found at $PUBLIC_KEY"
 
 FILES=()
 while IFS= read -r f; do FILES+=("$f"); done \
-  < <(cd "$DIR" && find . -maxdepth 1 -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.rpm' \) | sed 's|^\./||' | sort)
-[ ${#FILES[@]} -gt 0 ] || die "no .deb, .AppImage or .rpm in $DIR"
+  < <(cd "$DIR" && find . -maxdepth 1 -type f \( "${PATTERNS[@]}" \) | sed 's|^\./||' | sort)
+[ ${#FILES[@]} -gt 0 ] || die "no $PLATFORM installer in $DIR"
 
 if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
 
@@ -70,5 +78,5 @@ rm -f "$DIR/$SUMS.verify.log"
 
 mv "$DIR/$SUMS.tmp" "$DIR/$SUMS"
 mv "$DIR/$SUMS.asc.tmp" "$DIR/$SUMS.asc"
-echo "[sign-linux] signed checksums of ${#FILES[@]} file(s):"
+echo "[sign-$PLATFORM] signed checksums of ${#FILES[@]} file(s):"
 sed 's/^/    /' "$DIR/$SUMS"
