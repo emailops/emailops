@@ -113,9 +113,9 @@ def make_reply_html(
         f'<div style="font-family: {_FONT}; font-size: 14px; line-height: 1.6; color: #1f2328;">'
         f"{_paragraphs_html(plain_body)}"
         f"{sig}"
-        f'<div style="margin-top: 16px; font-size: 12.5px; color: #57606a;">'
-        f"On earlier message, {_esc(prev_sender)} {wrote}"
-        f'<blockquote style="margin: 6px 0 0 0; padding: 6px 0 6px 12px; '
+        f'<div class="gmail_quote" style="margin-top: 16px; font-size: 12.5px; color: #57606a;">'
+        f'<div class="gmail_attr">On earlier message, {_esc(prev_sender)} {wrote}</div>'
+        f'<blockquote class="gmail_quote" style="margin: 6px 0 0 0; padding: 6px 0 6px 12px; '
         f'border-left: 3px solid #d0d7de; color: #57606a;">{quoted}</blockquote>'
         "</div></div>"
     )

@@ -306,11 +306,11 @@ def insert_custom_folders(
     now = now_s()
     specs = (
         [
-            ("Clientes/Faro", "Clientes/Faro",
-             "Operaciones Faro", "ops@farologistics.example",
-             "Notas de arquitectura — API de tarifas v2",
-             "Hola Ulises,\n\nDejamos aquí archivado el resumen de arquitectura de la API de tarifas "
-             "con caché local en Redis y fallback a tarifa plana.\n\nEquipo de Operaciones, Faro", 28),
+            ("Infra/Copias", "Infra/Copias",
+             "Operaciones de Copias", "backups@borg-ops.example",
+             "Informe mensual de prueba de restauración — nodo EU",
+             "Hola Ulises,\n\nLa prueba de restauración mensual del repositorio borg-eu-01 terminó "
+             "en 4m 18s con 0 errores de integridad.\n\nOperaciones de Copias", 28),
             ("OSS/Lanzamientos", "OSS/Lanzamientos",
              "EmailOps Releases", "releases@emailopslabs.example",
              "Lista de comprobación — EmailOps v0.7.1",
@@ -324,11 +324,11 @@ def insert_custom_folders(
         ]
         if es else
         [
-            ("Clients/Faro", "Clients/Faro",
-             "Faro Ops Team", "ops@farologistics.example",
-             "Architecture notes — Carrier rate API v2",
-             "Hi Ulises,\n\nFiling the agreed architecture notes for the carrier rate API: "
-             "15-minute cache TTL, exponential backoff, and flat-rate fallback.\n\nFaro Ops", 28),
+            ("Infra/Backups", "Infra/Backups",
+             "Backup Ops", "backups@borg-ops.example",
+             "Monthly restore drill log — EU node",
+             "Hi Ulises,\n\nThe monthly full restore drill for repository borg-eu-01 finished in "
+             "4m 18s with 0 integrity errors.\n\nBackup Ops", 28),
             ("OSS/Releases", "OSS/Releases",
              "EmailOps Releases", "releases@emailopslabs.example",
              "Release checklist — EmailOps v0.7.1",
@@ -657,14 +657,11 @@ def insert_junk_and_sender_controls(
                 ),
             )
 
-    # One pre-blocked sender and one unsubscribed list (never Harborlight Weekly!).
+    # One pre-blocked sender (never Harborlight Weekly; `sender_unsubscribes`
+    # stays empty so `sweep.mjs`'s Unsubscribe Cancel step asserts 0 rows).
     conn.execute(
         "INSERT OR IGNORE INTO blocked_senders (account_id, address, created_at) VALUES (?, ?, ?)",
         (account.id, "offers@cold-funnel-blast.example", now - 10 * 86400),
-    )
-    conn.execute(
-        "INSERT OR IGNORE INTO sender_unsubscribes (account_id, address, method, requested_at) VALUES (?, ?, 'one_click', ?)",
-        (account.id, "digest@cloud-promo-wire.example", now - 6 * 86400),
     )
 
 
@@ -875,9 +872,10 @@ def insert_calendar_showcase(conn: sqlite3.Connection, locale: Locale) -> None:
         (owner.id, "Lanzamientos EmailOps" if es else "EmailOps Releases", now, now, owner.email),
     )
 
-    all_day_start = local_at(3, 0, 0)
+    all_day_utc = _dt.datetime.now(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    all_day_start = int((all_day_utc + _dt.timedelta(days=3)).timestamp())
     oss_events = [
-        # All-day event on day +3
+        # All-day event on day +3 (stored as UTC midnight, end exclusive, matching providers)
         ("demo-oss-00", "Congelación de versión EmailOps v0.8" if es else "EmailOps v0.8 release freeze",
          all_day_start, all_day_start + 86400, 1, None),
         # Weekly recurring series on days +5 and +12
@@ -893,10 +891,10 @@ def insert_calendar_showcase(conn: sqlite3.Connection, locale: Locale) -> None:
                 start_time, end_time, is_all_day, timezone, organizer, attendees_json,
                 meeting_link, meeting_platform, status, html_link, notified_at,
                 created_at, updated_at, recurring_event_id)
-               VALUES (?, ?, ?, 'demo-cal-oss', ?, '', '', ?, ?, ?, 'Europe/Madrid', ?, ?, NULL, NULL,
+               VALUES (?, ?, ?, 'demo-cal-oss', ?, '', '', ?, ?, ?, ?, ?, ?, NULL, NULL,
                        'confirmed', NULL, NULL, ?, ?, ?)""",
-            (eid, owner.id, eid, title, start, end, is_all_day, owner.email, json.dumps([owner.email]),
-             now, now, rec_id),
+            (eid, owner.id, eid, title, start, end, is_all_day, "UTC" if is_all_day else "Europe/Madrid",
+             owner.email, json.dumps([owner.email]), now, now, rec_id),
         )
 
     # ── Read-only ICS feed on IMAP personal account (V039) ─────────────────

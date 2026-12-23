@@ -393,7 +393,15 @@ impl Database {
         let junk_sql = crate::db::exclude_junk_sql("e2", window.hide_graymail);
         // The board asks for `latest_tag_only`; the sidebar filter never
         // does, so the "ANY email in the thread" rule above is untouched.
+        // Keep the board's mailbox set identical to `tag_board_stats_query`
+        // (`live_mailboxes_sql!()` when `!window.match_list`) so custom IMAP
+        // folders never inflate a column past its stat count.
         let latest_sql = crate::db::latest_tagged_in_thread_sql("e2", first_idx, window.latest_tag_only);
+        let mailbox_sql = if window.latest_tag_only && !window.match_list {
+            format!("e2.mailbox IN {}", crate::db::live_mailboxes_sql!())
+        } else {
+            Self::filterable_mailbox("e2")
+        };
         let mut window_idx = first_idx + 4;
         let (window_sql, window_binds) = window.sql("e2", &mut window_idx);
         let select_sql = format!(
@@ -403,7 +411,7 @@ impl Database {
                  JOIN emails e2 ON e2.id = et.email_id
                  WHERE et.tag_type = ?{tt_idx} AND et.tag_value = ?{tv_idx}
                    AND {scope_e2} AND e2.is_deleted = 0
-                   AND {filterable}
+                   AND {mailbox_sql}
                    {junk_sql}
                    {latest_sql}
                    {window_sql}
@@ -412,7 +420,6 @@ impl Database {
             tt_idx = first_idx,
             tv_idx = first_idx + 1,
             scope_e2 = scope_cond("e2"),
-            filterable = Self::filterable_mailbox("e2"),
             tail = Self::representative_tail(first_idx + 2, first_idx + 3),
         );
 
@@ -3806,6 +3813,71 @@ mod tests {
 
         assert_eq!(result.emails.len(), 1);
         assert_eq!(result.total_count, -1);
+    }
+
+    // Tag Board counts only live mailboxes (`inbox`, `sent`, `archive`), so its
+    // column listing (`latest_tag_only: true`, `match_list: false`) must skip
+    // custom IMAP folders while the sidebar smart filter still reaches them.
+    #[test]
+    fn tag_board_list_excludes_custom_folders_like_stats_do() {
+        let db = Database::new_for_testing().unwrap();
+        let account = "acc1";
+        insert_account(&db, account, "me@mymail.com");
+        insert_email(&db, "e_inbox", account, "t_inbox", 100);
+        insert_contact_email(
+            &db,
+            "e_folder",
+            account,
+            "t_folder",
+            "Ops",
+            "ops@acme.example",
+            "[]",
+            "folder:Clients/Acme",
+            200,
+        );
+        tag_email(&db, "e_inbox", "company", "acme");
+        tag_email(&db, "e_folder", "company", "acme");
+
+        let board_window = crate::models::EmailWindow {
+            latest_tag_only: true,
+            ..Default::default()
+        };
+        let stats = db
+            .get_tag_board_stats(
+                crate::db::AccountScope::Account(account),
+                "company",
+                &board_window,
+                300,
+                10,
+            )
+            .unwrap();
+        let board_list = db
+            .get_filtered_emails(
+                crate::db::AccountScope::Account(account),
+                "company",
+                "acme",
+                &board_window,
+                50,
+                0,
+            )
+            .unwrap();
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0].count, 1);
+        let board_ids: Vec<&str> = board_list.emails.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(board_ids, vec!["e_inbox"]);
+
+        // Sidebar filter (`latest_tag_only: false`) still reaches custom folders.
+        let sidebar_list = db
+            .get_filtered_emails(
+                crate::db::AccountScope::Account(account),
+                "company",
+                "acme",
+                &crate::models::EmailWindow::default(),
+                50,
+                0,
+            )
+            .unwrap();
+        assert_eq!(sidebar_list.emails.len(), 2);
     }
 
     // The category placeholders shift every later bind: the date bound must

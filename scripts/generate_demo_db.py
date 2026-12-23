@@ -511,7 +511,11 @@ def _insert_thread(
         read = thread.read if i == 0 else True
 
         html_body: str | None = None
-        if i > 0 and prev_sender is not None and prev_body is not None:
+        # Leave Marisol's production-bug thread unquoted so `sweep.mjs` can test
+        # appending a Gmail-style quote to its final message and `Copy to
+        # Markdown without names` sees only the original message bodies.
+        skip_quote = "production bug" in thread.subject.lower()
+        if i > 0 and prev_sender is not None and prev_body is not None and not skip_quote:
             html_body = make_reply_html(
                 body, prev_sender, prev_body, is_owner=(who == "me"), locale_code=locale_code
             )

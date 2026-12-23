@@ -374,24 +374,28 @@ fn seed_eo_docs(db: &Database, lang: &str) -> Result<(), Box<dyn std::error::Err
 fn ensure_models_symlink(source_dir: &Path, demo_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let src = source_dir.join("models");
     let dst = demo_dir.join("models");
+    std::fs::create_dir_all(demo_dir)?;
+    // If `<demo_dir>/models` already resolves (e.g. pre-linked in a worktree),
+    // keep it even when `source_dir` has no local models directory.
+    if dst.exists() {
+        if !dst.is_symlink() {
+            return Ok(());
+        }
+        let resolved = std::fs::read_link(&dst).ok();
+        if resolved.as_ref().map(|p| p == &src).unwrap_or(false) || !src.exists() {
+            return Ok(());
+        }
+        std::fs::remove_file(&dst)?;
+    } else if dst.is_symlink() {
+        // Broken symlink: remove and re-link below.
+        std::fs::remove_file(&dst)?;
+    }
     if !src.exists() {
         return Err(format!(
             "source models dir not found at {} — run the app at least once with that data dir",
             src.display()
         )
         .into());
-    }
-    std::fs::create_dir_all(demo_dir)?;
-    if dst.is_symlink() {
-        let resolved = std::fs::read_link(&dst).ok();
-        let still_valid = resolved.as_ref().map(|p| p == &src).unwrap_or(false) && dst.exists();
-        if !still_valid {
-            std::fs::remove_file(&dst)?;
-        } else {
-            return Ok(());
-        }
-    } else if dst.exists() {
-        return Ok(());
     }
     emailops_lib::util::fs_link::link_file(&src, &dst)?;
     println!("[embed] linked {} -> {}", dst.display(), src.display());
