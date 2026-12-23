@@ -303,15 +303,28 @@ export const useMemoryStore = create<MemoryStore>((set, get) => ({
 // backfill is running. The backend emits this after each extract→embed→
 // consolidate batch (see src-tauri/src/commands/memory.rs).
 //
-// We scope refreshes to the store's active account — events for other accounts
-// are ignored. The memory store `refresh*` actions already guard against stale
-// accountId mid-flight.
+// We scope refreshes to the store's active account — events for other
+// accounts are ignored. In unified mode the store holds the first enabled
+// account (App.tsx), never the All-accounts id. The memory store `refresh*`
+// actions already guard against stale accountId mid-flight.
+function matchesMemoryScope(active: string | null, evtAccount?: string): boolean {
+  if (!active) return false;
+  return !evtAccount || evtAccount === active;
+}
+
 void listen<{ accountId?: string }>('memory-facts-changed', (event) => {
   const store = useMemoryStore.getState();
-  const active = store.accountId;
-  if (!active) return;
-  const evtAccount = event.payload?.accountId;
-  if (evtAccount && evtAccount !== active) return;
+  if (!matchesMemoryScope(store.accountId, event.payload?.accountId)) return;
   void store.refreshFacts();
   void store.refreshFactCounts();
+});
+
+// Refresh the sidebar Tasks badge and Tasks panel whenever background task
+// extraction or backfill finishes a batch with extracted tasks.
+void listen<{ accountId?: string }>('tasks-changed', (event) => {
+  const store = useMemoryStore.getState();
+  if (!matchesMemoryScope(store.accountId, event.payload?.accountId)) return;
+  void store.refreshCounts();
+  void store.refreshTasks();
+  void store.refreshOpenThreads();
 });

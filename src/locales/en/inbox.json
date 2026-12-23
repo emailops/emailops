@@ -210,7 +210,8 @@
     "afterHint": "YYYY-MM-DD",
     "beforeHint": "YYYY-MM-DD",
     "tagHint": "classification tag",
-    "booleanHint": "exact phrase, either word, without a word, grouping"
+    "booleanHint": "exact phrase, either word, without a word, grouping",
+    "goToHint": "type a view, account, folder, lens or setting to go there"
   },
   "translation": {
     "detectedLabel": "This email is in {{language}}",
@@ -436,5 +437,80 @@
     "replyAria": "Reply to {{sender}}, {{date}}",
     "moreAria": "More actions for the message from {{sender}}, {{date}}",
     "delete": "Delete"
+  },
+  "tagFilterBar": {
+    "toggleAria": "Filter by tags",
+    "toggleTitle": "Filter current tab by tags",
+    "groupAria": "Tag filter groups",
+    "allTypes": "All",
+    "types": {
+      "priority": "Priority",
+      "intent": "Intent",
+      "topic": "Topic",
+      "company": "Company"
+    },
+    "saveAsTab": "Save as tab",
+    "clearFilters": "Clear tag filters",
+    "more": "+{{count}} more",
+    "less": "Less",
+    "empty": "No tags available yet — classify emails to filter by tag"
+  },
+  "virtualCategories": {
+    "manage": "Manage virtual categories",
+    "title": "Virtual categories",
+    "subtitle": "Create custom inbox tabs from tag groups (OR) and optionally hide them from Primary.",
+    "createTitle": "New virtual category",
+    "editTitle": "Edit virtual category",
+    "add": "New virtual category",
+    "empty": "No virtual categories configured yet.",
+    "nameLabel": "Tab name",
+    "namePlaceholder": "e.g. Product Feedback",
+    "colorLabel": "Tab color",
+    "hideFromPrimaryLabel": "Hide matching threads from Primary",
+    "hideFromPrimaryHint": "Matching threads leave Primary and appear in this tab. All still shows everything.",
+    "hiddenFromPrimaryBadge": "Hidden from Primary",
+    "tagsLabel": "Matching tags",
+    "tagsHint": "A thread appears in this tab when any message carries at least one of these tags (OR).",
+    "tagTypeAria": "Tag type",
+    "tagValuePlaceholder": "Tag value (e.g. newsletter, bug, feedback)",
+    "companyValuePlaceholder": "Search companies…",
+    "templatesTitle": "Quick templates",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "on": "On",
+    "off": "Off",
+    "resetDefaults": "Reset to defaults",
+    "accountsLabel": "Accounts",
+    "scopeAllAccounts": "All accounts",
+    "scopeSelectedAccounts": "Selected accounts",
+    "scopeAllHint": "Visible in every account and in the unified All accounts view.",
+    "scopeSelectedHint": "Applies only to the selected accounts.",
+    "showInAllAccountsLabel": "Also show in All accounts",
+    "showInAllAccountsHint": "Shows this tab in the unified All accounts view, filtering only the selected accounts with a top banner.",
+    "appliesToAccounts": "Applies to:",
+    "presets": {
+      "newsletters": "Newsletters",
+      "feedbackQuestions": "Feedback & Questions",
+      "actionNeeded": "Action needed",
+      "billingFinance": "Billing & Finance",
+      "notifications": "Notifications"
+    },
+    "errors": {
+      "nameRequired": "Enter a name for this virtual category.",
+      "tagsRequired": "Add at least one tag to match.",
+      "accountsRequired": "Select at least one account, or choose All accounts."
+    }
+  },
+  "palette": {
+    "kind": {
+      "view": "View",
+      "category": "Category",
+      "account": "Account",
+      "folder": "Folder",
+      "lens": "Lens",
+      "filter": "Filter",
+      "settings": "Settings"
+    },
+    "searchMail": "Search mail for “{{query}}”"
   }
 }

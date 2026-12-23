@@ -176,6 +176,25 @@ einem intelligenten Filter und während einer Suche. Eine Unterhaltung, die Sie
 öffnen, bleibt in der Liste, bis diese neu geladen wird, und die Auswahl gilt, bis Sie EmailOps
 beenden.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Virtuelle Kategorien** fügen eigene Tabs neben der Kategorieleiste des Posteingangs hinzu, die
+jeweils Konversationen anzeigen, in denen mindestens eine Nachricht einen Tag aus der Gruppe
+trägt (`priority`, `intent`, `topic` oder `company`, mit Autovervollständigung für Unternehmen).
+**Newsletter** ist standardmäßig enthalten, und **Passende Konversationen aus Allgemein
+ausblenden** nimmt passende Konversationen aus **Allgemein** heraus, während **Alle** weiterhin
+alles zeigt; IMAP-Konten erhalten einen Tab **Allgemein**, sobald eine virtuelle Kategorie aktiv
+ist. Jede virtuelle Kategorie kann für **Alle Konten** oder **Ausgewählte Konten** gelten, und
+**Auch in Alle Konten anzeigen** (standardmäßig aktiv) zeigt sie auch in der vereinten Ansicht
+an — streng auf diese Konten gefiltert und mit einem Banner über der Liste, das sie nennt. Jeder
+Kategorie- und virtuelle Kategorie-Tab zeigt die Anzahl ungelesener Konversationen an, begrenzt
+auf `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+Eine einklappbare Tag-Filterleiste unter den Posteingangs-Tabs lässt Sie Tag-Chips anklicken, um
+den aktiven Tab direkt einzugrenzen — mit ODER innerhalb eines Tag-Typs und UND über mehrere
+Tag-Typen hinweg —, und **Als Tab speichern** macht aus den gewählten Chips eine dauerhafte
+virtuelle Kategorie.
+
 ## Zurückstellen {#snooze}
 
 <!-- claim:feat-snooze-1 -->
@@ -200,7 +219,7 @@ deren Zeitpunkt bei geschlossener App verstrichen ist, kommt beim nächsten Öff
 Nach einem Klick auf **Senden** wartet die Nachricht ein paar Sekunden mit einem Hinweis
 **Rückgängig**; Rückgängig holt sie zurück und öffnet sie wieder zum Bearbeiten. Die Wartezeit
 stellen Sie unter **Einstellungen → Erscheinungsbild → Senden rückgängig machen** ein: aus, 5, 10,
-20 oder 30 Sekunden, standardmäßig 10. EmailOps muss geöffnet bleiben, bis die Nachricht
+20 oder 30 Sekunden, standardmäßig 10. EmailOps muss weiterlaufen, bis die Nachricht
 verschickt ist.
 
 <!-- claim:feat-send-2 -->
@@ -210,7 +229,7 @@ oder ein selbst gewähltes Datum mit Uhrzeit.
 <!-- claim:feat-send-3 -->
 Nachrichten, die noch verschickt werden sollen, stehen unter **Geplant** in der Seitenleiste, wo
 Sie jede einzelne **Jetzt senden**, **Bearbeiten** oder **Löschen** können. Eine geplante Nachricht
-geht nur raus, solange EmailOps geöffnet ist; eine, deren Zeitpunkt bei geschlossener App
+geht nur raus, solange EmailOps läuft; eine, deren Zeitpunkt bei geschlossener App
 verstrichen ist, wird beim nächsten Öffnen gesendet. Eine Nachricht, die nicht gesendet werden
 konnte, bleibt dort als **Nicht gesendet** markiert, mit **Erneut versuchen**: EmailOps sendet
 nie von sich aus erneut.
@@ -241,6 +260,14 @@ Unter der Signatur legt **„Gesendet mit EmailOps“ am Ende meiner gesendeten 
 hinzufügen** fest, ob Ihre gesendeten Nachrichten mit dieser Zeile enden. Die Option ist
 standardmäßig aktiv und gilt für alle Konten; bereits gesendete Nachrichten behalten ihre
 Fußzeile.
+
+<!-- claim:feat-signatures-5 -->
+Sie können zwischen den Ansichten **Visuell** und **HTML** wechseln, um Signatur-Code direkt
+einzufügen oder zu bearbeiten, mit einer Live-**Vorschau** des bereinigten Ergebnisses und
+Hinweisen vor dem Speichern auf nicht unterstützte Tags, Stile, unsichere URLs oder unaufgelöste
+`cid:`-Bilder. Bilder behalten ihre eigenen Links, Abmessungen und das Tabellenlayout; externe
+Bilder bleiben in der Vorschau blockiert, bis Sie auf **Externe Bilder in der Vorschau laden**
+klicken.
 
 ## Intelligente Filter
 
@@ -456,6 +483,16 @@ Wortfolge im Text, alle Wörter in Betreff oder Absender, eng beieinanderstehend
 schließlich verstreute Treffer — innerhalb jeder Stufe mit den neuesten Unterhaltungen zuerst.
 Filter, Einzelwortsuchen und `OR`-Abfragen bleiben nach Datum sortiert.
 
+<!-- claim:feat-search-5 -->
+`⌘K` (`Strg+K` unter Windows und Linux) öffnet auch Orte. Während du tippst, erscheinen die
+Orte, die deine Wörter nennen, über der Zeile **E-Mails nach „…“ durchsuchen**: Ansichten der
+Seitenleiste, Kategorie- und virtuelle Kategorie-Tabs des Posteingangs, Konten, die Ordner des
+aktiven Kontos, intelligente Filter, Linsen und die Tabs der Einstellungen. Enter öffnet die markierte
+Zeile, die Pfeiltasten bewegen sie; alles andere und jede Suchsyntax durchsucht die E-Mails.
+Jedes Wort muss ein Wort des Ortsnamens beginnen, in deiner Sprache oder auf Englisch — ein
+Wort, das nur eine Art von Ort nennt („Einstellungen“, „Konto“), durchsucht also weiter die
+E-Mails. Konten zeigen ihre Farbe, und jeder Treffer trägt links die Farbe seines Kontos.
+
 ## Junk und Massen-E-Mails {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -509,6 +546,31 @@ Benachrichtigung holt EmailOps in den Vordergrund; die Nachricht öffnet er nich
 zeigt) und **Nur wenn EmailOps nicht im Vordergrund ist**; alles ist standardmäßig an, mit
 sichtbarem Absender und Betreff. Der Nachrichtentext wird nie gezeigt, und solange die App mit dem
 Hauptpasswort gesperrt ist, auch Absender und Betreff nicht.
+
+## Hintergrund, Anmeldung und E-Mail-Links {#background-sign-in-and-email-links}
+
+<!-- claim:feat-system-1 -->
+Unter macOS und Windows läuft EmailOps nach dem Schließen des Fensters weiter, sodass neue E-Mails,
+Benachrichtigungen und geplante Nachrichten weiter funktionieren; beim ersten Mal weist eine
+Benachrichtigung darauf hin. Ein Klick auf das Dock-Symbol, unter Windows auf das Symbol im
+Infobereich, holt das Fenster zurück. Zum Beenden nutzen Sie **Beenden** im App-Menü (macOS) oder
+**EmailOps beenden** im Menü des Symbols im Infobereich. **Einstellungen → System → Beim Schließen
+des Fensters weiterlaufen** schaltet das aus. Unter Linux beendet das Schließen des Fensters
+EmailOps.
+
+<!-- claim:feat-system-2 -->
+Mit Hauptpasswort fragt EmailOps nach dem Schließen des Fensters erneut danach. Solange es gesperrt
+ist, warten Besprechungserinnerungen.
+
+<!-- claim:feat-system-3 -->
+**EmailOps bei der Anmeldung am Computer öffnen** ist aus, bis Sie es einschalten. EmailOps startet
+dann unter macOS und Windows im Hintergrund und unter Linux mit seinem Fenster.
+
+<!-- claim:feat-system-4 -->
+**EmailOps für E-Mail-Links verwenden** sorgt dafür, dass `mailto:`-Links auf Websites und in anderen
+Apps eine neue Nachricht in EmailOps öffnen, mit den Empfängern, dem Betreff und dem Text des Links.
+Nichts wird gesendet, bevor Sie auf **Senden** klicken. Unter Windows öffnet die Schaltfläche die
+Windows-Einstellungen, wo Sie EmailOps für `mailto` auswählen. Unter Linux ist das `.deb`-Paket nötig.
 
 ## Datenschutz- und Sicherheitseinstellungen {#privacy-and-security-controls}
 

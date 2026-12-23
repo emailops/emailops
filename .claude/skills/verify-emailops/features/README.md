@@ -61,6 +61,7 @@ that says `n/a` and why.
 ## Features
 
 - [Inbox: open and close a thread](./inbox-open-email.md) — list, open, reading pane, Back. **Driven live 11/09/2026.**
+- [Virtual categories and tag-filter chips](./virtual-categories.md) — tabs from tags, unread counts, manager, chip bar.
 - [Search emails](./search.md) — search box, results, empty, clear. **Driven live 11/09/2026.**
 - [Chat with the inbox](./chat.md) — panel, ask, sources, new chat. Selectors confirmed present, not yet driven.
 - [Tag Board](./tag-board.md) — blocks per classified tag, range filter, tag search. Entry button confirmed, not yet driven.

@@ -169,6 +169,172 @@ impl Database {
         Ok(values)
     }
 
+    /// Autocomplete tag values (e.g. `company`) matching `prefix` (full Unicode
+    /// case-insensitive substring, prefix matches ranked ahead of mid-string
+    /// matches, then by frequency and alphabetically).
+    ///
+    /// Scoped to enabled accounts, optionally intersected with `account_ids`,
+    /// excluding deleted, spam, and trash emails.
+    ///
+    /// When `prefix` is non-empty, candidate values are first narrowed via the
+    /// covering index `idx_email_tags_type_value` (`distinct_tag_values`) and
+    /// Unicode-folded in Rust so non-ASCII letters (`Ñ`/`ñ`, `É`/`é`, …) match
+    /// regardless of SQLite's ASCII-only `LOWER()`, then counted via exact
+    /// indexed seeks on `idx_email_tags_type_value` + `CROSS JOIN emails`.
+    pub fn autocomplete_tag_values(
+        &self,
+        tag_type: &str,
+        prefix: &str,
+        account_ids: &[String],
+        limit: i32,
+    ) -> Result<Vec<String>> {
+        let query = prefix.trim().to_lowercase();
+
+        // Company tags store TLD-stripped stems (`acme.vc` -> `acme`) for corporate domains and
+        // full addresses for personal providers (`alice@gmail.com`). If a user types a domain or
+        // address like `acme.vc` or `bob@acme.com`, also match its derived `company_label_for`
+        // stem so autocomplete surfaces the exact stored tag immediately.
+        let alt_stem: Option<String> = if tag_type == "company" && !query.is_empty() {
+            let derived = if let Some(domain) = crate::util::email_addr::extract_domain(&query) {
+                Some(crate::util::email_addr::company_label_for(&domain, Some(&query)))
+            } else if query.contains('.') {
+                let candidate = crate::util::email_addr::company_label_for(&query, None);
+                (!candidate.is_empty()).then_some(candidate)
+            } else {
+                None
+            };
+            derived.filter(|s| !s.is_empty() && s != &query)
+        } else {
+            None
+        };
+
+        let mut merged: std::collections::HashMap<String, (String, i64)> = std::collections::HashMap::new();
+
+        if query.is_empty() {
+            let conn = self.reader();
+            let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(tag_type.to_string())];
+            let account_filter = if account_ids.is_empty() {
+                String::new()
+            } else {
+                let start = params_vec.len() + 1;
+                let placeholders: Vec<String> = (start..start + account_ids.len()).map(|i| format!("?{i}")).collect();
+                for id in account_ids {
+                    params_vec.push(Box::new(id.clone()));
+                }
+                format!(" AND e.account_id IN ({})", placeholders.join(", "))
+            };
+            let sql = format!(
+                "SELECT t.tag_value, COUNT(*) AS cnt
+                 FROM email_tags t INDEXED BY idx_email_tags_type_value
+                 CROSS JOIN emails e ON e.id = t.email_id
+                 WHERE t.tag_type = ?1
+                   AND e.is_deleted = 0
+                   AND e.mailbox NOT IN ('spam', 'trash')
+                   AND e.account_id IN (SELECT id FROM accounts WHERE enabled = 1){account_filter}
+                 GROUP BY t.tag_value"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+            let rows = stmt.query_map(refs.as_slice(), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (val, cnt) = row?;
+                let key = val.to_lowercase();
+                merged
+                    .entry(key)
+                    .and_modify(|(_, total)| *total += cnt)
+                    .or_insert((val, cnt));
+            }
+        } else {
+            // Query distinct values before acquiring `self.reader()` below: on an
+            // in-memory SQLite DB both share the same non-reentrant connection mutex.
+            let candidates: Vec<String> = self
+                .distinct_tag_values(tag_type)?
+                .into_iter()
+                .filter(|v| {
+                    let lower = v.to_lowercase();
+                    lower.contains(&query) || alt_stem.as_deref().is_some_and(|s| lower.contains(s))
+                })
+                .collect();
+            if candidates.is_empty() {
+                return Ok(Vec::new());
+            }
+
+            let conn = self.reader();
+            // Chunk candidate IN-lists to stay well below SQLITE_MAX_VARIABLE_NUMBER (999).
+            let chunk_size = 500usize.saturating_sub(account_ids.len()).max(1);
+            for chunk in candidates.chunks(chunk_size) {
+                let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(tag_type.to_string())];
+                let val_start = params_vec.len() + 1;
+                let val_placeholders: Vec<String> =
+                    (val_start..val_start + chunk.len()).map(|i| format!("?{i}")).collect();
+                for v in chunk {
+                    params_vec.push(Box::new(v.clone()));
+                }
+                let account_filter = if account_ids.is_empty() {
+                    String::new()
+                } else {
+                    let acct_start = params_vec.len() + 1;
+                    let acct_placeholders: Vec<String> = (acct_start..acct_start + account_ids.len())
+                        .map(|i| format!("?{i}"))
+                        .collect();
+                    for id in account_ids {
+                        params_vec.push(Box::new(id.clone()));
+                    }
+                    format!(" AND e.account_id IN ({})", acct_placeholders.join(", "))
+                };
+
+                let sql = format!(
+                    "SELECT t.tag_value, COUNT(*) AS cnt
+                     FROM email_tags t INDEXED BY idx_email_tags_type_value
+                     CROSS JOIN emails e ON e.id = t.email_id
+                     WHERE t.tag_type = ?1
+                       AND t.tag_value IN ({})
+                       AND e.is_deleted = 0
+                       AND e.mailbox NOT IN ('spam', 'trash')
+                       AND e.account_id IN (SELECT id FROM accounts WHERE enabled = 1){account_filter}
+                     GROUP BY t.tag_value",
+                    val_placeholders.join(", ")
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let refs: Vec<&dyn rusqlite::ToSql> = params_vec.iter().map(|p| p.as_ref()).collect();
+                let rows = stmt.query_map(refs.as_slice(), |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?;
+                for row in rows {
+                    let (val, cnt) = row?;
+                    let key = val.to_lowercase();
+                    merged
+                        .entry(key)
+                        .and_modify(|(_, total)| *total += cnt)
+                        .or_insert((val, cnt));
+                }
+            }
+        }
+
+        let mut ranked: Vec<(String, String, i64)> = merged
+            .into_iter()
+            .map(|(lower, (display, cnt))| (lower, display, cnt))
+            .collect();
+        ranked.sort_by(|(a_low, _, a_cnt), (b_low, _, b_cnt)| {
+            let a_prefix = !query.is_empty()
+                && (a_low.starts_with(&query) || alt_stem.as_deref().is_some_and(|s| a_low.starts_with(s)));
+            let b_prefix = !query.is_empty()
+                && (b_low.starts_with(&query) || alt_stem.as_deref().is_some_and(|s| b_low.starts_with(s)));
+            b_prefix
+                .cmp(&a_prefix)
+                .then_with(|| b_cnt.cmp(a_cnt))
+                .then_with(|| a_low.cmp(b_low))
+        });
+
+        Ok(ranked
+            .into_iter()
+            .take(limit.max(0) as usize)
+            .map(|(_, display, _)| display)
+            .collect())
+    }
+
     /// Get tags for multiple emails as a flat list (batch load for email lists).
     pub fn get_email_tags_batch(&self, email_ids: &[String]) -> Result<Vec<EmailTag>> {
         if email_ids.is_empty() {
@@ -1009,5 +1175,73 @@ mod tests {
         let ids = db.get_unclassified_email_ids(account, 50, &[], None).unwrap();
         assert_eq!(ids, vec!["e-archive".to_string(), "e-inbox".to_string()]);
         assert_eq!(db.count_unclassified_emails(account).unwrap(), 2);
+    }
+
+    #[test]
+    fn autocomplete_tag_values_ranks_prefix_then_substring_and_respects_account_scope() {
+        let db = Database::new_for_testing().unwrap();
+        insert_email(&db, "a1", "acc1", "t1", 100);
+        insert_email(&db, "a2", "acc1", "t2", 200);
+        insert_email(&db, "a3", "acc1", "t3", 300);
+        insert_email(&db, "a4", "acc1", "t4", 400);
+        insert_email(&db, "b1", "acc2", "t5", 500);
+        insert_email_with_mailbox(&db, "spam1", "acc1", "t6", 600, "spam", 0);
+        insert_email_with_mailbox(&db, "del1", "acc1", "t7", 700, "inbox", 1);
+
+        // Two emails for "mygithub" (substring match for "git"), one for "github" (prefix match),
+        // one for "gitlab" (prefix match), one for "stripe" in acc2 only, one spam/deleted "gitbad".
+        tag_email(&db, "a1", "company", "mygithub");
+        tag_email(&db, "a2", "company", "mygithub");
+        tag_email(&db, "a3", "company", "github");
+        tag_email(&db, "a4", "company", "gitlab");
+        tag_email(&db, "b1", "company", "stripe");
+        tag_email(&db, "spam1", "company", "gitbad");
+        tag_email(&db, "del1", "company", "gitbad");
+
+        // Prefix matches ("github", "gitlab") rank ahead of higher-frequency substring match ("mygithub"),
+        // and spam/deleted "gitbad" is excluded.
+        let hits = db.autocomplete_tag_values("company", "git", &[], 10).unwrap();
+        assert_eq!(hits, vec!["github", "gitlab", "mygithub"]);
+
+        // Account filter restricts results strictly to the requested account(s).
+        let acc2_hits = db
+            .autocomplete_tag_values("company", "", &["acc2".to_string()], 10)
+            .unwrap();
+        assert_eq!(acc2_hits, vec!["stripe"]);
+
+        // Disabled accounts never leak even when named explicitly.
+        db.connection()
+            .execute("UPDATE accounts SET enabled = 0 WHERE id = 'acc2'", [])
+            .unwrap();
+        assert!(db
+            .autocomplete_tag_values("company", "str", &["acc2".to_string()], 10)
+            .unwrap()
+            .is_empty());
+
+        // LIKE wildcards (`%`, `_`) in user input are escaped literally.
+        assert!(db.autocomplete_tag_values("company", "%", &[], 10).unwrap().is_empty());
+
+        // Typing a corporate domain (`github.com`) or email (`dev@github.com`) resolves the
+        // TLD-stripped company stem (`github`) so users never miss stored company tags.
+        assert_eq!(
+            db.autocomplete_tag_values("company", "github.com", &[], 10).unwrap(),
+            vec!["github", "mygithub"]
+        );
+        assert_eq!(
+            db.autocomplete_tag_values("company", "dev@gitlab.io", &[], 10).unwrap(),
+            vec!["gitlab"]
+        );
+
+        // Full Unicode case-folding (SQLite's LOWER() is ASCII-only, so `Ñ` vs `ñ` must still match).
+        insert_email(&db, "a5", "acc1", "t8", 800);
+        tag_email(&db, "a5", "company", "Ñandú");
+        assert_eq!(
+            db.autocomplete_tag_values("company", "ñand", &[], 10).unwrap(),
+            vec!["Ñandú"]
+        );
+        assert_eq!(
+            db.autocomplete_tag_values("company", "ÑAND", &[], 10).unwrap(),
+            vec!["Ñandú"]
+        );
     }
 }

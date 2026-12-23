@@ -5881,6 +5881,7 @@ mod download_pipeline_tests {
         provider.set_latency(FakeLatency {
             batch_get: Duration::from_secs(2),
             attachment: Duration::from_millis(100),
+            ..Default::default()
         });
 
         let started = tokio::time::Instant::now();

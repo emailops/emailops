@@ -10,7 +10,11 @@ language, and the update check. AI provider settings have their own recipe
 - `settings.privacy` remote content, trusted senders, password; load and save failures are shown.
 - `settings.data` Data & Backups: the data folder (Data location) and the scheduled backups (Backups), on
   their own tab after Privacy & Security.
-- `settings.language` UI language and AI output language; four locales with the same keys.
+- `settings.system` System: keep running when the window is closed (macOS, Windows), open at sign-in, and
+  `mailto:` links. Close the window with WebDriver's `closeWindow`: the process stays, `lsappinfo info -only hidden`
+  says `true`, and a main password is asked for again. Never press the sign-in switch or the email-links button on
+  the developer's machine: they change the system, and a development build refuses both.
+- `settings.language` UI language and AI output language; five locales (en, es, fr, de, zh) with the same keys.
 - `settings.updates` update check and install prompt.
 - `settings.guard` the generic preference command refuses `security.*` and `app_data_dir` keys.
 - `settings.sidebarDensity` Appearance → Sidebar density: Compact, the default, has shorter rows in the sidebar's

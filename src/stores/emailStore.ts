@@ -4,6 +4,7 @@ import type { EmailAttachment, MailboxView, ThreadAction, ThreadRef, ThreadSnooz
 import * as api from '@/lib/api';
 import { errorText, isAppErrorPayload } from '@/lib/errors';
 import { filterFromQuery, planListSource } from '@/lib/filterQuery';
+import type { InboxQueryFilter } from '@/lib/inboxCategories';
 import { DEFAULT_LIST_SORT, type ListSort } from '@/lib/listColumns';
 import {
   INITIAL_PAGING,
@@ -439,6 +440,8 @@ export interface ComposeTab {
   /** Backing draft row id when this tab was opened to edit an existing draft.
    *  Auto-save upserts this row instead of creating a new one. */
   draftId?: string;
+  /** The tab holds edits its draft does not: save them when it opens. */
+  unsaved?: boolean;
   /** File-path attachments carried over from the draft being edited, so the tab
    *  can display them, preserve them across auto-saves, and send them. */
   attachments?: DraftAttachment[];
@@ -520,6 +523,8 @@ interface EmailStore {
       insertSignature?: boolean;
     },
   ) => void;
+  /** Put what a compose tab holds back in the store, before it is unmounted. */
+  updateComposeTab: (tabId: string, content: Partial<Omit<ComposeTab, 'type' | 'id'>>) => void;
   closeTab: (tabId: string) => void;
   setActiveTab: (tabId: string | null) => void;
   /** `accountId: null` = unified ("All accounts") view — merged across every
@@ -530,13 +535,17 @@ interface EmailStore {
     selectedCategories?: EmailCategory[],
     silent?: boolean,
     mailbox?: MailboxView,
+    inboxFilter?: InboxQueryFilter | null,
   ) => Promise<void>;
   loadMoreEmails: (
     accountId: string | null,
     filter?: ActiveFilter | null,
     selectedCategories?: EmailCategory[],
     mailbox?: MailboxView,
+    inboxFilter?: InboxQueryFilter | null,
   ) => Promise<void>;
+  /** Last inbox category/tag filter applied to the list (used by retryList & stale-row clearing). */
+  lastInboxFilter: InboxQueryFilter | null;
   /** `markRead: false` opens the email without marking it read (the split
    *  layout's automatic first selection). */
   selectEmail: (email: Email | null, focusId?: string, opts?: { markRead?: boolean }) => Promise<void>;
@@ -555,6 +564,16 @@ interface EmailStore {
    */
   sentRefreshTick: number;
   bumpSentRefresh: () => void;
+  /** Monotonic counter bumped after backend thread/flag/move/snooze actions settle
+   *  so tab unread counters re-sync with SQLite even if the action outlived debounce. */
+  threadActionTick: number;
+  /**
+   * Monotonic counter bumped when a committed email mutation changes mailbox
+   * visibility (delete, spam/unspam, untrash, move). `filterStore` watches it
+   * to keep sidebar Smart Filter counts in sync without a circular import.
+   */
+  filterStatsRevision: number;
+  bumpFilterStats: () => void;
   navigateToEmail: (accountId: string, emailId: string) => Promise<void>;
   markAsRead: (accountId: string, emailId: string) => Promise<void>;
   /** What the list on screen shows, recorded by `fetchEmails` — decides
@@ -673,6 +692,16 @@ function withThreadActivity(
   });
 }
 
+/** Inbox category + tag filters apply only to the Inbox view. */
+function activeInboxFilterFor(
+  inboxFilter: InboxQueryFilter | null | undefined,
+  view: MailboxView,
+): InboxQueryFilter | null {
+  if (view !== 'inbox' || !inboxFilter) return null;
+  if (inboxFilter.category === null && inboxFilter.tagFilter === null) return null;
+  return inboxFilter;
+}
+
 export const useEmailStore = create<EmailStore>((set, get) => ({
   emails: [],
   selectedEmail: null,
@@ -688,13 +717,15 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
   currentFetchId: 0,
   paging: INITIAL_PAGING,
   listError: null,
+  lastInboxFilter: null,
   retryList: async (accountId, mailbox) => {
+    const inboxFilter = get().lastInboxFilter;
     if (get().emails.length === 0) {
-      await get().fetchEmails(accountId, null, [], false, mailbox);
+      await get().fetchEmails(accountId, null, [], false, mailbox, inboxFilter);
       return;
     }
     set((state) => ({ paging: listPagingReducer(state.paging, { type: 'retried' }) }));
-    await get().loadMoreEmails(accountId, null, [], mailbox);
+    await get().loadMoreEmails(accountId, null, [], mailbox, inboxFilter);
   },
   tabs: [],
   activeTabId: null,
@@ -706,6 +737,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
   pendingRemovals: new Set<string>(),
   pendingMessageRemovals: new Set<string>(),
   snoozes: new Map<string, ThreadSnooze>(),
+  threadActionTick: 0,
 
   setPendingChatDraft: (draft) => set({ pendingChatDraft: draft }),
 
@@ -810,7 +842,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
   },
 
   openComposeTab: (accountId, toAddresses = [], subject = '', bodyHtml = '', opts) => {
-    const id = `compose-${Date.now()}`;
+    const id = `compose-${crypto.randomUUID()}`;
     const newTab: ComposeTab = {
       type: 'compose',
       id,
@@ -829,6 +861,11 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     set((state) => ({ tabs: [...state.tabs, newTab], activeTabId: id }));
   },
 
+  updateComposeTab: (tabId, content) =>
+    set((state) => ({
+      tabs: state.tabs.map((t) => (t.type === 'compose' && t.id === tabId ? { ...t, ...content } : t)),
+    })),
+
   closeTab: (tabId) => {
     const { tabs, activeTabId } = get();
     const idx = tabs.findIndex((t) => t.id === tabId);
@@ -844,16 +881,21 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
 
   setActiveTab: (tabId) => set({ activeTabId: tabId ?? null }),
 
-  fetchEmails: async (accountId, _filter, _selectedCategories, silent = false, mailbox) => {
+  fetchEmails: async (accountId, _filter, _selectedCategories, silent = false, mailbox, inboxFilter) => {
     // Skip while navigateToEmail is loading — it manages its own fetching.
     // Not on navigationMode: that flag outlives the navigation (it keeps the
     // category filter off the navigated list), and gating on it swallowed
     // every later search or filter until the account changed.
     if (get().navigationInFlight) return;
 
-    const { searchQuery, unreadOnly, listSort } = get();
+    const { searchQuery, unreadOnly, listSort, navigationMode } = get();
     const view = mailbox ?? 'inbox';
     const source = planListSource(searchQuery);
+    // In navigationMode, a silent background refresh keeps the unfiltered list
+    // built around the focused email (an explicit non-silent fetch exits navigationMode).
+    const activeInboxFilter =
+      source.kind === 'mailbox' && !(silent && navigationMode) ? activeInboxFilterFor(inboxFilter, view) : null;
+    const inboxFilterChanged = JSON.stringify(activeInboxFilter) !== JSON.stringify(get().lastInboxFilter);
 
     // A refresh of a list with a query is the same list: it merges its first
     // rows in and leaves the list id alone, so a page in flight still lands.
@@ -868,12 +910,10 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     // Silent mode: background refresh after sync — never show loading or clear the list,
     // and leave what the user is looking at alone: the focused email, a navigated list
     // and an error they have not read yet are not this refresh's to clear.
-    // Non-silent: show loading indicator. Clear the email list only when a filter or
-    // search is active (because results will be completely different). When switching
-    // to an empty inbox with no filter/search, keep whatever is in the list so there
-    // is no flash-to-empty between the clear and the fetch completing.
+    // Non-silent: show loading indicator. Clear the email list when a filter, search,
+    // or inbox category/tag filter changed (because results will be completely different).
     if (!silent) {
-      const shouldClear = source.kind !== 'mailbox';
+      const shouldClear = source.kind !== 'mailbox' || inboxFilterChanged;
       set({
         isLoading: true,
         ...(shouldClear ? { emails: [] } : {}),
@@ -883,9 +923,10 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
         currentFetchId: fetchId,
         navigationMode: false,
         focusEmailId: null,
+        lastInboxFilter: activeInboxFilter,
       });
     } else {
-      set({ currentFetchId: fetchId });
+      set({ currentFetchId: fetchId, lastInboxFilter: activeInboxFilter });
     }
 
     set({ listScope: view });
@@ -919,6 +960,28 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
         emails = withThreadActivity(page.emails, page.threadLatestAt, page.matchRanks);
         totalCount = emails.length;
         loaded = { type: 'pageLoaded', cursor: page.nextCursor, offset: 0, hasMore: page.nextCursor !== null };
+      } else if (activeInboxFilter) {
+        // Request limit + 1 so `hasMore` is exact without running a separate COUNT(*)
+        // over tag-filtered or category-filtered inbox threads.
+        const raw = await api.getEmails(
+          accountId,
+          limit + 1,
+          0,
+          mailbox,
+          unreadOnly,
+          listSort,
+          activeInboxFilter.category,
+          activeInboxFilter.tagFilter,
+        );
+        const hasMore = raw.length > limit;
+        emails = hasMore ? raw.slice(0, limit) : raw;
+        totalCount = -1;
+        loaded = {
+          type: 'pageLoaded',
+          cursor: null,
+          offset: emails.length,
+          hasMore,
+        };
       } else {
         [emails, totalCount] = await Promise.all([
           api.getEmails(accountId, limit, 0, mailbox, unreadOnly, listSort),
@@ -969,11 +1032,16 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     }
   },
 
-  loadMoreEmails: async (accountId, _filter, _selectedCategories, mailbox) => {
-    const { paging, totalCount, currentFetchId, searchQuery, unreadOnly, listSort } = get();
+  loadMoreEmails: async (accountId, _filter, _selectedCategories, mailbox, inboxFilter) => {
+    const { paging, totalCount, currentFetchId, searchQuery, unreadOnly, listSort, navigationMode } = get();
     if (paging.status !== 'idle') return;
+    const view = mailbox ?? 'inbox';
     const source = planListSource(searchQuery);
     if (source.kind === 'query' && paging.cursor === null) return;
+    // `navigateToEmail` loaded an unfiltered list with offset = emails.length;
+    // subsequent pages must continue from that same unfiltered set.
+    const activeInboxFilter =
+      source.kind === 'mailbox' && !navigationMode ? activeInboxFilterFor(inboxFilter, view) : null;
 
     const dispatch = (action: ListPagingAction) =>
       set((state) => ({ paging: listPagingReducer(state.paging, action) }));
@@ -982,18 +1050,24 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     try {
       let moreEmails: Email[];
       let nextCursor: ListPaging['cursor'] = null;
+      let filteredHasMore: boolean | null = null;
       if (source.kind === 'query') {
-        const page = await api.listThreads(
-          accountId,
-          source.query,
-          mailbox ?? 'inbox',
-          unreadOnly,
-          paging.cursor,
-          PAGE_SIZE,
-          false,
-        );
+        const page = await api.listThreads(accountId, source.query, view, unreadOnly, paging.cursor, PAGE_SIZE, false);
         moreEmails = withThreadActivity(page.emails, page.threadLatestAt, page.matchRanks);
         nextCursor = page.nextCursor;
+      } else if (activeInboxFilter) {
+        const raw = await api.getEmails(
+          accountId,
+          PAGE_SIZE + 1,
+          paging.offset,
+          mailbox,
+          unreadOnly,
+          listSort,
+          activeInboxFilter.category,
+          activeInboxFilter.tagFilter,
+        );
+        filteredHasMore = raw.length > PAGE_SIZE;
+        moreEmails = filteredHasMore ? raw.slice(0, PAGE_SIZE) : raw;
       } else {
         moreEmails = await api.getEmails(accountId, PAGE_SIZE, paging.offset, mailbox, unreadOnly, listSort);
       }
@@ -1027,7 +1101,10 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
                 type: 'pageLoaded',
                 cursor: null,
                 offset,
-                hasMore: computeHasMoreAfterPage(offset, moreEmails.length, totalCount),
+                hasMore:
+                  filteredHasMore !== null
+                    ? filteredHasMore
+                    : computeHasMoreAfterPage(offset, moreEmails.length, totalCount),
               }),
             };
       });
@@ -1074,6 +1151,8 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
 
   sentRefreshTick: 0,
   bumpSentRefresh: () => set((state) => ({ sentRefreshTick: state.sentRefreshTick + 1 })),
+  filterStatsRevision: 0,
+  bumpFilterStats: () => set((state) => ({ filterStatsRevision: state.filterStatsRevision + 1 })),
 
   refreshThread: async (accountId, threadId) => {
     try {
@@ -1117,6 +1196,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
       focusEmailId: emailId,
       navigationMode: true,
       navigationInFlight: true,
+      lastInboxFilter: null,
       // The message is placed by its date in the newest-first list.
       listSort: DEFAULT_LIST_SORT,
     });
@@ -1201,6 +1281,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
             ? { ...t, threadEmails: t.threadEmails.map((e) => (e.id === emailId ? { ...e, isRead: true } : e)) }
             : t,
         ),
+        threadActionTick: state.threadActionTick + 1,
       }));
     } catch (error) {
       console.error('Failed to mark as read:', error);
@@ -1253,9 +1334,15 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
       failed = emailIds;
       detail = errorText(error);
     }
-    if (failed.length === 0) return;
+    if (failed.length < emailIds.length) {
+      get().bumpFilterStats();
+    }
+    if (failed.length === 0) {
+      set((state) => ({ threadActionTick: state.threadActionTick + 1 }));
+      return;
+    }
     const back = new Set(failed);
-    set((current) => restoreEmails(current, before, back));
+    set((current) => ({ ...restoreEmails(current, before, back), threadActionTick: current.threadActionTick + 1 }));
     const message = i18n.t('inbox:bulk.moveFailed', { count: back.size, detail });
     useLogStore.getState().addLog('error', 'sync', message);
     useToastStore.getState().addToast({ message });
@@ -1429,6 +1516,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
           : {},
       );
       get().bumpSentRefresh();
+      get().bumpFilterStats();
     };
     setPending(true);
     const windowMs = undoWindowMs();
@@ -1447,6 +1535,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
     // The email left its current mailbox — drop it from every visible slice;
     // the target folder view picks it up on its next fetch.
     set((state) => removeEmailFromSlices(state, emailId));
+    get().bumpFilterStats();
   },
 
   updateEmail: (updated) => {
@@ -1500,6 +1589,7 @@ export const useEmailStore = create<EmailStore>((set, get) => ({
       activeTabId: null,
       pendingChatDraft: null,
       sentRefreshTick: 0,
+      filterStatsRevision: 0,
       listScope: 'inbox',
       snoozes: new Map<string, ThreadSnooze>(),
     });
@@ -1620,9 +1710,18 @@ async function commitThreadAction(
     failed = keys;
     detail = errorText(error);
   }
-  if (failed.size === 0) return failed;
+  if (failed.size < threads.length && (action === 'delete' || action === 'notSpam' || action === 'moveToInbox')) {
+    useEmailStore.getState().bumpFilterStats();
+  }
+  if (failed.size === 0) {
+    useEmailStore.setState((state) => ({ threadActionTick: state.threadActionTick + 1 }));
+    return failed;
+  }
 
-  useEmailStore.setState((current) => restoreThreads(current, before, failed));
+  useEmailStore.setState((current) => ({
+    ...restoreThreads(current, before, failed),
+    threadActionTick: current.threadActionTick + 1,
+  }));
   const message = i18n.t(`inbox:threadActions.failed.${action}`, { count: failed.size, detail });
   useLogStore.getState().addLog('error', 'sync', message);
   useToastStore.getState().addToast({ message });

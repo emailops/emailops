@@ -68,7 +68,7 @@ function collectFrontendPrefKeys(kind: 'write' | 'read'): string[] {
 }
 
 describe('api.ts ↔ Rust: preference and security commands', () => {
-  itMatchesRustArguments(['preferences.rs', 'security.rs', 'data_location.rs', 'backup.rs']);
+  itMatchesRustArguments(['preferences.rs', 'security.rs', 'data_location.rs', 'backup.rs', 'system_integration.rs']);
 
   it('every setPref key called from the frontend is writable in commands/preferences.rs', () => {
     const rust = fs.readFileSync(path.join(REPO_ROOT, 'src-tauri/src/commands/preferences.rs'), 'utf8');
@@ -95,6 +95,12 @@ describe('api.ts ↔ Rust: preference and security commands', () => {
     expect(used.length).toBeGreaterThan(10);
     const rejected = used.filter((k) => !isAllowed(k));
     expect(rejected).toEqual([]);
+  });
+
+  it('SystemIntegration has the fields Rust sends', () => {
+    expect(rustStructFields('commands/system_integration.rs', 'SystemIntegration')).toEqual(
+      tsInterfaceFields('SystemIntegration', 'src/lib/api.ts'),
+    );
   });
 
   it.each(['DataLocationInfo', 'PickedDataFolder', 'DataMoveProgress'])('%s has the fields Rust sends', (name) => {

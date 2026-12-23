@@ -9,6 +9,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **EmailOps keeps running when you close the window** (macOS and Windows). New
+  mail, notifications and scheduled messages no longer stop with the window; the
+  first time, a notification says so. The Dock icon, or a new tray icon on
+  Windows, brings it back, and **Quit** still quits. A main password is asked
+  for again after closing. **Settings → System** turns it off.
+- **Open EmailOps when you sign in to your computer**, off by default, in
+  **Settings → System**.
+- **`mailto:` links open in EmailOps.** Links on websites and in other apps can
+  start a new message, with the link's recipients (Cc and Bcc included), subject
+  and text. **Settings → System → Use EmailOps for email links** asks the system
+  to send them here. Links inside an email now keep their Cc and Bcc too.
+- Opening EmailOps again on Windows or Linux while it is running brings its
+  window forward instead of doing nothing.
+- **⌘K opens places, not only mail search.** Type in the ⌘K palette and the
+  places your words name list above a **Search mail for "…"** row: sidebar
+  views, inbox category and virtual category tabs, accounts, the active
+  account's folders, smart filters, lenses and Settings tabs. Enter opens the
+  highlighted row, the arrow keys move it, and anything else (or search syntax
+  such as `from:`, quotes or `-word`) searches mail as before. Matching works
+  word by word, ignores accents, accepts the English names in every language,
+  and leaves a lone kind word such as "settings" to the mail search. Accounts
+  show their colour, and every mail hit carries its account's colour band on
+  the left, in every account scope.
+- **Virtual inbox categories and secondary tag-filter chips.** Create custom
+  inbox tabs backed by OR-groups of tags (`priority`, `intent`, `topic`,
+  `company`, with company autocomplete that resolves domain stems) alongside
+  provider category tabs. Each virtual category offers **Hide matching threads
+  from Primary** (on by default) so matching threads leave **Primary** while
+  **All** still shows everything; ships with a default **Newsletters** tab,
+  adds a **Primary** tab on IMAP accounts, and lets you scope a tab to **All
+  accounts** or **Selected accounts** (with **Also show in All accounts** on by
+  default and a top banner listing the accounts it applies to). Every category
+  and virtual category tab shows a capped (`99+`) unread conversation badge. A
+  collapsible tag-filter chip bar below the tabs applies ad-hoc secondary
+  filters inside the active tab and lets you promote a selection with **Save as
+  tab**.
 - **Quoted thread history collapsed in conversations.** In multi-message threads,
   the quoted earlier correspondence included inside a reply is collapsed behind
   a compact `···` button by default, like Gmail. Click `···` to expand or fold
@@ -29,9 +65,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Indent in the editor.** The compose and reply toolbars have Increase and
   Decrease indent buttons (⌘] / ⌘[, Ctrl+] / Ctrl+[ elsewhere): a paragraph
   moves one step from the margin, and a list item nests under the one above.
+- **HTML signature editor and preview.** **Settings → Signatures** now lets you
+  switch between **Visual** and **HTML** source views, preview the cleaned
+  signature before saving, and see upfront notices for stripped tags, styles,
+  unsafe or relative URLs, unresolved `cid:` images, and remote images (blocked
+  in the preview by default with a per-session button to load them). **Add
+  image** inserts inline `<img>` markup with explicit dimensions at the cursor
+  in HTML mode.
 
 ### Fixed
 
+- **Inline images missing from Outlook mail.** A message whose only attachments
+  were the images inside its text showed empty boxes in their place, whatever
+  the remote content setting, and so did images over about 3 MB and those past
+  the first page of a long attachment list. New mail now arrives with them, and
+  mail already downloaded gets them back when you open it. In new mail those
+  images also appear as attachments, as they do for Gmail and IMAP (#423).
+- **Inline images that some mail programs write differently.** Images whose
+  reference is percent-encoded or in capitals now load on every provider, and
+  on Gmail also those sent with a generic file type. On IMAP this covers new
+  mail only (#423).
+- **The remote content setting did not reach the open email.** Turning
+  **Settings → Privacy → Allow remote content in emails** on or off, or revoking
+  a trusted sender there, now updates the email behind the dialog, its banner
+  included, without reopening it. **Trust sender** likewise shows the images of
+  every open email from that sender (#423).
+- **Pasted HTML signatures dropped hyperlinks on images.** Images in the shared
+  compose and signature editor are now inline nodes that keep surrounding links,
+  explicit dimensions, alternative text, inline styles, and side-by-side table
+  layout through paste, save, compose insertion, and plain-text fallback. You
+  can also edit or remove an image's link from the toolbar when the image is
+  selected.
+- **Creating a classification rule from an email in All accounts targeted the
+  wrong account.** Choosing **Create classification rule…** on an email while in
+  the unified view now selects that email's account in **Settings →
+  Classification**, and the inbox refreshes automatically when background
+  reclassification finishes so virtual categories and **Primary** stay current.
+- **A space after `before:` or `after:` made the search find nothing.** With
+  `before: 2024-07-23` the date was also searched as a word. It now works as
+  without the space, and so do `domain:` and `ext:`.
 - **Dark mode could show dark-grey text over a dark canvas on some newsletters.**
   Light emails without an explicit page background (or with dark buttons/badges
   that outnumbered white backgrounds, or `@media (prefers-color-scheme: dark)`
@@ -56,6 +128,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The connection check no longer contacts Cloudflare.** To know whether you
+  are online, the app sent an empty request to `1.1.1.1` every 15 seconds. It
+  now asks only your own mail servers, every three minutes, or every 15 seconds
+  while there is no connection.
+- **Bulk mark as read/unread and star apply locally immediately.** Selecting
+  many conversations and changing their read or star state now writes every
+  conversation locally first (updating unread counters and views right away)
+  before pushing the changes to Gmail or Outlook with bounded concurrency
+  (and serially on IMAP).
 - **A Lens row opens its email beside the table.** Clicking a row's subject
   shows the email in the same reading pane as the inbox, attachments
   included, instead of a preview drawer. **Open in the inbox** moves it to the

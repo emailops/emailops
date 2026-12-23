@@ -3,6 +3,8 @@
   "tabs": {
     "appearance": "外观",
     "appearanceDesc": "主题、语言、收件箱布局和侧边栏密度",
+    "system": "系统",
+    "systemDesc": "后台运行、登录启动和邮件链接",
     "signatures": "签名",
     "signaturesDesc": "按账户设置邮件签名",
     "notifications": "通知",
@@ -801,6 +803,8 @@
     "title": "签名",
     "help": "添加到你从各账户撰写的邮件中。你仍然可以在任何一封邮件里修改或删除它。",
     "account": "账户",
+    "accountUnsavedOption": "{{email}}（未保存）",
+    "unsavedOtherAccounts": "以下账户有未保存的签名更改：",
     "editorPlaceholder": "你的姓名、职务、电话…",
     "useForNew": "插入到新邮件",
     "useForReplies": "插入到回复和转发",
@@ -811,7 +815,33 @@
     "save": "保存签名",
     "saving": "正在保存…",
     "saved": "签名已保存",
+    "savedCleaned": "签名已保存（已移除不支持的 HTML）。",
     "discard": "放弃更改",
+    "modeLabel": "签名编辑器模式",
+    "modeVisual": "可视化",
+    "modeHtml": "HTML",
+    "htmlSourceLabel": "签名 HTML 源码",
+    "htmlSourcePlaceholder": "粘贴或编辑 HTML 签名代码…",
+    "htmlHelp": "支持表格、行内样式、图片链接和内嵌图片。脚本、样式块和不安全的属性会在保存时自动移除。",
+    "previewTitle": "预览",
+    "previewFrameTitle": "签名预览",
+    "previewEmpty": "暂无可预览的内容。",
+    "inspectFailed": "暂时无法检查该 HTML 签名。",
+    "remoteImagesNotice": "检测到 {{count}} 张远程图片。预览默认阻止加载，因为远程图片可能暴露收件人打开邮件的时间。请使用「添加图片」直接内嵌徽标。",
+    "loadRemotePreview": "在预览中加载远程图片",
+    "hideRemotePreview": "隐藏远程图片",
+    "warnings": {
+      "oversized": "签名过大（{{kb}} KB，最大 {{maxKb}} KB）。请减小体积后再保存。",
+      "emptiedBySanitizer": "输入的全部 HTML 均不受支持，保存时将被移除，签名会变为空。",
+      "strippedSummary": "保存时将移除部分不支持的 HTML（预览已显示清理后的效果）。",
+      "strippedDetails": "详情",
+      "strippedTags": "标签：{{items}}",
+      "strippedAttributes": "属性：{{items}}",
+      "strippedStyles": "样式：{{items}}",
+      "strippedUrls": "不安全或相对 URL（{{items}}）：请使用完整的 https://、http://、mailto: 或 tel: 链接，或通过「添加图片」内嵌图片。",
+      "unresolvedCidImages": "此签名引用了 cid: 图片，但已保存的签名不会附带这些资源。请使用「添加图片」直接内嵌徽标。",
+      "composerNormalized": "部分容器样式或表格区块属性在可视化编辑或插入邮件时会被简化；预览显示的是最终效果。"
+    },
     "importGmail": "从 Gmail 导入",
     "importing": "正在导入…",
     "imported": "Gmail 的签名已放入编辑器。保存后即可在此使用。",
@@ -825,6 +855,10 @@
       "unsupportedType": "请使用 PNG、JPEG、GIF 或 WebP 图片（不支持 SVG 及其他文件）。",
       "fileTooLarge": "该文件过大，无法使用（最大 10 MB）。",
       "tooLarge": "该图片缩放后仍超过 200 KB。请换用更小或更简单的图片。",
+      "tooLargeBytes": "内嵌图片过大（{{kb}} KB，最大 {{maxKb}} KB）。请换用更小的图片或通过「添加图片」插入。",
+      "tooWide": "内嵌图片过宽（{{width}} px，最大 {{maxWidth}} px）。请换用更窄的图片或通过「添加图片」插入。",
+      "unsupportedMime": "签名包含不支持的内嵌图片类型（{{mime}}）。请使用 PNG、JPEG、GIF 或 WebP。",
+      "badEncoding": "签名包含无效的 base64 内嵌图片。",
       "unreadable": "无法读取该图片。"
     }
   },
@@ -854,5 +888,15 @@
     "website": "官网",
     "sourceCode": "GitHub 上的源代码",
     "sponsor": "赞助这个项目 ♥"
+  },
+  "system": {
+    "keepRunning": "关闭窗口后继续运行",
+    "keepRunningHelp": "新邮件、通知和定时发送会继续工作。要退出，请使用 macOS 的应用菜单或 Windows 的托盘图标。如果设置了主密码，EmailOps 会再次要求输入。",
+    "openAtLogin": "登录电脑时打开 EmailOps",
+    "openAtLoginHelp": "如果可以在后台运行，则在后台启动。",
+    "emailLinks": "邮件链接",
+    "emailLinksHelp": "在 EmailOps 中打开网页和其他应用的 mailto: 链接。",
+    "emailLinksOn": "EmailOps 会打开你的邮件链接。",
+    "emailLinksButton": "用 EmailOps 打开邮件链接"
   }
 }

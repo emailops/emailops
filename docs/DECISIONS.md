@@ -5618,3 +5618,159 @@ only runs when the earlier messages are already visible in the same thread view.
   iframe.
 - *Splitting the quoted block into a second iframe*: breaks `<style>` scoping, doubles iframe
   overhead, and splits in-thread `Cmd+F` search highlighting across frames.
+
+## 2026-12-19 — Inbox virtual categories (split-inbox tabs) + collapsible secondary tag-chip filter
+
+**Decision:** Enhance the Inbox category strip with two complementary mechanisms backed by SQL
+thread-level filtering (`Database::get_emails_filtered`): (1) **Virtual categories** — user-defined
+OR-groups of classified tags (`priority`, `intent`, `topic`, `company`) rendered as top-level tabs
+alongside provider categories, with a per-tab **"Hide from Primary"** option (default ON) that
+splits matching threads out of `Primary` while `All` still shows everything; ships pre-populated
+with `Newsletters` (`intent=newsletter`, hidden from Primary) and synthesizes a `Primary` tab for
+IMAP accounts whenever virtual categories are enabled so IMAP gets split-inbox tabs too; each
+virtual category can target **All accounts** (`accountIds: []`) or one/more specific accounts —
+account-scoped virtual categories appear only inside their selected accounts unless
+`showInAllAccounts` is enabled (default ON), in which case they also appear in the unified
+**All accounts** view with a top banner naming the accounts they apply to, SQL-scoping their tab
+and `hideFromPrimary` exclusions (`accountIds` / `scopedExcludes`) strictly to those accounts; and
+(2) a **collapsible tag-filter chip bar** below the tabs for ad-hoc secondary filtering inside the
+active tab (`OR` within the same tag type, `AND` across tag types and with the active tab), with a
+one-click "Save as tab" promotion path. The default active tab remains **All** (migrated once from
+legacy `inbox_categories` when `inbox_active_tab` is absent): users on the default **All** view,
+multi-category selections, or IMAP stay on **All** with no mail hidden on upgrade, while users who
+previously picked only **Primary** stay on **Primary** with `intent=newsletter` split into the
+adjacent **Newsletters** tab (which can be toggled off or set view-only in one click). Sidebar
+Smart Filters remain untouched as global search across Inbox, Archive, Sent, and folders. Virtual
+categories are persisted via validated backend commands in `user_preferences` (`virtual_categories`)
+without a schema migration.
+**Context:** Inbox noise (such as newsletters landing in Primary) could not be separated without
+clicking sidebar filters that hijacked the search box, disabled category tabs, pulled in Archive/Sent,
+and only supported `AND`. Pushing category and tag predicates into SQL (driving `include_groups`
+from `idx_email_tags_type_value` via a `UNION` CTE with `COLLATE NOCASE` — matching `list_threads`
+and `exclude_tags` so virtual tabs and Primary exclusions always agree on mixed-case tags — and
+requesting `limit + 1` to avoid a separate `COUNT(*)`) keeps pagination accurate without adding a
+schema migration.
+**Rejected:** Tag-chip bar only (does not calm Primary by default without manual clicks); virtual
+categories only (lacks quick ad-hoc slicing inside a category); switching the default tab from All
+to Primary on upgrade (silently hides other categories and newsletters for existing users); removing
+tag groups from the sidebar Smart Filters (sidebar filters still serve cross-mailbox search including
+Archive/Sent); client-side tag filtering over loaded pages (rare tags would appear empty until
+scrolling through hundreds of messages).
+
+## 2026-12-20 — cmd+k is one box for places and mail search
+
+**Decision:** The cmd+k palette lists the places the query names (sidebar views, inbox
+category tabs, provider and virtual, accounts, custom folders of the active account, smart
+filters, lenses, Settings tabs) above a
+*Search mail for "…"* row and the mail hits. Enter runs the highlighted row: a place when
+every query word starts a word of its label or English name, the mail search otherwise; the
+kind shown beside a place ("Settings", "Account") or a top-level domain ("com") does not
+count as naming it.
+Places are ranked locally on every key press (`src/lib/commandPalette.ts`), offer only what
+the sidebar and Settings show, and give way to search syntax (`:`, quotes, `-word`,
+parentheses).
+**Context:** Asked for a launcher-style cmd+k with fast autocomplete, like Hyperbox's
+command palette, without losing the existing mail search.
+**Rejected:**
+- *Prefix modes* (`>` for commands, `@` accounts, `#` tags): predictable, but you have to
+  learn the prefixes.
+- *Tabs inside the palette* ("Go to" / "Search"): one more step on every use.
+- *Fuzzy subsequence matching*: scattered letters ("ana" in "Calendario") would take Enter
+  away from the mail search.
+
+## 2026-12-22 — The connectivity probe contacts only the user's own mail servers
+
+**Decision:** The probe no longer contacts `https://1.1.1.1/`. It checks the servers of the
+enabled accounts: an empty HTTPS request to the Gmail or Graph API, and, only when no API
+answered, a TCP connection with no payload to the stored IMAP hosts. It runs every 3 minutes
+while online, every 15 seconds after a failure, and early when the browser reports a link
+change. Two consecutive failures mean offline. A refused connection counts as an
+answer. A mail bridge on the same computer is not asked, and with no server to ask the
+app counts as online. This replaces the first half of the 2026-11-03 decision.
+**Context:** A request to a third party every 15 seconds contradicts Privacy First, and no
+released version told the user about it. The interval is 3 minutes because an IMAP server can
+take repeated connections that never log in for a scan and ban the address (fail2ban's usual
+limit is 5 in 10 minutes). Three costs are accepted. An outage the system does not report, such
+as a router that loses its line, can take a little over 3 minutes to show; until then syncs
+fail instead of being skipped. And when every mail server of the user is unreachable without
+refusing (a server behind a VPN that is off), the app says it is offline although the internet
+works, which pauses calendar feeds and the update check too. Last, with IMAP accounts only, a captive
+portal that refuses connections reads as online, and a link that keeps dropping can go over the
+connection limit above, because each change asks for a check (at most one every 15 seconds).
+**Rejected:**
+- *Keeping `1.1.1.1` as a fallback*: it is still a third party, now only at the worst moment.
+- *Checking the mail servers every 15 seconds*: 40 connections in 10 minutes risk an IMAP ban.
+- *Using getemailops.com*: it would turn a daily request into a constant one and log the IP.
+
+## 2026-12-22 — Closing the window keeps EmailOps running on macOS and Windows
+
+**Decision:** Closing the window hides EmailOps instead of quitting it, on by default once
+onboarding is finished, with one notification the first time and a switch in Settings → System.
+Hiding locks the app again when a main password is set, as quitting did, once open drafts
+and messages being sent are safe (a minute at most, with the mailbox covered); Quit always works while locked, even
+if research is running. macOS hides the
+application (Dock icon, ⌘Tab); Windows gets a tray icon. Linux keeps quitting on close.
+Starting at sign-in is offered, never turned on by EmailOps; the login entry itself is the
+state (LaunchAgent, `Run` key, autostart entry). EmailOps asks to be the `mailto:` handler
+only when the user presses the button.
+**Context:** Sync, new-mail notifications, snoozes and scheduled messages stopped with the
+window, which makes a mail client easy to forget.
+**Rejected:**
+- *Off by default*: few people would find the switch, and scheduled messages would keep
+  failing to go out on time without anyone knowing why.
+- *A tray icon on Linux*: it needs libappindicator at run time and GNOME shows no tray, so a
+  hidden EmailOps could have no visible way to quit.
+- *`tauri-plugin-single-instance`, `-autostart` and `-deep-link`*: three dependencies for a
+  request file in the data folder and one login entry per system.
+- *Writing `Software\Classes\mailto` on Windows*, as the Tauri bundler does: it takes over a
+  key every mail app shares, and removing it on uninstall would break the others. EmailOps
+  registers its own class and lets the user choose it in Windows Settings.
+
+## 2026-12-21 — HTML signatures: inline linked images, source editor, and backend inspection (#405, #406)
+
+**Decision:** Keep the single `account_signatures.html` model (no DB migration) and extend the
+shared Tiptap schema and outgoing sanitizer so HTML signatures round-trip between Visual mode,
+HTML source mode, and composers:
+- **Inline linked images (`composeEditorExtensions.ts`, `RichTextEditor.tsx`, `composeHtml.ts`):**
+  switch `Image` to `inline: true` with `HTMLAttributes: {}` and verbatim `width`, `height`,
+  `style`, `border`, `align` so `Link` marks survive around `<img>` (`<a href="..."><img ...></a>`)
+  and multiple icons sit side by side; preserve `style` on `Link`, `horizontalRule`, `codeBlock`,
+  and inline formatting marks (`bold`, `italic`, `underline`, `strike`, `sub`, `sup`, `small`),
+  plus `dir` on block/table/cell nodes and `width`/`size`/`color`/`align` on `horizontalRule`;
+  strip conflicting style properties from inline marks in `setStyleProperty` so toolbar colour,
+  font, and size pickers always override styled `<strong>`/`<em>`; handle `NodeSelection` on
+  `image` in the link popover without `extendMarkRange` (normalizing bare emails to `mailto:`,
+  `host:port`, and `tel:`, with inline validation errors); keep `isLocalInline` raster-only
+  (excluding SVG) with filtered live `NodeView` styles; serialize editor HTML and tables over an
+  inert document (`createHTMLDocument('')`) so WebKit never triggers remote image fetches; walk
+  anchor children in `htmlToPlainText` while keeping leading/trailing spaces so linked images keep
+  their alt text and URL.
+- **Backend inspection (`html_sanitizer.rs`, `signatures.rs`, `inspect_signature_html`):** add
+  safe signature CSS properties (`border-radius`, `min-width`, `min-height`, `max-height`,
+  `text-transform`, and `display` restricted to layout values `block | inline | inline-block |
+  table | table-row | table-cell`, excluding `display: none`), allow `tel:` links, enforce
+  `UrlRelative::Deny`, and expose a read-only `inspect_signature_html` command sharing the exact
+  sanitizer, 512 KB cap, embedded-image checks, stripped URL diagnostics, and unresolved `cid:`
+  detection of `save_signature`.
+- **Settings → Signatures (`SignaturesSettings.tsx`, `signaturePreview.ts`):** add a Visual / HTML
+  mode toggle with a sandboxed `EmailHtmlFrame` preview (following the app theme consistently with
+  the email reading pane) of the sanitized,
+  composer-normalized HTML (honoring height-only signature logos via preview-only inline sizing
+  without changing incoming mail CSS), before-vs-after composer-normalization detection, pre-save
+  diagnostics, remote images blocked by default (defense in depth via
+  `neutralizeRemotePreviewImages` plus iframe CSP) with an explicit per-session preview toggle
+  reset on account switch or new remote URLs, and cursor-position `<img>` insertion in HTML mode.
+  Switching HTML → Visual awaits inspection (locking edits during the switch) and syncs both
+  `draft.html` and the Visual editor to `sanitizedHtml` so untrusted CSS/HTML never enters the
+  main WebView DOM.
+**Context:** Issues #405 (HTML source editor, preview, and feedback for signatures) and #406
+(pasting HTML signatures dropped hyperlinks from images).
+**Rejected:**
+- *An atomic non-editable raw-HTML signature block in composers:* breaks Visual ↔ HTML round-trip
+  and prevents per-message signature edits or clean Gmail draft parity.
+- *Duplicating the outgoing allowlist in TypeScript for preview diagnostics:* drifts from Rust
+  `ammonia` and embedded-image header validation.
+- *Allowing unconstrained `display` or `opacity` in `STYLE_PROPERTIES`:* applies to all outgoing
+  mail and would let `display: none` blocks from imported drafts or templates become invisible and
+  uneditable in the visual editor (while keeping standard sizing properties like `max-height` and
+  `font-size` for layout fidelity).

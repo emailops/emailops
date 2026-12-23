@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { DraftAttachmentInput, EmailAttachment } from '@/lib/api';
 import * as api from '@/lib/api';
 import { planIntake } from '@/lib/attachmentIntake';
+import { delayLock } from '@/lib/beforeLock';
 import { errorText } from '@/lib/errors';
 
 /** The bytes of `file` as base64, without the data-URL prefix. */
@@ -65,18 +66,20 @@ export function useDraftFiles(accountId: string, initial: DraftAttachmentInput[]
     );
     for (const index of plan.accepted) {
       const file = offered[index];
-      void store(file.name, file.size, async () => ({
-        filename: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        data: await readBase64(file),
-      }));
+      delayLock(
+        store(file.name, file.size, async () => ({
+          filename: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          data: await readBase64(file),
+        })),
+      );
     }
   };
 
   /** Store attachments already read, such as a forward's original files. */
   const addAttachments = (attachments: EmailAttachment[]) => {
     for (const attachment of attachments) {
-      void store(attachment.filename, attachment.data.length, async () => attachment);
+      delayLock(store(attachment.filename, attachment.data.length, async () => attachment));
     }
   };
 

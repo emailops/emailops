@@ -1,5 +1,5 @@
 {
-  "_doc": "Feature manifest for verify_all.py. Each feature lists how its tests are recognised per layer: `rust` = test-path prefixes (module::submodule; the longest matching prefix across features wins, as for `vitest`), `vitest` = file-path prefixes, `e2e` = sweep feature names or `Feature/step` regexes, `oracle` = tagboard_check kinds, `evals` = case-id regexes, `contract` = rust/vitest name regexes (vitest: matched against the file path; `src/lib/apiContract/<feature>.api.test.ts` holds each feature's api.ts ↔ Rust command contract) that count as contract tests instead of unit tests. `integration_names` = keywords looked up in an integration test's name, first feature in file order wins. `paths` = path prefixes of files that are neither a Rust module nor under `src/`, such as a feature's doc. Top-level `transversal.paths` = path prefixes every feature shares, listed with the reason, so that \"sin mapear\" only ever means a file nobody has placed yet. Unmatched tests land in `Transversal`.",
+  "_doc": "Feature manifest for verify_all.py. Each feature lists how its tests are recognised per layer: `rust` = test-path prefixes (module::submodule; the longest matching prefix across features wins, as for `vitest`), `vitest` = file-path prefixes, `e2e` = sweep feature names or `Feature/step` regexes, `oracle` = tagboard_check kinds, `evals` = case-id regexes, `contract` = rust/vitest name regexes (vitest: matched against the file path; `src/lib/apiContract/<feature>.api.test.ts` holds each feature's api.ts ↔ Rust command contract) that count as contract tests instead of unit tests. `integration_names` = keywords looked up in an integration test's name, first feature in file order wins; a full test name listed here (or in `transversal.integration_names`) wins over any keyword. `paths` = path prefixes of files that are neither a Rust module nor under `src/`, such as a feature's doc. Top-level `transversal.paths` = path prefixes every feature shares, listed with the reason, so that \"sin mapear\" only ever means a file nobody has placed yet. Unmatched tests land in `Transversal`.",
   "types": [
     "unit",
     "integration",
@@ -238,7 +238,8 @@
         "sync",
         "db::accounts",
         "commands::accounts",
-        "util::panic_guard"
+        "util::panic_guard",
+        "services::connectivity"
       ],
       "vitest": [
         "src/stores/accountStore",
@@ -251,7 +252,9 @@
         "src/stores/connectivityStore",
         "src/lib/apiContract/cuentas.api.test",
         "src/lib/providerNames",
-        "src/lib/onboarding"
+        "src/lib/onboarding",
+        "src/lib/feedback",
+        "src/components/shared/UnifiedScopeBar"
       ],
       "e2e": [
         "Cuentas"
@@ -261,11 +264,35 @@
         "account",
         "imap",
         "gmail",
-        "outlook",
+        "outlook_client",
+        "outlook_batch",
         "backfill",
         "watermark",
         "role_folders"
       ]
+    },
+    {
+      "id": "categorias-virtuales",
+      "name": "Categorías virtuales y filtros por etiqueta",
+      "rust": [
+        "services::virtual_categories",
+        "models::virtual_category"
+      ],
+      "vitest": [
+        "src/lib/inboxCategories",
+        "src/stores/virtualCategoryStore",
+        "src/hooks/useInboxActiveTab",
+        "src/hooks/useInboxTabUnreadCounts",
+        "src/components/Inbox/VirtualCategoriesModal",
+        "src/components/Inbox/InboxTagFilterBar",
+        "src/components/Inbox/Inbox.virtualCategories",
+        "src/components/Inbox/Inbox.emptyCategory",
+        "src/stores/emailStore.inboxFilter"
+      ],
+      "e2e": [
+        "Categorías virtuales"
+      ],
+      "integration_names": []
     },
     {
       "id": "inbox",
@@ -305,7 +332,13 @@
         "src/lib/viewNavigation",
         "src/components/shared/EmailPreviewById",
         "src/lib/apiContract/inbox.api.test",
-        "src/components/shared/ExternalLinkDialog"
+        "src/components/shared/ExternalLinkDialog",
+        "src/lib/emailQuoteCollapse",
+        "src/lib/emailScheme",
+        "src/lib/deleteForever",
+        "src/stores/deleteForeverStore",
+        "src/lib/listColumns",
+        "src/hooks/useEmails"
       ],
       "e2e": [
         "Inbox",
@@ -341,6 +374,7 @@
         "src/components/Inbox/InboxSearchBox",
         "src/lib/searchQuery",
         "src/components/Search",
+        "src/lib/commandPalette",
         "src/lib/apiContract/busqueda.api.test",
         "src/lib/filterQuery",
         "src/lib/listPaging",
@@ -409,7 +443,10 @@
         "draft",
         "reply",
         "send",
-        "sent_copy"
+        "sent_copy",
+        "hostile_draft_attachment_paths_reject_traversal_and_cross_account_theft",
+        "hostile_gmail_draft_drops_half_typed_recipient_over_wire",
+        "draft_attachments_reject_cross_account_and_windows_backslash_traversal"
       ]
     },
     {
@@ -498,7 +535,8 @@
         "src/lib/researchFilter",
         "src/lib/researchTime",
         "src/lib/apiContract/chat.api.test",
-        "src/components/Memory"
+        "src/components/Memory",
+        "src/lib/streamBatcher"
       ],
       "e2e": [
         "Chat",
@@ -515,7 +553,8 @@
       "integration_names": [
         "chat",
         "turn",
-        "planner"
+        "planner",
+        "every_default_read_chat_tool_is_isolated_to_active_account"
       ]
     },
     {
@@ -551,7 +590,8 @@
       "integration_names": [
         "ai_provider",
         "ai_work",
-        "openrouter"
+        "openrouter",
+        "openai_compatible"
       ]
     },
     {
@@ -635,7 +675,8 @@
         "src/lib/apiContract/calendario.api.test",
         "src/hooks/useCalendar",
         "src/components/RightDock",
-        "src/lib/rightDockLayout"
+        "src/lib/rightDockLayout",
+        "src/stores/calendarChangeStore"
       ],
       "e2e": [
         "Vistas/Calendar",
@@ -646,7 +687,8 @@
       ],
       "integration_names": [
         "calendar",
-        "invite"
+        "invite",
+        "hostile_ics"
       ]
     },
     {
@@ -662,7 +704,9 @@
         "services::attachment_suggestions",
         "services::attachment_safety",
         "commands::lenses",
-        "commands::attachments"
+        "commands::attachments",
+        "services::pdf_text",
+        "models::lens"
       ],
       "vitest": [
         "src/components/Lenses",
@@ -679,12 +723,15 @@
         "src/components/EmailView/EmailAttachments",
         "src/lib/mimeType",
         "src/lib/apiContract/lenses.api.test",
-        "src/lib/download"
+        "src/lib/download",
+        "src/lib/senderPattern",
+        "src/lib/attachmentTags"
       ],
       "e2e": [
         "Vistas/Tasks",
         "Vistas/Lenses",
-        "Adjuntos"
+        "Adjuntos",
+        "Lenses"
       ],
       "evals": [
         "lens",
@@ -695,6 +742,9 @@
         "lens",
         "attachment",
         "download"
+      ],
+      "paths": [
+        "src-tauri/examples/invoice_extract_eval.rs"
       ]
     },
     {
@@ -771,7 +821,8 @@
         "src/components/DataLocation",
         "src/components/LockGate",
         "src/components/LockScreen",
-        "src/lib/localeDates"
+        "src/lib/localeDates",
+        "src/types/i18next"
       ],
       "e2e": [
         "Ajustes"
@@ -792,13 +843,17 @@
       "vitest": [],
       "e2e": [],
       "integration_names": [
-        "cli"
+        "_cli_"
       ],
       "contract_note": "el envelope --json se comprueba en la capa contract"
     }
   ],
   "transversal": {
-    "_doc": "Path prefixes of files that belong to every feature: the app shell, the shared types, the single integration test file (its tests are attributed one by one through integration_names), the Tauri config, the frontend API module, the project logs, the user docs (checked by `make docs-check`, not here) and the verification tooling itself. A change here is reviewed through the feature it serves.",
+    "_doc": "Path prefixes of files that belong to every feature: the app shell, the shared types, the single integration test file (its tests are attributed one by one through integration_names), the Tauri config, the frontend API module, the project logs, the user docs (checked by `make docs-check`, not here), the build, release and developer tooling (its own tests run in the static layer), the architectural guards and the hostile-provider corpus (their tests are attributed by name, like the integration ones) and the verification tooling itself. A change here is reviewed through the feature it serves.",
+    "integration_names": [
+      "every_production_http_client_sets_timeouts_and_redirect_policy",
+      "every_email_prompt_builder_uses_prompt_guard"
+    ],
     "paths": [
       ".claude/skills/",
       "CHANGELOG.md",
@@ -808,14 +863,40 @@
       "docs/site/",
       "tests/e2e/TEST_PLAN.md",
       "src/lib/api.ts",
-      "scripts/generate_demo_db.py",
-      "scripts/test_generate_demo_db.py",
       "src-tauri/src/lib.rs",
       "src-tauri/tauri.conf.json",
-      "src-tauri/tests/integration.rs",
       "src/App.tsx",
       "src/types/index.ts",
-      "src/lib/apiContract/contract.ts"
+      "src/lib/apiContract/contract.ts",
+      ".claude/agents/",
+      ".github/",
+      ".gitignore",
+      "CLAUDE.md",
+      "src/CLAUDE.md",
+      "Makefile",
+      "README.md",
+      "ROADMAP.md",
+      "docs/RELEASE.md",
+      "docs/superpowers/",
+      "docs/verification/",
+      "homebrew/",
+      "i18next.config.js",
+      "lefthook.yml",
+      "package.json",
+      "package-lock.json",
+      "tsconfig.json",
+      "vite.config.ts",
+      "scripts/",
+      "src-tauri/Cargo.lock",
+      "src-tauri/Cargo.toml",
+      "src-tauri/src/models/error.rs",
+      "src-tauri/tests/",
+      "src/index.css",
+      "src/lib/apiContract/registry.api.test.ts",
+      "src/lib/errors",
+      "src/lib/tauriListenGuard.test.ts",
+      "src/releaseNotes/",
+      "src-tauri/src/services/ownership.rs"
     ]
   },
   "contract": {

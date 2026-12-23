@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { TagChips } from '@/components/common/TagChips';
 import type { MailboxView, ParsedSearchQuery, SenderSuggestion, ThreadPage } from '@/lib/api';
 import * as api from '@/lib/api';
-import { accountColorClass } from '@/lib/colors';
+import { accountColorClass, accountColorSwatchClass } from '@/lib/colors';
+import { type PaletteItem, type PaletteRow, type PaletteTarget, rankPalette } from '@/lib/commandPalette';
 import { errorText } from '@/lib/errors';
 import { formatDate as formatDateIntl, formatTime as formatTimeIntl } from '@/lib/intl';
 import { selectEffectiveAccountId, useAccountStore } from '@/stores/accountStore';
@@ -38,6 +39,9 @@ interface SearchBarProps {
   accountId: string | null;
   /** The view the panel opened over: its preview lists what that view lists. */
   view: MailboxView;
+  /** Places the palette can open (`buildPaletteItems`), ranked as you type. */
+  paletteItems: PaletteItem[];
+  onNavigate: (target: PaletteTarget) => void;
   onSelectEmail: (email: Email) => void;
   onApplySearch: (query: string) => void;
   onClose: () => void;
@@ -46,7 +50,15 @@ interface SearchBarProps {
 /** How many rows the panel previews. Applying the search lists them all. */
 const PREVIEW_ROWS = 50;
 
-export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClose }: SearchBarProps) {
+export function SearchBar({
+  accountId,
+  view,
+  paletteItems,
+  onNavigate,
+  onSelectEmail,
+  onApplySearch,
+  onClose,
+}: SearchBarProps) {
   useOverlay();
   const { t, i18n } = useTranslation(['common', 'inbox']);
   const locale = i18n.language || 'en';
@@ -81,6 +93,14 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
     selectedIndex: number;
   } | null>(null);
   const autocompleteReqRef = useRef(0);
+
+  // Places the query names, ranked on every key press (no backend call), and
+  // the highlighted row Enter runs.
+  const paletteRows = useMemo(() => rankPalette(paletteItems, query), [paletteItems, query]);
+  const [highlight, setHighlight] = useState(0);
+  // The rows can shrink while the palette is open (folders refetched after a
+  // sync): clamp, so the row drawn highlighted is the one Enter runs.
+  const activeRow = Math.min(highlight, Math.max(paletteRows.length - 1, 0));
 
   // Focus input on mount
   useEffect(() => {
@@ -196,6 +216,7 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
   const handleInputChange = useCallback(
     (value: string) => {
       setQuery(value);
+      setHighlight(0);
 
       // Check for autocomplete trigger at cursor position
       const cursor = inputRef.current?.selectionStart ?? value.length;
@@ -203,6 +224,8 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
       if (trigger) {
         fetchSuggestions(trigger.field, trigger.prefix.trim(), trigger.tokenStart);
       } else {
+        // Drop any lookup still in flight: a late answer would cover the places.
+        autocompleteReqRef.current += 1;
         setAutocomplete(null);
       }
 
@@ -246,10 +269,49 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
     [autocomplete, query],
   );
 
+  /** List every match for the query in the mail list and close. */
+  const applySearch = useCallback(() => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    onApplySearch(trimmed);
+    onClose();
+  }, [query, onApplySearch, onClose]);
+
+  const runPaletteRow = useCallback(
+    (row: PaletteRow) => {
+      if (row.type === 'search') {
+        applySearch();
+        return;
+      }
+      onNavigate(row.item.target);
+      onClose();
+    },
+    [applySearch, onNavigate, onClose],
+  );
+
   /** Keyboard navigation for autocomplete dropdown */
   const handleInputKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (!autocomplete) return;
+      if (!autocomplete) {
+        // Enter and the arrows pick an IME candidate while composing (zh).
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (paletteRows.length === 0) return;
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setHighlight((activeRow + 1) % paletteRows.length);
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setHighlight((activeRow - 1 + paletteRows.length) % paletteRows.length);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          runPaletteRow(paletteRows[activeRow]);
+        }
+        return;
+      }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         setAutocomplete((prev) =>
@@ -283,7 +345,7 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
         setAutocomplete(null);
       }
     },
-    [autocomplete, applySuggestion],
+    [autocomplete, applySuggestion, paletteRows, activeRow, runPaletteRow],
   );
 
   const handleSubmit = useCallback(
@@ -291,16 +353,9 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
       e.preventDefault();
       // If autocomplete dropdown is showing, Enter already got intercepted by onKeyDown.
       // If it wasn't (e.g., no suggestions), fall through to normal submit.
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current);
-        debounceRef.current = null;
-      }
-      const trimmed = query.trim();
-      if (!trimmed) return;
-      onApplySearch(trimmed);
-      onClose();
+      applySearch();
     },
-    [query, onApplySearch, onClose],
+    [applySearch],
   );
 
   const handleResultClick = useCallback(
@@ -315,7 +370,9 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] bg-black/50">
-      <div className="w-full max-w-2xl bg-white rounded-xl shadow-2xl overflow-hidden">
+      {/* Capped to the viewport: with many places listed, the mail results
+          shrink and scroll instead of running off the screen. */}
+      <div className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-white rounded-xl shadow-2xl overflow-hidden">
         {/* Search Input */}
         <form onSubmit={handleSubmit} className="relative">
           <div className="flex items-center px-4 border-b border-gray-200">
@@ -394,10 +451,49 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
           </div>
         )}
 
+        {/* Places the query names (views, accounts, folders…), then "search mail" */}
+        {!autocomplete && paletteRows.length > 0 && (
+          <ul className="border-b border-gray-200 py-1">
+            {paletteRows.map((row, idx) => (
+              <li key={row.type === 'search' ? 'search' : row.item.id}>
+                <button
+                  type="button"
+                  data-testid="palette-row"
+                  onMouseDown={(e) => e.preventDefault() /* keep input focused */}
+                  onClick={() => runPaletteRow(row)}
+                  onMouseEnter={() => setHighlight(idx)}
+                  className={`w-full text-left px-4 py-2 flex items-center gap-3 text-sm ${
+                    idx === activeRow ? 'bg-primary-50' : 'hover:bg-gray-50'
+                  }`}
+                >
+                  {row.type === 'search' ? (
+                    <span className="flex-1 truncate text-gray-700">
+                      {t('inbox:palette.searchMail', { query: query.trim() })}
+                    </span>
+                  ) : (
+                    <>
+                      {row.item.color && (
+                        <span
+                          data-testid="palette-account-color"
+                          className={`w-2 h-2 rounded-full flex-shrink-0 ${accountColorSwatchClass(row.item.color)}`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="flex-1 truncate text-gray-900">{row.item.label}</span>
+                      <span className="flex-shrink-0 max-w-[50%] truncate text-xs text-gray-500">{row.item.hint}</span>
+                    </>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
         {/* Search Tips */}
         {!query && (
           <div className="p-4 bg-gray-50 border-b border-gray-200">
             <h4 className="text-xs font-semibold text-gray-500 uppercase mb-2">{t('inbox:searchTips.title')}</h4>
+            <p className="text-sm text-gray-600 mb-2">{t('inbox:searchTips.goToHint')}</p>
             <div className="grid grid-cols-2 gap-2 text-sm text-gray-600">
               <div>
                 <code className="text-primary-600">from:</code> {/* // i18n-ignore: literal query syntax */}{' '}
@@ -453,7 +549,7 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
         {results?.parsedQuery && <ParsedQueryDisplay query={results.parsedQuery} />}
 
         {/* Results */}
-        <div className="max-h-96 overflow-y-auto">
+        <div className="max-h-96 min-h-0 overflow-y-auto">
           {searchError && (
             <div className="p-4 border-b border-red-100 bg-red-50 text-sm text-red-700">
               Search failed: {searchError}
@@ -470,8 +566,14 @@ export function SearchBar({ accountId, view, onSelectEmail, onApplySearch, onClo
                   <li key={email.id}>
                     <button
                       onClick={() => handleResultClick(email)}
-                      className="w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors border-b border-gray-100"
+                      className="relative w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors border-b border-gray-100"
                     >
+                      {/* The account's colour on the left edge, like the mail list's band in All accounts, here in every scope. */}
+                      <span
+                        data-testid="account-bar"
+                        className={`absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r ${accountColorClass(accounts, email.accountId)}`}
+                        aria-hidden="true"
+                      />
                       <div className="flex items-center justify-between">
                         <span className="flex items-center gap-2 min-w-0">
                           <span className={`font-medium truncate ${email.isRead ? 'text-gray-700' : 'text-gray-900'}`}>

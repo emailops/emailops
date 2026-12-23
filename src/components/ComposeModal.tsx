@@ -24,6 +24,7 @@ import type {
   RecipientSuggestion,
 } from '@/lib/api';
 import * as api from '@/lib/api';
+import { delayLock, useBeforeLock } from '@/lib/beforeLock';
 import {
   type ComposeDraftState,
   canSend,
@@ -398,6 +399,11 @@ export function ComposeModal({
     const debounced = debouncedRef.current;
     return () => debounced.flushPending();
   }, []);
+  // Nor must the lock screen, after which nothing can be saved.
+  useBeforeLock(async () => {
+    debouncedRef.current.flushPending();
+    await autosaverRef.current?.flush();
+  });
 
   const handleMaximize = async () => {
     if (!onMaximize) return;
@@ -479,7 +485,7 @@ export function ComposeModal({
       if (scheduleAt) {
         // The queued copy owns the content now; the draft leaves Drafts.
         await outbox.schedule(message, scheduleAt, draftId);
-        if (staleDraft) api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
+        if (staleDraft) delayLock(api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {}));
         setSent(true);
         onClose();
         return;
@@ -504,15 +510,15 @@ export function ComposeModal({
           // Drop the auto-saved draft (local + provider copy) now that it's
           // sent, so it doesn't linger in Drafts or get re-pulled on the next sync.
           if (draftId) {
-            api.deleteDraft?.(draftId, fromAccountId).catch(() => {});
+            delayLock(api.deleteDraft?.(draftId, fromAccountId).catch(() => {}));
           } else if (staleDraft) {
-            api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
+            delayLock(api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {}));
           }
           setTimeout(onClose, 1200);
         },
       });
       if (outcome === 'queued') {
-        if (staleDraft) api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {});
+        if (staleDraft) delayLock(api.deleteDraft?.(staleDraft.id, staleDraft.accountId).catch(() => {}));
         setSent(true);
         onClose();
       }
@@ -523,7 +529,7 @@ export function ComposeModal({
     }
   };
 
-  const handleSend = () => void submit(null);
+  const handleSend = () => delayLock(submit(null));
   const handleSendKey = useComposerSendKey(handleSend, isSending || sent || isLoadingAttachments || isGeneratingDraft);
 
   // Recipients + subject are the minimum the backend needs to draft a new
@@ -932,7 +938,7 @@ export function ComposeModal({
               isSending ? t('compose:sending') : isLoadingAttachments ? t('compose:loadingFiles') : t('compose:send')
             }
             onSend={handleSend}
-            onSchedule={(at) => void submit(at)}
+            onSchedule={(at) => delayLock(submit(at))}
             disabled={isSending || sent || isLoadingAttachments || isGeneratingDraft || !readyToSend}
           />
         </div>

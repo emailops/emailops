@@ -1,7 +1,9 @@
 use tauri::{AppHandle, State};
 
 use crate::models::error::AppError;
-use crate::models::{Account, AccountColor, AccountSentCount, AccountSettings, AccountSignature, SignatureInput};
+use crate::models::{
+    Account, AccountColor, AccountSentCount, AccountSettings, AccountSignature, SignatureInput, SignatureInspection,
+};
 use crate::services;
 use crate::sync::imap::{ImapCredentials, SmtpSecurity};
 use crate::AppState;
@@ -326,8 +328,25 @@ pub async fn save_account_signature(
 ) -> Result<AccountSignature, AppError> {
     let saved =
         services::signatures::save_signature(&state.db, &account_id, signature, crate::services::clock::now_secs())?;
-    services::logger::log("success", "account", "Signature saved".to_string());
+    let remote_count = services::signatures::extract_remote_image_urls(&saved.html).len();
+    services::logger::log(
+        "success",
+        "account",
+        format!(
+            "Signature saved ({} bytes, {} remote images)",
+            saved.html.len(),
+            remote_count
+        ),
+    );
     Ok(saved)
+}
+
+/// Pure read-only inspection of candidate signature HTML before saving:
+/// sanitizes with the exact send allowlist, reports stripped markup/styles,
+/// remote image URLs, size cap, and embedded image issues.
+#[tauri::command]
+pub async fn inspect_signature_html(html: String) -> Result<SignatureInspection, AppError> {
+    crate::commands::run_blocking(move || Ok(services::signatures::inspect_signature_html(&html))).await
 }
 
 /// The signature the provider's own client uses for this account (Gmail

@@ -160,6 +160,67 @@ impl PushedFlag {
     }
 }
 
+/// Local-first phase of [`set_flag`]: writes the flag to SQLite (marking it
+/// pending when the provider owns write-back) and returns `true` when the
+/// caller should now push the change to `PushVia::Now(provider)`.
+///
+/// Split out so bulk thread actions can commit every thread's local change in
+/// milliseconds before issuing network calls to Gmail/Outlook/IMAP.
+pub(super) fn set_flag_local(
+    db: &Arc<Database>,
+    email_id: &str,
+    flag: PushedFlag,
+    on: bool,
+    via: &PushVia<'_>,
+) -> Result<bool> {
+    let email = load_email(db, email_id)?;
+    if flag.current(&email) == on {
+        // Opening a thread re-marks every message in it; skipping the no-op
+        // keeps that from firing one provider write per message per open. A
+        // push still owed for this row is retried by the sync, not from here.
+        return Ok(false);
+    }
+    // Locally-composed Sent rows have no counterpart at the provider yet.
+    if email.id.starts_with(LOCAL_SENT_ID_PREFIX) || matches!(via, PushVia::Never) {
+        flag.write_local(db, email_id, on)?;
+        return Ok(false);
+    }
+    let now = crate::services::clock::now_secs();
+    flag.write_pending(db, email_id, on, now)?;
+    Ok(matches!(via, PushVia::Now(_)))
+}
+
+/// Provider push phase of [`set_flag`]: sends a previously-written pending
+/// flag to `provider` and clears the pending marker on success or `NotFound`.
+/// Best-effort: network errors are logged and the row stays pending for the
+/// next sync to retry.
+pub(super) async fn push_flag_to_provider(
+    db: &Arc<Database>,
+    email_id: &str,
+    flag: PushedFlag,
+    on: bool,
+    provider: &dyn EmailProvider,
+) -> Result<()> {
+    match flag.push(provider, email_id, on).await {
+        // "No such message" settles it too: there is nothing to retry.
+        Ok(()) | Err(AppError::NotFound(_)) => flag.clear_pending(db, email_id)?,
+        Err(e) => {
+            // Best-effort by design: reading or starring mail must not
+            // depend on the network. The row stays pending and the next sync
+            // retries the push.
+            logger::log(
+                "error",
+                "sync",
+                format!(
+                    "Could not send the {} of a message to the provider (will retry on the next sync): {e}",
+                    flag.noun()
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Set one email's read state or star locally and, through `via`, at the
 /// provider. The local write always happens; a failed push leaves the row
 /// pending for the sync to retry.
@@ -170,45 +231,10 @@ pub(super) async fn set_flag(
     on: bool,
     via: PushVia<'_>,
 ) -> Result<()> {
-    let email = load_email(db, email_id)?;
-    if flag.current(&email) == on {
-        // Opening a thread re-marks every message in it; skipping the no-op
-        // keeps that from firing one provider write per message per open. A
-        // push still owed for this row is retried by the sync, not from here.
-        return Ok(());
-    }
-    // Locally-composed Sent rows have no counterpart at the provider yet.
-    let via = if email.id.starts_with(LOCAL_SENT_ID_PREFIX) {
-        PushVia::Never
-    } else {
-        via
-    };
-    let now = crate::services::clock::now_secs();
-    match via {
-        PushVia::Never => flag.write_local(db, email_id, on)?,
-        PushVia::NextSync => flag.write_pending(db, email_id, on, now)?,
-        PushVia::Now(provider) => {
-            // Marked pending *before* the push, in the same statement as the
-            // flag, so a crash or a concurrent sync never sees a local change
-            // the provider does not have yet without its marker.
-            flag.write_pending(db, email_id, on, now)?;
-            match flag.push(provider, &email.id, on).await {
-                // "No such message" settles it too: there is nothing to retry.
-                Ok(()) | Err(AppError::NotFound(_)) => flag.clear_pending(db, email_id)?,
-                Err(e) => {
-                    // Best-effort by design: reading or starring mail must not
-                    // depend on the network. The row stays pending and the
-                    // next sync retries the push.
-                    logger::log(
-                        "error",
-                        "sync",
-                        format!(
-                            "Could not send the {} of a message to the provider (will retry on the next sync): {e}",
-                            flag.noun()
-                        ),
-                    );
-                }
-            }
+    let should_push = set_flag_local(db, email_id, flag, on, &via)?;
+    if should_push {
+        if let PushVia::Now(provider) = via {
+            push_flag_to_provider(db, email_id, flag, on, provider).await?;
         }
     }
     Ok(())

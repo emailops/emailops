@@ -826,6 +826,12 @@ checks = [
   { tests = ['db::emails::list::tests::multi_word_search_ranks_whole_phrase_above_scattered_newer_matches', 'db::emails::list::tests::quoted_phrase_ranks_subject_matches_ahead_of_body_matches', 'db::emails::list::tests::ranked_cursor_walks_every_tier_without_skips_or_duplicates', 'db::emails::text_query::tests::single_word_and_boolean_or_stay_unranked'] },
 ]
 
+[feat-search-5]
+checks = [
+  { manual = 'The ranking (word starts, accents, English names, kind words and top-level domains staying with the mail search, Chinese word splitting), the places offered under the sidebar and Settings switches, the inbox category and virtual category tabs and the account colours are covered by src/lib/commandPalette.test.ts, src/components/Search/SearchBar.palette.test.tsx and src/components/Search/SearchBar.accountChip.test.tsx (vitest); the demo check is recorded in .claude/skills/verify-emailops/features/search.md.' },
+  { judge = "Press Cmd+K and type 'sen', then 'news', then 'set', then 'the' with All accounts selected. Does Sent list above a Search mail row and open on Enter, does the Newsletters virtual category open the inbox on that tab, does 'set' leave the Search mail row first, do account rows show their colour dot, and does each mail hit carry its account's colour band on the left?", evidence = ["file:src/lib/commandPalette.ts", "file:src/lib/commandPalette.test.ts", "file:src/components/Search/SearchBar.tsx", "file:src/components/Search/SearchBar.palette.test.tsx", "file:src/components/Search/SearchBar.accountChip.test.tsx"], visual = true },
+]
+
 [feat-junk-bulk-1]
 checks = [
   { app = true },
@@ -926,6 +932,18 @@ checks = [
   { manual = 'Showing during a search and lasting until quit are covered by src/components/Inbox/Inbox.unreadToggle.test.tsx and src/stores/emailStore.unreadOnly.test.ts (vitest); the demo phase does not relaunch the app or type in the list search box.', covers = ["and while you search.", "the choice lasts until you quit EmailOps."] },
 ]
 
+[feat-organize-virtual-categories]
+checks = [
+  { tests = ['services::virtual_categories::tests::fresh_database_returns_default_newsletters_virtual_category', 'services::virtual_categories::tests::get_inbox_tab_unread_counts_validates_inputs_and_returns_counts_per_tab', 'db::emails::crud::tests::inbox_tag_filter_supports_virtual_category_or_and_thread_level_matching', 'db::emails::crud::tests::inbox_tag_filter_excludes_hide_from_primary_tags_and_combines_secondary_chips', 'db::emails::crud::tests::inbox_tag_filter_account_ids_and_scoped_excludes_isolate_accounts_in_all_enabled', 'db::emails::crud::tests::inbox_tag_filter_unread_counts_respect_categories_virtual_tabs_scoping_snoozes_and_cap', 'db::tags::tests::autocomplete_tag_values_ranks_prefix_then_substring_and_respects_account_scope'], covers = ["Virtual categories add custom tabs alongside the inbox category strip, each matching conversations where any message carries at least one tag in its group (`priority`, `intent`, `topic` or `company`, with company autocomplete).", "Newsletters is included by default, and Hide matching threads from Primary splits matching conversations out of Primary while All still shows everything; IMAP accounts gain a Primary tab whenever a virtual category is enabled.", "Each virtual category can apply to All accounts or Selected accounts, and Also show in All accounts (on by default) keeps it visible in the unified view filtered strictly to those accounts with a banner above the list naming them.", "Every category and virtual category tab displays its unread conversation count, capped at `99+`."] },
+  { judge = "Open the Inbox and click '+' to manage Virtual categories. Is Newsletters pre-populated, does creating a virtual category support priority/intent/topic/company (with company autocomplete), Hide matching threads from Primary, and All accounts vs Selected accounts with Also show in All accounts checked by default, does viewing an account-scoped virtual tab in All accounts show the top banner naming its accounts, and does every category and virtual tab show its unread conversation count capped at 99+?", evidence = ["file:src/lib/inboxCategories.ts", "file:src/lib/inboxCategories.test.ts", "file:src/hooks/useInboxTabUnreadCounts.ts", "file:src/hooks/useInboxTabUnreadCounts.test.tsx", "file:src/components/Inbox/Inbox.tsx", "file:src/components/Inbox/Inbox.virtualCategories.test.tsx", "file:src/components/Inbox/VirtualCategoriesModal.tsx", "file:src/components/Inbox/VirtualCategoriesModal.test.tsx"], visual = true, covers = ["Virtual categories add custom tabs alongside the inbox category strip, each matching conversations where any message carries at least one tag in its group (`priority`, `intent`, `topic` or `company`, with company autocomplete).", "Newsletters is included by default, and Hide matching threads from Primary splits matching conversations out of Primary while All still shows everything; IMAP accounts gain a Primary tab whenever a virtual category is enabled.", "Each virtual category can apply to All accounts or Selected accounts, and Also show in All accounts (on by default) keeps it visible in the unified view filtered strictly to those accounts with a banner above the list naming them.", "Every category and virtual category tab displays its unread conversation count, capped at `99+`."] },
+]
+
+[feat-organize-tag-chips]
+checks = [
+  { tests = ['db::emails::crud::tests::inbox_tag_filter_excludes_hide_from_primary_tags_and_combines_secondary_chips'], covers = ["A collapsible tag-filter bar below the inbox tabs lets you check tag chips to narrow the active tab on the fly — matching any checked tag within the same tag type and requiring every active tag type together — and Save as tab turns the checked chips into a permanent virtual category."] },
+  { judge = "In the Inbox header, click the tag-filter funnel button to expand the chip bar below the category tabs. Do chips filter within the active tab (OR within a tag type, AND across tag types), and does clicking Save as tab open the Virtual categories modal pre-filled with the checked chips?", evidence = ["file:src/components/Inbox/InboxTagFilterBar.tsx", "file:src/components/Inbox/InboxTagFilterBar.test.tsx", "file:src/lib/inboxCategories.ts", "file:src/lib/inboxCategories.test.ts", "file:src/components/Inbox/VirtualCategoriesModal.tsx"], visual = true, covers = ["A collapsible tag-filter bar below the inbox tabs lets you check tag chips to narrow the active tab on the fly — matching any checked tag within the same tag type and requiring every active tag type together — and Save as tab turns the checked chips into a permanent virtual category."] },
+]
+
 [feat-snooze-1]
 checks = [
   { app = true },
@@ -950,7 +968,7 @@ checks = [
 checks = [
   { app = true },
   { tests = ['services::outbox::tests::undo_send_waits_one_of_the_offered_delays', 'services::outbox::tests::undo_wins_before_the_pass_and_loses_after_it_claimed_the_row', 'db::outbox::tests::cancel_returns_the_message_once_and_loses_to_a_claim'], covers = ["After you press Send, the message waits for a few seconds with an Undo notice; Undo takes it back and reopens it for editing."] },
-  { manual = 'Sending needs the app running (the dispatcher is a loop in the app); the demo cannot send, and the case does not compose mail on the shared demo DB. make verify (Envío/enviar y deshacer) drives Send + Undo end to end.', covers = ["EmailOps has to stay open until the message has gone."] },
+  { manual = 'Sending needs the app running (the dispatcher is a loop in the app); the demo cannot send, and the case does not compose mail on the shared demo DB. make verify (Envío/enviar y deshacer) drives Send + Undo end to end.', covers = ["EmailOps has to keep running until the message has gone."] },
 ]
 
 [feat-send-2]
@@ -993,6 +1011,12 @@ checks = [
   { app = true },
   { tests = ['services::outbox::tests::the_app_footer_follows_the_switch_at_delivery_time', 'sync::mime_builder::tests::without_footer_suppresses_the_footer'], covers = ["decides whether the messages you send end with that line"] },
   { manual = 'Turning the switch off changes only what is sent from then on; nothing rewrites a message already in Sent, and the demo cannot send to show it.', covers = ["messages already sent keep their footer"] },
+]
+
+[feat-signatures-5]
+checks = [
+  { tests = ['services::signatures::tests::inspect_reports_clean_linked_image_table_with_no_warnings', 'services::signatures::tests::inspect_collects_only_remote_img_srcs_and_not_anchor_hrefs', 'services::signatures::tests::inspect_warns_about_unresolved_cid_images_and_stripped_relative_img_src', 'services::emails::html_sanitizer::tests::diagnostics_report_stripped_tags_attributes_styles_and_unsafe_urls'], covers = ["upfront warnings for unsupported tags, styles, unsafe URLs, or unresolved cid: images"] },
+  { judge = "Check Settings -> Signatures and the compose editor schema. Can users switch between Visual and HTML views with a live Preview where remote images stay blocked until Load remote images in preview is clicked, and do linked inline images keep their own links, dimensions, and table layout?", evidence = ["file:src/components/Settings/SignaturesSettings.tsx", "file:src/components/Settings/SignaturesSettings.test.tsx", "file:src/lib/composeEditorExtensions.ts", "file:src/lib/composeEditorExtensions.test.ts"], covers = ["You can switch between Visual and HTML views to paste or edit signature markup directly, with a live Preview of the cleaned signature", "Images keep their own links, dimensions, and side-by-side table layout; remote images stay blocked in the preview until you click Load remote images in preview."] },
 ]
 
 [feat-interface-3]
@@ -1078,6 +1102,29 @@ checks = [
   { app = true },
   { tests = ['services::mail_notifications::tests::hidden_mode_reveals_only_the_account'], covers = ["or Hide content, which shows only the account"] },
   { tests = ['services::mail_notifications::tests::a_locked_app_hides_content_whatever_the_setting', 'services::mail_notifications::tests::a_new_unread_inbox_message_notifies_with_sender_and_subject'], covers = ["The message text is never shown, and while the app is locked with the main password neither are the sender and subject."] },
+]
+
+[feat-system-1]
+checks = [
+  { tests = ['services::background_mode::tests::stays_running_unless_turned_off_unsupported_or_not_set_up', 'services::background_mode::tests::a_hidden_window_never_interrupts_research_but_quitting_asks', 'services::background_mode::tests::the_notice_is_due_once'], covers = ["On macOS and Windows, closing the window leaves EmailOps running, so new mail, notifications and scheduled messages keep working; the first time, a notification says so.", "On Linux, closing the window quits EmailOps."] },
+  { manual = 'The Dock icon, the app menu and the Windows tray icon are native UI the docs check cannot drive.', covers = ["Click the Dock icon, or the tray icon on Windows, to bring the window back.", "To quit, use Quit in the app menu on macOS or Quit EmailOps in the tray icon's menu.", "Settings → System → Keep running when the window is closed turns this off."] },
+]
+
+[feat-system-2]
+checks = [
+  { tests = ['services::password::lock_state_tests::locking_the_session_asks_for_the_password_again', 'services::password::lock_state_tests::the_time_limit_does_not_lock_a_session_unlocked_in_between'], covers = ["If you set a main password, EmailOps asks for it again after you close the window."] },
+  { manual = 'The meeting reminder loop skips its pass while is_app_locked (services/sync_scheduler.rs); no test drives the loop.', covers = ["While it is locked, meeting reminders wait."] },
+]
+
+[feat-system-3]
+checks = [
+  { tests = ['util::autostart::tests::turning_the_entry_file_on_and_off_leaves_nothing_behind', 'util::autostart::tests::launch_agent_runs_the_app_hidden_at_login', 'services::background_mode::tests::starts_hidden_only_when_asked_and_able_to_stay_in_the_background'], covers = ["Open EmailOps when you sign in to your computer is off until you turn it on.", "EmailOps then starts in the background on macOS and Windows, and with its window on Linux."] },
+]
+
+[feat-system-4]
+checks = [
+  { tests = ['services::mailto_requests::tests::finds_the_link_among_the_launch_arguments', 'services::mailto_requests::tests::a_second_launch_reaches_the_first_once', 'util::default_mail_app::tests::windows_registration_never_touches_the_shared_mailto_class'] },
+  { manual = 'Changing the default mail app of the machine that runs the check is not acceptable. What a link fills in is src/hooks/useMailtoRequests.test.tsx and src/lib/emailFormatting.test.ts (vitest).' },
 ]
 
 # ── ai-features.md ────────────────────────────────────────────────────
@@ -1634,12 +1681,15 @@ checks = [
 [priv-there-no-1]
 checks = [
   { app = true },
-  { manual = '"The app talks to exactly these hosts" is a whole-program claim; confirm with the proxy / tcpdump audit the page itself suggests.' },
+  { tests = ['services::connectivity::planner_tests::each_provider_maps_to_the_server_its_sync_talks_to', 'services::connectivity::planner_tests::checks_are_rare_while_online_and_frequent_after_a_failure', 'services::connectivity::executor_tests::the_imap_host_receives_no_payload'], covers = ["an empty check every few minutes, more often while it fails, to see whether there is a connection"] },
+  { manual = '"The app talks only to these destinations" is a whole-program claim; confirm with the proxy / tcpdump audit the page itself suggests, and list every HTTP client in src-tauri/src (grep reqwest) against the table.' },
 ]
+fix = 'Every host the app contacts must be in this table: if a client was added or removed, update the rows in all four languages and the Network line of README.md.'
 
 [priv-there-no-2]
 checks = [
   { app = true },
+  { tests = ['services::chat::approval::tests::a_request_shows_the_tool_and_its_arguments_and_is_approved_by_the_user', 'services::mcp::tests::a_remote_host_needs_the_user_to_confirm_that_exact_host'], covers = ["An external tool runs only after you add its server, switch the tool on and allow the call"] },
 ]
 
 [priv-there-no-5]
@@ -1649,7 +1699,7 @@ checks = [
 ]
 [priv-there-no-3]
 checks = [
-  { tests = ['ai::openrouter::data_policy_tests::every_chat_request_denies_data_collection', 'ai::openrouter::data_policy_tests::every_embedding_request_carries_the_same_policy', 'ai::openrouter::data_policy_tests::a_data_policy_404_names_the_blocked_model'], covers = ["every request tells OpenRouter to use only providers that neither store nor train on what they receive", "a model that no such provider serves is refused with an error, never sent anyway"] },
+  { tests = ['ai::openrouter::data_policy_tests::every_chat_request_denies_data_collection', 'ai::openrouter::data_policy_tests::every_embedding_request_carries_the_same_policy', 'ai::openrouter::data_policy_tests::a_data_policy_404_names_the_blocked_model'], covers = ["every request tells it to use only providers that neither store nor train on what they receive", "a model that no such provider serves is refused with an error, never sent anyway"] },
   { tests = ['ai::openrouter::data_policy_tests::a_chat_request_asks_for_zero_retention_when_enabled', 'services::ai::provider_tests::zero_data_retention_defaults_off_and_round_trips'], covers = ["narrows that to providers that keep nothing at all after answering"] },
   { manual = 'OpenRouter is not configured on the demo instance, so the panel toggle is covered by OpenRouterPanel.test.tsx rather than a live run.', covers = ["**Zero data retention only**, in the same panel"] },
 ]

@@ -44,6 +44,8 @@ export function EmailBody({
   const handleMailtoLink = useCallback(
     (mailto: ParsedMailto) => {
       openComposeTab(accountId, mailto.to, mailto.subject, mailto.body ? plainTextToHtml(mailto.body) : '', {
+        ccAddresses: mailto.cc,
+        bccAddresses: mailto.bcc,
         insertSignature: true,
       });
     },

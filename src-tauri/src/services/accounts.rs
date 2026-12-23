@@ -1026,7 +1026,7 @@ pub struct ImapUpdateTarget<'a> {
     pub smtp_auth: bool,
 }
 
-fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
     if trimmed.eq_ignore_ascii_case("localhost") {
         return true;

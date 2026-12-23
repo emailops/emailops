@@ -177,6 +177,25 @@ les vues, avec un filtre intelligent et pendant une recherche. Une
 conversation que vous ouvrez reste dans la liste jusqu'à son rechargement, et le choix dure
 jusqu'à ce que vous quittiez EmailOps.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Catégories virtuelles** ajoute des onglets personnalisés à côté des catégories de la boîte de
+réception, chacun réunissant les conversations dont au moins un message porte une étiquette de
+son groupe (`priority`, `intent`, `topic` ou `company`, avec saisie semi-automatique des
+entreprises). **Newsletters** est incluse par défaut, et **Masquer les fils correspondants de
+Principal** retire les conversations correspondantes de **Principal** tandis que **Tous** affiche
+toujours tout ; les comptes IMAP disposent d'un onglet **Principal** dès qu'une catégorie
+virtuelle est active. Chaque catégorie virtuelle peut s'appliquer à **Tous les comptes** ou aux
+**Comptes sélectionnés**, et **Afficher aussi dans Tous les comptes** (activé par défaut) la
+garde visible dans la vue unifiée en filtrant uniquement ces comptes avec un bandeau au-dessus
+de la liste qui les nomme. Chaque onglet de catégorie ou de catégorie virtuelle affiche son
+nombre de conversations non lues, plafonné à `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+Une barre repliable d'étiquettes sous les onglets permet de cocher des étiquettes pour affiner
+l'onglet actif à la volée — en combinant les étiquettes d'un même type (OU) et les types entre
+eux (ET) — et **Enregistrer en onglet** transforme les étiquettes cochées en catégorie virtuelle
+permanente.
+
 ## Mettre en attente {#snooze}
 
 <!-- claim:feat-snooze-1 -->
@@ -203,7 +222,7 @@ tant qu'EmailOps est ouvert ; une conversation dont l'heure est passée pendant 
 Après un clic sur **Envoyer**, le message attend quelques secondes avec un avis **Annuler** ;
 Annuler le reprend et le rouvre pour modification. Le délai se règle dans **Paramètres →
 Apparence → Annuler l’envoi** : désactivé, 5, 10, 20 ou 30 secondes, 10 par défaut. EmailOps doit
-rester ouvert jusqu'à ce que le message soit parti.
+rester en marche jusqu'à ce que le message soit parti.
 
 <!-- claim:feat-send-2 -->
 La flèche à côté d'**Envoyer** ouvre **Programmer l’envoi** : demain matin, demain après-midi,
@@ -212,7 +231,7 @@ lundi matin, ou la date et l'heure de votre choix.
 <!-- claim:feat-send-3 -->
 Les messages en attente d'envoi sont listés sous **Programmés** dans la barre latérale, où vous
 pouvez **Envoyer maintenant**, **Modifier** ou **Supprimer** chacun d'eux. Un message programmé ne
-part que si EmailOps est ouvert ; un message dont l'heure est passée pendant que l'application
+part que si EmailOps est en marche ; un message dont l'heure est passée pendant que l'application
 était fermée est envoyé à sa prochaine ouverture. Un message qui n'a pas pu être envoyé y reste,
 marqué **Non envoyé**, avec **Réessayer** : EmailOps ne le renvoie jamais de lui-même.
 ## Signatures {#signatures}
@@ -241,6 +260,14 @@ coordonnées et laissent la signature signer.
 Sous la signature, **Ajouter « Envoyé avec EmailOps » à la fin des messages que j'envoie**
 décide si les messages que vous envoyez se terminent par cette ligne. Elle est activée par
 défaut et s'applique à tous les comptes ; les messages déjà envoyés gardent leur pied de message.
+
+<!-- claim:feat-signatures-5 -->
+Vous pouvez basculer entre les vues **Visuel** et **HTML** pour coller ou modifier le code de
+votre signature directement, avec un **Aperçu** en direct du résultat nettoyé et des avertissements
+préalables pour les balises, styles, URL non sécurisées ou images `cid:` non résolues. Les images
+conservent leurs propres liens, leurs dimensions et leur mise en page en tableau ; les images
+distantes restent bloquées dans l’aperçu jusqu’à ce que vous cliquiez sur **Charger les images
+distantes dans l’aperçu**.
 
 ## Filtres intelligents
 
@@ -462,6 +489,18 @@ mots proches les uns des autres, puis correspondances dispersées — avec les c
 plus récentes en premier dans chaque niveau. Les filtres, les recherches d'un seul mot et les
 requêtes avec `OR` restent classés par date.
 
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` sous Windows et Linux) ouvre aussi des emplacements. Pendant la saisie, ceux
+que vos mots nomment s'affichent au-dessus de la ligne **Rechercher « … » dans les e-mails** :
+les vues de la barre latérale, les onglets de catégorie et de catégorie virtuelle de la boîte
+de réception, les comptes, les dossiers du compte actif, les filtres intelligents, les filtres dynamiques
+et les onglets des Paramètres. Entrée ouvre la ligne en surbrillance et les flèches la déplacent ;
+tout le reste, et toute syntaxe de recherche, cherche dans les e-mails. Chaque mot doit
+commencer un mot du nom de l'emplacement, dans votre langue ou en anglais : un mot qui ne nomme
+qu'un type d'emplacement (« paramètres », « compte ») cherche donc toujours dans les e-mails.
+Les comptes affichent leur couleur, et chaque e-mail trouvé porte à gauche la couleur de son
+compte.
+
 ## Indésirables et courrier de masse {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -516,6 +555,31 @@ notification met EmailOps au premier plan ; cela n'ouvre pas le message.
 le compte) et **Seulement quand EmailOps n'est pas au premier plan** ; tout est activé par défaut,
 avec l'expéditeur et l'objet affichés. Le texte du message n'est jamais affiché et, tant que
 l'application est verrouillée par le mot de passe principal, l'expéditeur et l'objet non plus.
+
+## Arrière-plan, ouverture de session et liens e-mail {#background-sign-in-and-email-links}
+
+<!-- claim:feat-system-1 -->
+Sur macOS et Windows, fermer la fenêtre laisse EmailOps en marche : le nouveau courrier, les
+notifications et les envois programmés continuent ; la première fois, une notification le signale.
+Cliquez sur l'icône du Dock, ou sur celle de la zone de notification sous Windows, pour retrouver la
+fenêtre. Pour quitter, utilisez **Quitter** dans le menu de l'app sur macOS ou **Quitter EmailOps**
+dans le menu de l'icône de la zone de notification. **Paramètres → Système → Rester ouvert quand la
+fenêtre est fermée** désactive ce comportement. Sous Linux, fermer la fenêtre quitte EmailOps.
+
+<!-- claim:feat-system-2 -->
+Si vous avez un mot de passe principal, EmailOps le redemande après la fermeture de la fenêtre. Tant
+qu'il est verrouillé, les rappels de réunion attendent.
+
+<!-- claim:feat-system-3 -->
+**Ouvrir EmailOps à l’ouverture de session** est désactivé jusqu'à ce que vous l'activiez. EmailOps
+démarre alors en arrière-plan sur macOS et Windows, et avec sa fenêtre sous Linux.
+
+<!-- claim:feat-system-4 -->
+**Utiliser EmailOps pour les liens e-mail** fait que les liens `mailto:` des sites web et des autres
+apps ouvrent un nouveau message dans EmailOps, avec les destinataires, l'objet et le texte du lien.
+Rien n'est envoyé avant que vous cliquiez sur **Envoyer**. Sous Windows, le bouton ouvre les
+Paramètres de Windows, où vous choisissez EmailOps pour `mailto`. Sous Linux, il faut le paquet
+`.deb`.
 
 ## Contrôles de confidentialité et de sécurité {#privacy-and-security-controls}
 

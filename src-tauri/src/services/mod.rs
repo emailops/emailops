@@ -8,6 +8,7 @@ pub mod app_handle;
 pub mod attachment_safety;
 pub mod attachment_suggestions;
 pub mod attachments;
+pub mod background_mode;
 pub mod background_tasks;
 pub mod backup;
 pub mod calendar;
@@ -33,6 +34,7 @@ pub mod lenses;
 pub mod list;
 pub mod logger;
 pub mod mail_notifications;
+pub mod mailto_requests;
 pub mod mcp;
 pub mod memory;
 pub mod notifier;
@@ -65,3 +67,4 @@ pub mod unsubscribe;
 // Desktop-only: the release update checker. Meaningless for a served app.
 #[cfg(feature = "desktop")]
 pub mod updates;
+pub mod virtual_categories;

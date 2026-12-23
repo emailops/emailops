@@ -156,6 +156,23 @@ and folders, only the unread messages — in every view, with a smart filter on 
 search. A conversation you open stays in the list until the list reloads, and the
 choice lasts until you quit EmailOps.
 
+<!-- claim:feat-organize-virtual-categories -->
+**Virtual categories** add custom tabs alongside the inbox category strip, each matching
+conversations where any message carries at least one tag in its group (`priority`, `intent`,
+`topic` or `company`, with company autocomplete). **Newsletters** is included by default, and
+**Hide matching threads from Primary** splits matching conversations out of **Primary** while
+**All** still shows everything; IMAP accounts gain a **Primary** tab whenever a virtual
+category is enabled. Each virtual category can apply to **All accounts** or **Selected
+accounts**, and **Also show in All accounts** (on by default) keeps it visible in the unified
+view filtered strictly to those accounts with a banner above the list naming them. Every
+category and virtual category tab displays its unread conversation count, capped at `99+`.
+
+<!-- claim:feat-organize-tag-chips -->
+A collapsible tag-filter bar below the inbox tabs lets you check tag chips to narrow the active
+tab on the fly — matching any checked tag within the same tag type and requiring every active
+tag type together — and **Save as tab** turns the checked chips into a permanent virtual
+category.
+
 ## Snooze {#snooze}
 
 <!-- claim:feat-snooze-1 -->
@@ -178,7 +195,7 @@ closed comes back the next time you open it.
 <!-- claim:feat-send-1 -->
 After you press **Send**, the message waits for a few seconds with an **Undo** notice; Undo
 takes it back and reopens it for editing. The wait is set in **Settings → Appearance → Undo
-send**: off, 5, 10, 20 or 30 seconds, 10 by default. EmailOps has to stay open until the message
+send**: off, 5, 10, 20 or 30 seconds, 10 by default. EmailOps has to keep running until the message
 has gone.
 
 <!-- claim:feat-send-2 -->
@@ -187,7 +204,7 @@ morning, or a date and time you pick.
 
 <!-- claim:feat-send-3 -->
 Messages waiting to go out are listed under **Scheduled** in the sidebar, where you can **Send
-now**, **Edit** or **Delete** each one. A scheduled message only goes out while EmailOps is open;
+now**, **Edit** or **Delete** each one. A scheduled message only goes out while EmailOps is running;
 one whose time passed while the app was closed is sent the next time you open it. A message
 that could not be sent stays there marked **Not sent**, with **Retry**: EmailOps never resends
 on its own.
@@ -215,6 +232,13 @@ of message, AI drafts leave your name and contact details out and let the signat
 Below the signature, **Add "Sent with EmailOps" at the end of the messages I send** decides
 whether the messages you send end with that line. It is on by default and applies to every
 account; messages already sent keep their footer.
+
+<!-- claim:feat-signatures-5 -->
+You can switch between **Visual** and **HTML** views to paste or edit signature markup directly,
+with a live **Preview** of the cleaned signature and upfront warnings for unsupported tags,
+styles, unsafe URLs, or unresolved `cid:` images. Images keep their own links, dimensions, and
+side-by-side table layout; remote images stay blocked in the preview until you click **Load remote
+images in preview**.
 
 ## Smart filters
 
@@ -420,6 +444,15 @@ subject or sender, then words close together, then scattered matches — with ne
 conversations first inside each tier. Filters, single-word searches and `OR` queries stay in
 date order.
 
+<!-- claim:feat-search-5 -->
+`⌘K` (`Ctrl+K` on Windows and Linux) also opens places. As you type, the ones your words name
+list above a **Search mail for "…"** row: sidebar views, inbox category and virtual category
+tabs, accounts, the active account's folders, smart filters, lenses and Settings tabs. Enter
+opens the highlighted row and the arrow keys move it; anything else, and any search syntax,
+searches mail. Each word must start a word of the place's name, in your language or in
+English, so a word that only names a kind of place ("settings", "account") still searches
+mail. Accounts show their colour, and each mail hit carries its account's colour on the left.
+
 ## Junk and bulk mail {#junk-and-bulk-mail}
 
 <!-- claim:feat-junk-bulk-1 -->
@@ -469,6 +502,29 @@ content** (sender and subject, or **Hide content**, which shows only the account
 when EmailOps is not focused**; all are on by default, with sender and subject shown. The message
 text is never shown, and while the app is locked with the main password neither are the sender
 and subject.
+
+## Background, sign-in and email links {#background-sign-in-and-email-links}
+
+<!-- claim:feat-system-1 -->
+On macOS and Windows, closing the window leaves EmailOps running, so new mail, notifications and
+scheduled messages keep working; the first time, a notification says so. Click the Dock icon, or
+the tray icon on Windows, to bring the window back. To quit, use **Quit** in the app menu on macOS
+or **Quit EmailOps** in the tray icon's menu. **Settings → System → Keep running when the window is
+closed** turns this off. On Linux, closing the window quits EmailOps.
+
+<!-- claim:feat-system-2 -->
+If you set a main password, EmailOps asks for it again after you close the window. While it is
+locked, meeting reminders wait.
+
+<!-- claim:feat-system-3 -->
+**Open EmailOps when you sign in to your computer** is off until you turn it on. EmailOps then
+starts in the background on macOS and Windows, and with its window on Linux.
+
+<!-- claim:feat-system-4 -->
+**Use EmailOps for email links** makes `mailto:` links on websites and in other apps open a new
+message in EmailOps, with the recipients, subject and text the link carries. Nothing is sent until
+you press **Send**. On Windows the button opens Windows Settings, where you pick EmailOps for
+`mailto`. On Linux it needs the `.deb` package.
 
 ## Privacy and security controls {#privacy-and-security-controls}
 

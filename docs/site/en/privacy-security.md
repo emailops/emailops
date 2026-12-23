@@ -63,22 +63,27 @@ yourself.
 
 <!-- claim:priv-there-no-1 -->
 There is no account to create, no sign-up, and no backend operated by us — so there is
-nowhere for your mail to be uploaded to, and nothing to breach. The app talks to exactly
-these hosts, all of which you can name:
+nowhere for your mail to be uploaded to, and nothing to breach. The app talks only to
+these destinations, all of which you can name:
 
 | Destination | When | Contains your mail? |
 |---|---|---|
-| Your mail provider (Gmail, Microsoft Graph, your IMAP/SMTP server) | Every sync and send | Yes — it is your mailbox |
+| Your mail provider (Gmail, Microsoft Graph, your IMAP/SMTP server) | Every sync and send, and an empty check every few minutes, more often while it fails, to see whether there is a connection | Yes — it is your mailbox |
 | Your calendar provider (Google, Outlook) | Calendar sync, if enabled | Calendar data only |
+| The host of a calendar link you subscribed to | Every few minutes, while the feed is there | No |
+| The sender's servers | Only when you load a message's remote images or confirm **Unsubscribe** | No, but the sender may be able to tell it was you |
 | Hugging Face | Only while downloading an AI model you picked | No |
 | getemailops.com | Once a day, to read which version is the latest | No |
 | Your OpenAI-compatible server | Only if you switch the AI provider to it | **Yes — prompts include email content** |
 | OpenRouter | Only if you switch the AI provider to it | **Yes — prompts include email content** |
+| An external tools (MCP) server you added | Only when you refresh its tools, or for a call you allowed | **It can — the arguments of a call may include text from your mail** |
 
 <!-- claim:priv-there-no-2 -->
-Apart from a server you run yourself, the last row is the only path by which your mail can
-reach a third party, it is off by default, and it takes a deliberate change in
-**Settings → AI Backend & Models** plus your own API key to enable.
+Apart from your own providers, your mail can reach a third party only through the last three
+rows, and none of them is set up when you install EmailOps. OpenRouter is off by default, and it takes a deliberate change in
+**Settings → AI Backend & Models** plus your own API key to enable. An external tool runs only
+after you add its server, switch the tool on and allow the call; see
+[External tools](../ai-features/#external-tools).
 
 <!-- claim:priv-there-no-5 -->
 An OpenAI-compatible server on this computer keeps your mail on it. One on another machine must
@@ -87,7 +92,7 @@ that EmailOps cannot control what it keeps; see
 [an OpenAI-compatible server](../ai-features/#openai-compatible-server).
 
 <!-- claim:priv-there-no-3 -->
-When you do enable it, every request tells OpenRouter to use only providers that neither store
+When you do enable OpenRouter, every request tells it to use only providers that neither store
 nor train on what they receive; a model that no such provider serves is refused with an
 error, never sent anyway. **Zero data retention only**, in the same panel, narrows that to
 providers that keep nothing at all after answering.

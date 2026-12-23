@@ -30,31 +30,14 @@ import { PrivacySettings } from './PrivacySettings';
 import { SidebarDensitySetting } from './SidebarDensitySetting';
 import { SignaturesSettings } from './SignaturesSettings';
 import { SkillsSettings } from './SkillsSettings';
+import { SystemSettings } from './SystemSettings';
+import { type SettingsTab, visibleSettingsTabs } from './settingsTabs';
 import { TasksSettings } from './TasksSettings';
 import { ThemeSetting } from './ThemeSetting';
 import { UndoSendSetting } from './UndoSendSetting';
 import { UndoWindowSetting } from './UndoWindowSetting';
 
-export type SettingsTab =
-  | 'appearance'
-  | 'signatures'
-  | 'notifications'
-  | 'calendar'
-  | 'ai'
-  | 'classification'
-  | 'junk'
-  | 'tasks'
-  | 'memory'
-  | 'lenses'
-  | 'aidrafts'
-  | 'aitranslation'
-  | 'aisearch'
-  | 'skills'
-  | 'externalTools'
-  | 'documents'
-  | 'privacy'
-  | 'data'
-  | 'about';
+export type { SettingsTab } from './settingsTabs';
 
 interface SettingsDialogProps {
   initialTab?: SettingsTab;
@@ -73,37 +56,6 @@ interface SettingsDialogProps {
   onChangeLensesEnabled: (enabled: boolean) => void;
   onClose: () => void;
 }
-
-// `needsAi`: the tab configures something that only exists with a model loaded,
-// so it is hidden while the master AI switch is off. Junk is deliberately not
-// one of them — the detector is local and model-free and scores every sync
-// whether AI is on or not, so its settings must stay reachable.
-type TabSpec = { id: SettingsTab; experimental?: boolean; needsAi?: boolean };
-
-// IDs only. Labels and descriptions are pulled from i18n (`settings.tabs.*`)
-// at render time so they re-render on language switch without re-mounting
-// the dialog.
-const ALL_TABS: TabSpec[] = [
-  { id: 'appearance' },
-  { id: 'signatures' },
-  { id: 'notifications' },
-  { id: 'calendar' },
-  { id: 'ai' },
-  { id: 'classification', needsAi: true },
-  { id: 'junk' },
-  { id: 'tasks', experimental: true, needsAi: true },
-  { id: 'memory', experimental: true, needsAi: true },
-  { id: 'lenses', needsAi: true },
-  { id: 'aidrafts', needsAi: true },
-  { id: 'aitranslation', needsAi: true },
-  { id: 'aisearch', needsAi: true },
-  { id: 'skills', needsAi: true },
-  { id: 'externalTools', needsAi: true },
-  { id: 'documents', experimental: true },
-  { id: 'privacy' },
-  { id: 'data' },
-  { id: 'about' },
-];
 
 export function SettingsDialog({
   initialTab = 'appearance',
@@ -132,13 +84,22 @@ export function SettingsDialog({
   // off. AI Backend & Models stays so the user can re-enable AI from there.
   const { t } = useTranslation(['common', 'settings']);
   const { enabled: aiEnabled } = useAiStore();
-  const visibleTabs = useMemo(() => (aiEnabled ? ALL_TABS : ALL_TABS.filter((t) => !t.needsAi)), [aiEnabled]);
+  const visibleTabs = useMemo(() => visibleSettingsTabs(aiEnabled), [aiEnabled]);
   const [tab, setTab] = useState<SettingsTab>(() =>
     visibleTabs.some((t) => t.id === initialTab) ? initialTab : 'appearance',
   );
 
-  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(activeAccountId);
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(
+    () => classificationPrefill?.accountId ?? activeAccountId,
+  );
   const [pendingAccountId, setPendingAccountId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (classificationPrefill?.accountId) {
+      setSelectedAccountId(classificationPrefill.accountId);
+      setPendingAccountId(null);
+    }
+  }, [classificationPrefill?.accountId]);
 
   // Escape closes, like every dialog built on the shared Modal: only when
   // nothing is open on top of it (a password or confirmation dialog). On the
@@ -254,6 +215,7 @@ export function SettingsDialog({
               onChangeSidebarDensity={onChangeSidebarDensity}
             />
           )}
+          {tab === 'system' && <SystemSettings />}
           {tab === 'signatures' && <SignaturesSettings accounts={accounts} />}
           {tab === 'notifications' && <NotificationsSettings accounts={accounts} />}
           {tab === 'calendar' && <CalendarSettings />}

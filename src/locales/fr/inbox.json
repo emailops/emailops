@@ -210,7 +210,8 @@
     "afterHint": "AAAA-MM-JJ",
     "beforeHint": "AAAA-MM-JJ",
     "tagHint": "étiquette de classification",
-    "booleanHint": "expression exacte, l'un ou l'autre mot, sans un mot, regrouper"
+    "booleanHint": "expression exacte, l'un ou l'autre mot, sans un mot, regrouper",
+    "goToHint": "tapez une vue, un compte, un dossier, un filtre dynamique ou un paramètre pour y aller"
   },
   "translation": {
     "detectedLabel": "Cet e-mail est en {{language}}",
@@ -436,5 +437,80 @@
     "replyAria": "Répondre à {{sender}}, {{date}}",
     "moreAria": "Autres actions pour le message de {{sender}}, {{date}}",
     "delete": "Supprimer"
+  },
+  "tagFilterBar": {
+    "toggleAria": "Filtrer par étiquettes",
+    "toggleTitle": "Filtrer l’onglet actif par étiquettes",
+    "groupAria": "Groupes de filtres d’étiquettes",
+    "allTypes": "Toutes",
+    "types": {
+      "priority": "Priorité",
+      "intent": "Intention",
+      "topic": "Sujet",
+      "company": "Entreprise"
+    },
+    "saveAsTab": "Enregistrer en onglet",
+    "clearFilters": "Effacer les filtres d’étiquettes",
+    "more": "+{{count}} de plus",
+    "less": "Moins",
+    "empty": "Aucune étiquette disponible — classez des courriels pour filtrer par étiquette"
+  },
+  "virtualCategories": {
+    "manage": "Gérer les catégories virtuelles",
+    "title": "Catégories virtuelles",
+    "subtitle": "Créez des onglets personnalisés à partir d’étiquettes (OU) et masquez-les de Principal si souhaité.",
+    "createTitle": "Nouvelle catégorie virtuelle",
+    "editTitle": "Modifier la catégorie virtuelle",
+    "add": "Nouvelle catégorie virtuelle",
+    "empty": "Aucune catégorie virtuelle configurée.",
+    "nameLabel": "Nom de l’onglet",
+    "namePlaceholder": "ex. Retours produit",
+    "colorLabel": "Couleur de l’onglet",
+    "hideFromPrimaryLabel": "Masquer les fils correspondants de Principal",
+    "hideFromPrimaryHint": "Les fils correspondants quittent Principal et apparaissent dans cet onglet. Tout affiche toujours tous les messages.",
+    "hiddenFromPrimaryBadge": "Masqué de Principal",
+    "tagsLabel": "Étiquettes correspondantes",
+    "tagsHint": "Un fil apparaît dans cet onglet dès qu’un message porte au moins une de ces étiquettes (OU).",
+    "tagTypeAria": "Type d’étiquette",
+    "tagValuePlaceholder": "Valeur (ex. newsletter, bug, feedback)",
+    "companyValuePlaceholder": "Rechercher des entreprises…",
+    "templatesTitle": "Modèles rapides",
+    "moveUp": "Monter",
+    "moveDown": "Descendre",
+    "on": "Actif",
+    "off": "Inactif",
+    "resetDefaults": "Réinitialiser par défaut",
+    "accountsLabel": "Comptes",
+    "scopeAllAccounts": "Tous les comptes",
+    "scopeSelectedAccounts": "Comptes sélectionnés",
+    "scopeAllHint": "Visible dans chaque compte et dans la vue unifiée Tous les comptes.",
+    "scopeSelectedHint": "S’applique uniquement aux comptes sélectionnés.",
+    "showInAllAccountsLabel": "Afficher aussi dans Tous les comptes",
+    "showInAllAccountsHint": "Affiche cet onglet dans la vue unifiée Tous les comptes en filtrant uniquement les comptes sélectionnés, avec un bandeau supérieur.",
+    "appliesToAccounts": "S’applique à :",
+    "presets": {
+      "newsletters": "Newsletters",
+      "feedbackQuestions": "Retours et questions",
+      "actionNeeded": "Action requise",
+      "billingFinance": "Facturation et finances",
+      "notifications": "Notifications"
+    },
+    "errors": {
+      "nameRequired": "Saisissez un nom pour cette catégorie virtuelle.",
+      "tagsRequired": "Ajoutez au moins une étiquette.",
+      "accountsRequired": "Sélectionnez au moins un compte ou choisissez Tous les comptes."
+    }
+  },
+  "palette": {
+    "kind": {
+      "view": "Vue",
+      "category": "Catégorie",
+      "account": "Compte",
+      "folder": "Dossier",
+      "lens": "Filtre dynamique",
+      "filter": "Filtre",
+      "settings": "Paramètres"
+    },
+    "searchMail": "Rechercher « {{query}} » dans les e-mails"
   }
 }

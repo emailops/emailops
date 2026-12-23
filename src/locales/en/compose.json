@@ -217,5 +217,6 @@
     "forwardThread_other": "Forwarding the conversation ({{count}} messages)",
     "draft": "Draft reply to {{sender}} · {{date}}",
     "targetGone": "The message you were answering is gone; replying to the latest one."
-  }
+  },
+  "invalidLinkUrl": "Enter a valid web address (https://…), email (mailto:…), or phone link (tel:…)."
 }

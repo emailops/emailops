@@ -46,7 +46,7 @@ pub(crate) use events::emit_account_log;
 pub use events::SyncProgress;
 pub use folders::{create_folder, delete_folder, move_email, move_emails, rename_folder, MoveFailure, MoveReport};
 pub(crate) use history_refresh::history_cursor_key;
-pub use html_sanitizer::sanitize_outgoing_html;
+pub use html_sanitizer::{sanitize_outgoing_html, sanitize_outgoing_html_with_diagnostics, SanitizedHtmlReport};
 pub use inline_repair::body_with_inline_images;
 pub use mailbox_state::{delete_email, delete_email_with_provider, mark_as_read, mark_as_read_with_provider};
 pub use provider::build_provider;
@@ -88,11 +88,38 @@ pub fn get_emails(
     unread_only: bool,
     sort: ListSort,
 ) -> Result<Vec<Email>> {
+    get_emails_filtered(
+        db,
+        account_id,
+        limit,
+        offset,
+        mailbox,
+        category,
+        None,
+        unread_only,
+        sort,
+    )
+}
+
+/// [`get_emails`] with an optional thread-level [`crate::models::InboxTagFilter`]
+/// for virtual categories and secondary inbox tag filter chips.
+#[allow(clippy::too_many_arguments)]
+pub fn get_emails_filtered(
+    db: &Arc<Database>,
+    account_id: Option<&str>,
+    limit: i32,
+    offset: i32,
+    mailbox: Option<&str>,
+    category: Option<&str>,
+    tag_filter: Option<&crate::models::InboxTagFilter>,
+    unread_only: bool,
+    sort: ListSort,
+) -> Result<Vec<Email>> {
     let scope = match account_id {
         Some(id) => crate::db::AccountScope::Account(id),
         None => crate::db::AccountScope::AllEnabled,
     };
-    let mut emails = db.get_emails_sorted(scope, limit, offset, mailbox, category, unread_only, sort)?;
+    let mut emails = db.get_emails_filtered(scope, limit, offset, mailbox, category, tag_filter, unread_only, sort)?;
     mark_attachments(db, &mut emails)?;
     // The inbox lists one row per conversation: its star is the thread's.
     if matches!(mailbox, None | Some("inbox")) {

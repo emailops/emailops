@@ -12,6 +12,7 @@ restores the full list.
 - `search.clear` the ✕ inside the box empties it and restores the unfiltered inbox.
 - `search.autocomplete` typing `from:` offers sender suggestions (ArrowDown/Enter to pick).
 - `search.exclusions` mail in the trash, and mail the junk detector or the user marked as junk, is never a retrieval candidate (keyword or vector), so the chat cannot cite it. The list is different: a query from the inbox leaves Spam and Trash out but shows flagged mail with its warning, and Spam and Trash list their own mail.
+- `search.palette` cmd+k also opens places: as you type, the views, accounts, folders, smart filters, lenses and Settings tabs the query names list above a *Search mail for "…"* row and the mail hits; Enter runs the highlighted row (a place when the query names one, the mail search otherwise). Search syntax (`:`, quotes, `-word`, parentheses) shows no places. Only what the sidebar and Settings show is offered (`src/lib/commandPalette.ts`).
 - `search.complete` a list with a query goes down to its last match, with no cap and no button; a failed page offers Retry, and a refresh during a sync does not cut the list.
 
 ## How to get to it (user POV)
@@ -32,6 +33,8 @@ Preconditions: baseline; inbox of `demo-acct-work` visible. `R=$(readlink src-ta
 
 Live run 11/09/2026: the first four steps proven; evidence in `src-tauri/reports/verify/20260911-145214/` (`search-before/results/empty/clear-after.png`).
 
+- cmd+k places → `$V wd click 'button*=Search emails'`, `$V wd type '.fixed.inset-0 input' 'sen'` → `$V wd js 'Array.from(document.querySelectorAll("[data-testid=palette-row]")).map(r=>r.textContent)'` prints `["SentView","Search mail for “sen”"]`; `$V wd keys Enter` → heading *Sent — …*, the box above the list stays empty. `fast` puts `ulises@fastmail.com` first and Enter makes it the active account; `junk` opens Settings on the Junk tab; `-spam` lists no places; `Ollama` lists only the search row and Enter fills the list's box with `Ollama`; `set`, `account` and `com` keep the search row first (a kind word or a top-level domain names no one place), `all` puts *All accounts* first. From Sent, `news` lists the *Newsletters* virtual category first and Enter opens the inbox on that tab (the same empty list as clicking the tab: the work account has no newsletter tags); `prim` opens the *Primary* tab; `categ` alone keeps the search row first. Clicking a row opens it; with the window 768 px high, `a` lists 9 rows and the dialog stays on screen with the mail hits scrolling inside. Confirmed live on 20/12/2026 (`src-tauri/reports/verify/20261220-130421/`, `20261220-130842/`) and 21/12/2026 (`20261221-094559/`, `20261221-154943/`, `20261221-160816/`).
+
 ## Gotchas
 
 - Enter must go through `$V wd keys Enter`: the embedded server dispatches synthetic key events, which do not submit a `<form>` on their own, so the helper submits the active field's form the way a real Enter does.
@@ -47,6 +50,9 @@ Live run 11/09/2026: the first four steps proven; evidence in `src-tauri/reports
 | keyword + vector candidates leave out trashed and junk-marked mail, and take back an un-junked one | integration (`retrieval_leaves_out_trashed_and_junk_marked_messages`) |
 | search and Embeddings command arguments | contract (`src/lib/apiContract/busqueda.api.test.ts`) |
 | search box, account chip | vitest (`InboxSearchBox`, `searchQuery`, `Search/*`) |
+| cmd+k places: what is offered under each switch, ranking, search syntax, Enter/arrows/IME, stale folders | vitest (`src/lib/commandPalette`, `Search/SearchBar.palette`) |
+| cmd+k opens a view, switches account, still searches mail | e2e (`Búsqueda/⌘K *`) |
+| several words: every word required, whole phrase first, subject and sender before body, paging through the tiers, FTS as the driving index | unit (`db::emails::text_query`, `db::emails::list` `*rank*`, `services::list`) + vitest (`src/lib/listPaging`, `emailStore.refresh`) |
 | query, empty, clear, trashed mail left out, `is:unread` against the DB | e2e (`Búsqueda/*`) |
 | a walk reaches the end past the old cap, and a filter and any query follow one set of rules (newest match per thread, sorted by thread activity, each view's scope, flagged mail shown) | unit (`db::emails::list`, `services::list`) |
 | refresh merges into a long list, failures show, Retry repeats what failed | vitest (`src/lib/listPaging`, `src/stores/emailStore.refresh`, `src/stores/emailStore.failures`) |

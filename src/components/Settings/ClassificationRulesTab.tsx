@@ -6,6 +6,8 @@ import { errorText } from '@/lib/errors';
 import type { ClassificationRule } from '@/types';
 
 export interface ClassificationRulePrefill {
+  /** Account owning the email the rule was started from (critical in unified All-accounts mode). */
+  accountId?: string;
   senderEmail: string;
   subject: string;
   senderName: string;
