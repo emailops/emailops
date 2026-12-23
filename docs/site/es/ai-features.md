@@ -261,7 +261,8 @@ Los usuarios avanzados pueden editar el prompt del sistema y los prompts de recu
 Un botón **Borrador con IA** junto a Responder a todos redacta una respuesta basada en el hilo
 que estás viendo. Configura una **persona** (una frase sobre quién escribe) y un **estilo de
 escritura** — o sustituye toda la plantilla del prompt.
-Los borradores aterrizan en el editor para que los revises antes de enviar nada.
+Los borradores aterrizan en el editor para que los revises antes de enviar nada. Para ocultar solo este botón y conservar **Generar con
+IA** y **Pulir**, desactiva **Mostrar el botón Borrador con IA** en los ajustes de borradores con IA.
 
 <!-- claim:ai-ai-drafts-2 -->
 Un borrador lee el hilo hasta el mensaje al que respondes, nunca las respuestas posteriores.

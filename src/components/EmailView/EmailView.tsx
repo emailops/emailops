@@ -216,12 +216,18 @@ export function EmailView({
   const [draftError, setDraftError] = useState<string | null>(null);
   const [draftSources, setDraftSources] = useState<DraftSource[]>([]);
   const [aiDraftsEnabled, setAiDraftsEnabled] = useState(true);
+  // Hides only the toolbar button; Generate and Polish follow `aiDraftsEnabled`.
+  const [aiDraftButtonVisible, setAiDraftButtonVisible] = useState(true);
 
   useEffect(() => {
     api
       .getPref('ai_drafts_enabled')
       .then((val) => setAiDraftsEnabled(val !== 'false'))
       .catch(() => setAiDraftsEnabled(true));
+    api
+      .getPref('ai_draft_button_visible')
+      .then((val) => setAiDraftButtonVisible(val !== 'false'))
+      .catch(() => setAiDraftButtonVisible(true));
   }, []);
 
   const draftTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -948,7 +954,7 @@ export function EmailView({
               </svg>
               {t('compose:forward')}
             </button>
-            {aiDraftsEnabled && (
+            {aiDraftsEnabled && aiDraftButtonVisible && (
               <button
                 onClick={() => void onHeaderAiDraft()}
                 disabled={isGeneratingDraft}

@@ -119,6 +119,7 @@ const WRITABLE_PREF_KEYS: &[&str] = &[
     "ai_model",
     "ai_embedding_model",
     "ai_drafts_enabled",
+    "ai_draft_button_visible",
     "draft_persona",
     "draft_style",
     "draft_prompt_template",

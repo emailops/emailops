@@ -195,3 +195,36 @@ describe('the reply AI draft', () => {
     expect(attr('data-body')).toBe('');
   });
 });
+
+describe('the AI Draft button setting', () => {
+  const button = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'AI Draft');
+  const prefs = (values: Record<string, string>) =>
+    vi.mocked(api.getPref).mockImplementation(async (key) => values[key] ?? null);
+
+  afterEach(() => prefs({}));
+
+  it('shows the button by default', async () => {
+    await openReply();
+    expect(button()).toBeDefined();
+  });
+
+  it('hides only the button: the reply can still generate and polish', async () => {
+    prefs({ ai_draft_button_visible: 'false' });
+    await openReply();
+    expect(button()).toBeUndefined();
+
+    await click('regenerate');
+    expect(api.generateDraft).toHaveBeenCalledTimes(1);
+    await emit('draft-generated', { body: 'First draft' });
+    await click('polish');
+    expect(api.polishDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays hidden while AI drafts are off', async () => {
+    prefs({ ai_drafts_enabled: 'false', ai_draft_button_visible: 'true' });
+    await openReply();
+    expect(button()).toBeUndefined();
+    await click('regenerate');
+    expect(api.generateDraft).not.toHaveBeenCalled();
+  });
+});

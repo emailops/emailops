@@ -76,6 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `EmailOps-macos-SHA256SUMS` and `EmailOps-windows-SHA256SUMS`, signed with the
   same release key as the Linux ones, so you can check that a DMG or installer
   is the one the project published.
+- **Hide only the AI Draft button** next to Reply All, with **Show the AI Draft
+  button** in the AI drafts settings. Generate with AI and Polish stay where you
+  write.
 
 ### Fixed
 

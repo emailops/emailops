@@ -274,6 +274,8 @@ Les utilisateurs avancés peuvent modifier le prompt système et les prompts de 
 Un bouton **Brouillon IA** à côté de Répondre à tous rédige une réponse ancrée dans le fil que
 vous consultez. Configurez une **persona** (une phrase sur l'identité de rédaction) et un
 **style d'écriture** — ou remplacez tout le modèle de prompt. Les brouillons arrivent dans l'éditeur pour relecture avant tout envoi.
+Pour masquer seulement ce bouton et garder **Générer avec l'IA** et **Peaufiner**, désactivez
+**Afficher le bouton Brouillon IA** dans les réglages des brouillons IA.
 
 <!-- claim:ai-ai-drafts-2 -->
 Un brouillon lit le fil jusqu'au message auquel vous répondez, jamais les réponses

@@ -29,6 +29,7 @@ export function AiDraftsSettings() {
   const [success, setSuccess] = useState<string | null>(null);
 
   const [enabled, setEnabled] = useState(true);
+  const [showButton, setShowButton] = useState(true);
   const [persona, setPersona] = useState(DEFAULT_PERSONA);
   const [style, setStyle] = useState(DEFAULT_STYLE);
   const [promptTemplate, setPromptTemplate] = useState(DEFAULT_PROMPT_TEMPLATE);
@@ -36,13 +37,15 @@ export function AiDraftsSettings() {
   useEffect(() => {
     void (async () => {
       try {
-        const [en, pers, sty, tpl] = await Promise.all([
+        const [en, btn, pers, sty, tpl] = await Promise.all([
           api.getPref('ai_drafts_enabled'),
+          api.getPref('ai_draft_button_visible'),
           api.getPref('draft_persona'),
           api.getPref('draft_style'),
           api.getPref('draft_prompt_template'),
         ]);
         setEnabled(en !== 'false');
+        setShowButton(btn !== 'false');
         if (pers) setPersona(pers);
         if (sty) setStyle(sty);
         if (tpl) setPromptTemplate(tpl);
@@ -61,6 +64,7 @@ export function AiDraftsSettings() {
     try {
       await Promise.all([
         api.setPref('ai_drafts_enabled', enabled ? 'true' : 'false'),
+        api.setPref('ai_draft_button_visible', showButton ? 'true' : 'false'),
         api.setPref('draft_persona', persona.trim() || DEFAULT_PERSONA),
         api.setPref('draft_style', style.trim() || DEFAULT_STYLE),
         api.setPref('draft_prompt_template', promptTemplate.trim() ? promptTemplate : DEFAULT_PROMPT_TEMPLATE),
@@ -116,6 +120,29 @@ export function AiDraftsSettings() {
             <span
               className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
                 enabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+        <div className="flex items-center justify-between py-2">
+          <div>
+            <label className="block text-sm font-medium text-gray-700">{t('settings:aiDrafts.showButton')}</label>
+            <p className="text-xs text-gray-500 mt-0.5">{t('settings:aiDrafts.showButtonDesc')}</p>
+          </div>
+          <button
+            type="button"
+            disabled={!enabled}
+            onClick={() => setShowButton((v) => !v)}
+            className={`relative inline-flex h-6 w-11 flex-shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50 ${
+              showButton ? 'bg-primary-600' : 'bg-gray-300'
+            }`}
+            role="switch"
+            aria-checked={showButton}
+            aria-label={t('settings:aiDrafts.showButton')}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                showButton ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
           </button>
