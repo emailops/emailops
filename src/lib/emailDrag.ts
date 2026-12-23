@@ -44,9 +44,7 @@ export function emailsToDrag(
 
 /** What dropping a payload on a folder does. */
 export type EmailDropPlan =
-  | { kind: 'ignore' }
-  | { kind: 'single'; emailId: string }
-  | { kind: 'bulk'; emailIds: string[] };
+  { kind: 'ignore' } | { kind: 'single'; emailId: string } | { kind: 'bulk'; emailIds: string[] };
 
 /**
  * Decide what a drop on `targetMailbox` of `accountId` does. Pure.
