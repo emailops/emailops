@@ -132,6 +132,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The app opens on All accounts.** With more than one account, EmailOps now
+  starts on the unified view instead of the first account in the sidebar. With
+  one account nothing changes.
 - **The connection check no longer contacts Cloudflare.** To know whether you
   are online, the app sent an empty request to `1.1.1.1` every 15 seconds. It
   now asks only your own mail servers, every three minutes, or every 15 seconds

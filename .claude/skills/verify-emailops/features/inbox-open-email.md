@@ -21,6 +21,7 @@ the list.
 ## How to get to it (user POV)
 
 - Sidebar → Views → **Inbox** (default view after launch).
+- With more than one account the app opens on **All accounts**; with one, on that account.
 - Clicking an account in the sidebar switches the list to that account; **All accounts** merges them.
 - A row's ⋮ menu also offers "Open in new tab", "Chat about this thread" and "Copy to Markdown" (the whole conversation on the clipboard, for pasting into another app).
 - The list header's **All | Unread** segmented control (`role="radiogroup"`, aria `Show all or only unread emails`).

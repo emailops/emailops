@@ -18,13 +18,14 @@ stamp="$db.stamp"
 # migrations, so a hash of their content says whether it is stale. mtimes
 # cannot: a fresh worktree checks every file out as new, and a rebuild from
 # there wipes a demo dir it shares with the main checkout.
+# `${a[@]+…}` below: macOS's bash 3.2 calls an empty array unbound under set -u.
 extra_inputs=()
 for p in scripts/demo_data/*.py scripts/demo_fixtures/*; do
   [ -f "$p" ] && extra_inputs+=("$p")
 done
 inputs="$( {
-  printf '%s\n' src-tauri/migrations/V*.sql "${extra_inputs[@]}"
-  cat scripts/generate_demo_db.py "${extra_inputs[@]}" src-tauri/migrations/V*.sql
+  printf '%s\n' src-tauri/migrations/V*.sql ${extra_inputs[@]+"${extra_inputs[@]}"}
+  cat scripts/generate_demo_db.py ${extra_inputs[@]+"${extra_inputs[@]}"} src-tauri/migrations/V*.sql
 } | git hash-object --stdin)"
 
 if [ ! -f "$db" ]; then

@@ -133,7 +133,7 @@ Before rendering, cross-check every number, PR number, commit hash, and percenta
 ## Phase 4 — Render & Deliver the Report
 
 Choose the output HTML path:
-- If working from a local desk (`.bahia-artifacts/` exists or is specified in session context): `.bahia-artifacts/bug-patterns-analysis-YYYY-MM-DD.html`
+- If working from a local desk (`.bahia-artifacts/` exists or is specified in session context): `.bahia-artifacts/bug-patterns-analysis-<YYYY-MM-DD>.html`
 - Otherwise: the `--out` path requested by the user, or a non-tracked report directory (never commit generated reports into git unless explicitly asked).
 
 Render the self-contained HTML report:

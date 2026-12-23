@@ -31,7 +31,8 @@ supports:
 
 <!-- claim:start-connect-5 -->
 Add more accounts any time with the **+** button next to **Accounts** in the sidebar. With several
-connected you get a unified "All accounts" inbox on top of the per-account views.
+connected you get a unified "All accounts" inbox on top of the per-account views. The app opens
+on it.
 
 ## Inbox layout {#inbox-layout}
 
