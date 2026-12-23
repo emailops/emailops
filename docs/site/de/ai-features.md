@@ -266,6 +266,8 @@ Reranking) unter **Einstellungen → KI: Backend & Modelle → Chat-Prompts** be
 Ein Button **KI-Entwurf** neben „Allen antworten“ schreibt eine Antwort, die im gerade
 geöffneten Thread verankert ist. Konfigurieren Sie eine **Persona** (ein Satz dazu, als wer
 die KI schreibt) und einen **Schreibstil** — oder ersetzen Sie die gesamte Prompt-Vorlage. Entwürfe landen im Editor, damit Sie sie vor dem Senden prüfen.
+Um nur diesen Button auszublenden und **Mit KI erzeugen** und **Überarbeiten** zu behalten, schalten
+Sie **Schaltfläche „KI-Entwurf“ anzeigen** in den Einstellungen für KI-Entwürfe aus.
 
 <!-- claim:ai-ai-drafts-2 -->
 Ein Entwurf liest den Thread bis zu der Nachricht, auf die Sie antworten, nie die späteren

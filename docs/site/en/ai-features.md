@@ -251,7 +251,8 @@ reranking) in **Settings → AI Backend & Models → Chat prompts**.
 An **AI Draft** button next to Reply All writes a reply grounded in the thread you are
 looking at. Configure a **persona** (one sentence on who the AI writes as) and a **writing
 style** — or replace the whole prompt template. Drafts land in
-the composer for you to review before anything is sent.
+the composer for you to review before anything is sent. To hide only this button and keep
+**Generate with AI** and **Polish**, turn off **Show the AI Draft button** in the AI drafts settings.
 
 <!-- claim:ai-ai-drafts-2 -->
 A draft reads the thread up to the message you are answering, never the replies that came
