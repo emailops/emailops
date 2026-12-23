@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+No unreleased changes yet.
+
+## [0.7.2] — 2026-12-23
+
 ### Added
 
 - **EmailOps keeps running when you close the window** (macOS and Windows). New
@@ -32,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and leaves a lone kind word such as "settings" to the mail search. Accounts
   show their colour, and every mail hit carries its account's colour band on
   the left, in every account scope.
+- **Reply to, forward or delete any message of a conversation.** Every open
+  message has its own **Reply** button and a ⋮ menu with **Reply**, **Reply
+  all**, **Forward** and **Delete**, not only the latest one. A line above the
+  reply names the message it answers; **Forward** there carries that message and
+  its attachments only, and **Delete** can be undone.
+- **Search ranks the best matches first.** With more than one word or a quoted
+  phrase, an exact phrase in the subject or sender comes first, then one in the
+  body, then words that appear together, newest first within each group.
+  Filters, single words and `OR` searches stay in date order.
 - **Virtual inbox categories and secondary tag-filter chips.** Create custom
   inbox tabs backed by OR-groups of tags (`priority`, `intent`, `topic`,
   `company`, with company autocomplete that resolves domain stems) alongside
@@ -79,6 +92,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Task extraction failed with reasoning models on your own AI server.** Every
+  reply could end in "held no JSON object". EmailOps now asks the model not to
+  reason first and leaves more room for the answer, and does the same for memory
+  facts. After five failures in a row the batch stops instead of spending more
+  calls, and the log says how long the answer was and whether it was cut off.
+- **Tasks for things someone else has to do, and deadlines a day off.** The
+  default prompt now knows which address is yours, so a seller preparing your
+  order is not your task, and it leaves out conditional notices ("if this was
+  not you…"). Deadlines use your local time. A task prompt you customised keeps
+  your text: reset it to get the new rules.
+- **"Chat about this thread" could lose the thread.** If the chat was on another
+  account, the new conversation was dropped before you sent your question, which
+  then searched the whole mailbox.
+- **A chat about a thread dropped correct links to its emails.** The messages of
+  the thread now count as valid sources; made-up links are still removed.
+- **Chat answers showed "? tokens".** The count now adds up every round of an
+  answer, and the reasoning details list the time spent on query rewrite and
+  reranking.
+- **All accounts → Archive was empty for IMAP accounts** such as iCloud. It now includes each account's archive folder, whatever its name.
+- **A label outside your own classification list was replaced silently.** The
+  email still gets `notification` or `operations` instead, but a warning in Logs
+  now says so, so you can spot a prompt that does not match your list.
+- **Repeated failed requests to AI servers and iCloud.** Addresses a remote
+  server does not have, options a model refuses and the attachment search iCloud
+  rejects are no longer tried again and again.
+- **Tag Board columns listed mail from custom folders** that their counts left
+  out.
+- **Deleting a message whose copy was already in Trash** on IMAP now removes it
+  from EmailOps only, without touching the server.
 - **Inline images missing from Outlook mail.** A message whose only attachments
   were the images inside its text showed empty boxes in their place, whatever
   the remote content setting, and so did images over about 3 MB and those past
@@ -139,6 +181,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The app opens on All accounts.** With more than one account, EmailOps now
   starts on the unified view instead of the first account in the sidebar. With
   one account nothing changes.
+- **AI leaves Spam and Trash alone.** Classification, task extraction and memory
+  skip both folders, so a paid AI server no longer spends tokens on them.
+- **The sidebar keeps up with background work.** Tag filters, the Tasks badge and
+  the Tag Board refresh by themselves when classification or task extraction
+  finishes.
 - **The connection check no longer contacts Cloudflare.** To know whether you
   are online, the app sent an empty request to `1.1.1.1` every 15 seconds. It
   now asks only your own mail servers, every three minutes, or every 15 seconds
@@ -157,6 +204,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--json`). When the database is older, doctor warns that a write command
   would upgrade it and skips the email and account counts instead of failing
   on them.
+
+### Security
+
+- Updated `ammonia`, the library that cleans the HTML of emails, for
+  RUSTSEC-2026-0716.
 
 ## [0.7.1] — 2026-12-11
 

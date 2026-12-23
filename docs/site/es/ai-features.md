@@ -296,7 +296,9 @@ La clasificación funciona en dos capas:
 
 <!-- claim:ai-classification-5 -->
 Tú controlas qué categorías de Gmail se clasifican, puedes reclasificar todo tras cambiar el
-prompt y puedes ponerte al día con el correo sin clasificar cuando quieras.
+prompt y puedes ponerte al día con el correo sin clasificar cuando quieras. El correo de
+**Spam** y **Papelera** no se clasifica. Si el modelo responde con una etiqueta que no está en tu
+propia lista, el mensaje recibe `notification` u `operations`, y Logs muestra un aviso.
 
 ## Tablero de etiquetas {#tag-board}
 
@@ -365,7 +367,7 @@ los reúne en un panel de Tareas. Como los compromisos reales suelen estar en lo
 escribiste, existe un modo "aprender solo de los correos que he escrito". Puedes excluir
 remitentes y etiquetas (las newsletters se excluyen por defecto), limitar las tareas por
 correo, acotar hasta dónde llega la extracción hacia atrás y procesar correo antiguo bajo
-demanda.
+demanda. El correo de **Spam** y **Papelera** queda fuera.
 
 <!-- claim:ai-tasks-2 -->
 Actívalas en **Ajustes → Tareas con IA** con **Extraer tareas de los correos**; las tareas que

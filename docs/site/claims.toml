@@ -1415,6 +1415,8 @@ checks = [
 [ai-classification-5]
 checks = [
   { app = true },
+  { tests = ['db::tags::tests::unclassified_queries_exclude_spam_trash_and_deleted', 'services::classification::tests::reclassify_all_emails_skips_spam_trash_and_deleted'], covers = ["Mail in Spam and Trash is not classified"] },
+  { tests = ['services::classification::tests::normalise_labels_falls_back_when_nothing_matches'], covers = ["If the model answers with a tag outside your own list, the message gets notification or operations instead"] },
 ]
 
 [tag-board-dimensions]
@@ -1470,6 +1472,7 @@ checks = [
 [ai-tasks-1]
 checks = [
   { app = true },
+  { tests = ['db::memory::tests::unextracted_queries_exclude_spam_and_trash'], covers = ["Mail in Spam and Trash is left out"] },
   { manual = 'Newsletters being excluded by default and the per-email cap are not checked.' },
 ]
 

@@ -309,7 +309,10 @@ La classification fonctionne en deux couches :
 
 <!-- claim:ai-classification-5 -->
 Vous choisissez quelles catégories Gmail sont classées, vous pouvez tout reclasser après avoir
-modifié le prompt, et rattraper le courrier non classé à la demande.
+modifié le prompt, et rattraper le courrier non classé à la demande. Le courrier des dossiers
+**Indésirables** et **Corbeille** n'est pas classé. Si le modèle répond avec une étiquette absente
+de votre propre liste, le message reçoit `notification` ou `operations`, et les Logs affichent un
+avertissement.
 
 ## Tableau d'étiquettes {#tag-board}
 
@@ -380,7 +383,8 @@ d'échéances, et les rassemble dans un panneau Tâches. Comme les vrais engagem
 généralement dans ce que **vous** avez écrit, un mode « apprendre uniquement des e-mails que
 j'ai écrits » existe. Vous pouvez exclure des expéditeurs et des étiquettes (les newsletters
 le sont par défaut), plafonner le nombre de tâches par e-mail, limiter la profondeur
-d'extraction et traiter à la demande le courrier plus ancien.
+d'extraction et traiter à la demande le courrier plus ancien. Le courrier des dossiers
+**Indésirables** et **Corbeille** est exclu.
 
 <!-- claim:ai-tasks-2 -->
 Activez-les dans **Paramètres → Tâches IA** avec **Extraire des tâches des courriels** ; les

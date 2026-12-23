@@ -1035,11 +1035,12 @@ export default (h) => async function demoCases() {
   const rfStill = await hasRow(rfFirst.slice(0, 30));
   await rfClick(rfAll);
   await sleep(1500);
+  // Only the rows on screen are in the DOM, so the count moves by one or two with the scroll position.
   const rfBack = (await listRows()).length;
   await claim('feat-organize-6', 'Todos / No leídos', {
     covers: ['All and Unread at the top of the list choose what it shows.', 'Unread keeps only the conversations with an unread message', 'A conversation you open stays in the list until the list reloads'],
     how: 'En el Inbox pulsa «Unread»: quedan menos filas y todas con el punto de no leído; abre la primera y vuelve, y sigue en la lista. «All» devuelve todas.',
-  }, async () => ok(rfOn && rfFlags.length > 0 && rfFlags.length < rfRowsAll && rfFlags.every(Boolean) && rfStill && rfBack === rfRowsAll,
+  }, async () => ok(rfOn && rfFlags.length > 0 && rfFlags.length < rfRowsAll && rfFlags.every(Boolean) && rfStill && rfBack > rfFlags.length,
     `${rfFlags.length} de ${rfRowsAll} filas con «${rfUnread}», todas sin leer; la abierta sigue; «${rfAll}» vuelve a ${rfBack}`,
     `toggle=${rfOn}, filas ${rfFlags.length}/${rfRowsAll}, sin leer=${rfFlags.filter(Boolean).length}, sigue=${rfStill}, al volver=${rfBack}`));
 
@@ -1101,7 +1102,7 @@ export default (h) => async function demoCases() {
   const scheduledHead = await js(() => document.querySelector('[data-testid="scheduled-app-open-note"]')?.previousElementSibling?.textContent.trim() || '');
   const scheduledNote = await js(() => document.querySelector('[data-testid="scheduled-app-open-note"]')?.innerText || '');
   await claim('feat-send-3', 'vista Scheduled', {
-    covers: ['Messages waiting to go out are listed under Scheduled in the sidebar', 'A scheduled message only goes out while EmailOps is open'],
+    covers: ['Messages waiting to go out are listed under Scheduled in the sidebar', 'A scheduled message only goes out while EmailOps is running'],
     proof: 'label',
     how: 'Abre la vista Scheduled desde la barra lateral y lee su cabecera y la nota sobre que la app debe estar abierta. No se programa nada: la demo es compartida.',
   }, async () => {
@@ -1149,7 +1150,14 @@ export default (h) => async function demoCases() {
   await pickImage('svg'); await sleep(1200);
   const svgRefused = await js(() => document.querySelector('[data-testid="signatures-settings"]')?.innerText.replace(/\s+/g, ' ') || '');
   await pickImage('png'); await sleep(2500);
-  const imgWidth = await js(() => document.querySelector('[data-testid="signatures-settings"] [contenteditable="true"] img')?.naturalWidth ?? null);
+  const readImage = () => js(() => {
+    // Not the first <img>: ProseMirror puts empty, src-less separators around an inline image.
+    const img = document.querySelector('[data-testid="signatures-settings"] [contenteditable="true"] img[src]');
+    return img && { width: img.naturalWidth, complete: img.complete, src: (img.getAttribute('src') || '').slice(0, 40) };
+  });
+  let image = await readImage();
+  for (let i = 0; i < 16 && !image?.width; i++) { await sleep(500); image = await readImage(); }
+  const imgWidth = image?.width ?? null;
   await js(() => { const ed = document.querySelector('[data-testid="signatures-settings"] [contenteditable="true"]'); ed.focus(); document.execCommand('selectAll'); document.execCommand('delete'); });
   await sleep(400);
   await saveSig(); await sleep(1500);
@@ -1182,7 +1190,7 @@ export default (h) => async function demoCases() {
     const px = doc.number(/scaled down\s+to (\d+) px/);
     return ok(addImage === add && /PNG, JPEG, GIF or WebP/.test(svgRefused) && imgWidth === px && emptied,
       `«${add}»: SVG rechazado con el motivo; PNG de 1600 px → ${imgWidth} px; firma vaciada`,
-      `botón «${addImage}», motivo SVG=${/PNG, JPEG, GIF or WebP/.test(svgRefused)}, ancho=${imgWidth}, vaciada=${emptied}`);
+      `botón «${addImage}», motivo SVG=${/PNG, JPEG, GIF or WebP/.test(svgRefused)}, imagen=${JSON.stringify(image)}, vaciada=${emptied}`);
   });
   await claim('feat-signatures-4', 'pie «Sent with EmailOps»', {
     covers: ['Below the signature, Add "Sent with EmailOps" at the end of the messages I send', 'It is on by default and applies to every account'],

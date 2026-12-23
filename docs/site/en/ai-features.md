@@ -284,7 +284,9 @@ Classification works in two layers:
 
 <!-- claim:ai-classification-5 -->
 You control which Gmail categories are classified, can reclassify everything after changing
-the prompt, and can catch up on unclassified mail on demand.
+the prompt, and can catch up on unclassified mail on demand. Mail in **Spam** and **Trash** is
+not classified. If the model answers with a tag outside your own list, the message gets
+`notification` or `operations` instead, and Logs shows a warning.
 
 ## Tag Board {#tag-board}
 
@@ -349,7 +351,7 @@ The translation prompt is editable like the others.
 them in a Tasks panel. Because real commitments usually live in what **you** wrote, there is
 a "learn only from emails I wrote" mode. You can exclude senders and tags (newsletters are
 excluded by default), cap tasks per email, limit how far back extraction goes, and backfill
-older mail on demand.
+older mail on demand. Mail in **Spam** and **Trash** is left out.
 
 <!-- claim:ai-tasks-2 -->
 Turn it on in **Settings → AI Tasks** with **Extract tasks from emails**; the tasks it finds

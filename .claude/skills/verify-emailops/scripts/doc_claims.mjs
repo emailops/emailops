@@ -216,7 +216,14 @@ async function flip(label) {
 async function fresh() {
   // Always a first run in the real pipeline; the guard only lets a developer
   // re-run the settings half against an instance whose wizard is already done.
-  if (/STEP 1 OF/.test(await screen())) await wizard();
+  // The wizard opens a moment after the window answers, so give it time: looking
+  // once skipped every wizard case and left the AI on for the ones after it.
+  let first = false;
+  for (let i = 0; i < 20 && !first; i++) {
+    first = /STEP 1 OF/.test(await screen());
+    if (!first) await sleep(500);
+  }
+  if (first) await wizard();
   await afterWizard();
 }
 

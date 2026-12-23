@@ -40,7 +40,7 @@
 
 ![The Tag Board with one block of conversations per company](.github/assets/tag-board.webp)
 
-*All screenshots show a synthetic demo mailbox. Build it yourself with `make demo`. They come from the current source: Lens charts, Lenses that read attached PDFs and custom inbox tabs arrive in the release after v0.7.1.*
+*All screenshots show a synthetic demo mailbox. Build it yourself with `make demo`.*
 
 ## Download
 

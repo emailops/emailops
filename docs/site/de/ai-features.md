@@ -302,7 +302,9 @@ Die Klassifizierung arbeitet in zwei Schichten:
 <!-- claim:ai-classification-5 -->
 Sie bestimmen, welche Gmail-Kategorien klassifiziert werden, können nach einer
 Prompt-Änderung alles neu klassifizieren und nicht klassifizierte E-Mails bei Bedarf
-nachholen.
+nachholen. E-Mails in **Spam** und **Papierkorb** werden nicht klassifiziert. Antwortet das
+Modell mit einem Tag, das nicht in Ihrer eigenen Liste steht, erhält die Nachricht stattdessen
+`notification` oder `operations`, und die Logs zeigen eine Warnung.
 
 ## Tag-Board {#tag-board}
 
@@ -373,7 +375,7 @@ sammelt sie in einem Aufgaben-Bereich. Da echte Zusagen meist in dem stehen, was
 geschrieben haben, gibt es einen Modus „nur aus selbst geschriebenen E-Mails lernen“. Sie
 können Absender und Kennzeichnungen ausschließen (Newsletter sind standardmäßig
 ausgeschlossen), Aufgaben pro E-Mail begrenzen, den Rückblickzeitraum einschränken und ältere
-E-Mails bei Bedarf nacharbeiten lassen.
+E-Mails bei Bedarf nacharbeiten lassen. E-Mails in **Spam** und **Papierkorb** bleiben außen vor.
 
 <!-- claim:ai-tasks-2 -->
 Aktivieren Sie sie unter **Einstellungen → KI-Aufgaben** mit **Aufgaben aus E-Mails
