@@ -1,5 +1,7 @@
+pub mod autostart;
 pub mod colrv1_fonts;
 pub mod data_location;
+pub mod default_mail_app;
 pub mod dll_search;
 pub mod email_addr;
 pub mod fs_link;
@@ -8,6 +10,8 @@ pub mod instance_lock;
 pub mod owner_only;
 pub mod panic_guard;
 pub mod private_eval_db;
+#[cfg(windows)]
+pub mod registry;
 pub mod relaunch;
 pub mod startup_dialog;
 pub mod system;

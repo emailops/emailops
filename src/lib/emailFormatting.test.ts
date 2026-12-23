@@ -4,6 +4,7 @@ import {
   getSafeExternalUrl,
   isOwnMessage,
   parseAddressEntry,
+  parseMailtoRequest,
   parseMailtoUrl,
   rowParty,
   sanitizeCssValue,
@@ -616,6 +617,16 @@ describe('getSafeExternalUrl', () => {
 });
 
 describe('parseMailtoUrl', () => {
+  it('keeps Cc and Bcc recipients', () => {
+    expect(parseMailtoUrl('mailto:a@example.com?cc=b@example.com,c@example.com&BCC=d%40example.com')).toEqual({
+      to: ['a@example.com'],
+      cc: ['b@example.com', 'c@example.com'],
+      bcc: ['d@example.com'],
+      subject: '',
+      body: '',
+    });
+  });
+
   it('parses a bare address', () => {
     expect(parseMailtoUrl('mailto:user@example.com')).toEqual({
       to: ['user@example.com'],
@@ -666,5 +677,27 @@ describe('parseMailtoUrl', () => {
 
   it('survives malformed percent-encoding without throwing', () => {
     expect(parseMailtoUrl('mailto:user@example.com?subject=%E0%A4%A')?.to).toEqual(['user@example.com']);
+  });
+});
+
+describe('parseMailtoRequest', () => {
+  it('opens a share link that names no recipient', () => {
+    expect(parseMailtoRequest('mailto:?subject=Read%20this&body=https%3A%2F%2Fexample.com')).toEqual({
+      to: [],
+      subject: 'Read this',
+      body: 'https://example.com',
+    });
+  });
+
+  it('ignores the attachment a link asks for', () => {
+    expect(parseMailtoRequest('mailto:a@example.com?attach=/etc/passwd')).toEqual({
+      to: ['a@example.com'],
+      subject: '',
+      body: '',
+    });
+  });
+
+  it('refuses any other scheme', () => {
+    expect(parseMailtoRequest('https://example.com')).toBeNull();
   });
 });

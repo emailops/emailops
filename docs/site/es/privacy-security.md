@@ -65,22 +65,27 @@ quitar EmailOps tú mismo.
 
 <!-- claim:priv-there-no-1 -->
 No hay cuenta que crear, ni registro, ni backend operado por nosotros — así que no hay ningún
-sitio al que se suba tu correo, ni nada que puedan vulnerar. La app habla exactamente con
+sitio al que se suba tu correo, ni nada que puedan vulnerar. La app habla solo con
 estos destinos, todos identificables:
 
 | Destino | Cuándo | ¿Contiene tu correo? |
 |---|---|---|
-| Tu proveedor de correo (Gmail, Microsoft Graph, tu servidor IMAP/SMTP) | En cada sincronización y envío | Sí — es tu buzón |
+| Tu proveedor de correo (Gmail, Microsoft Graph, tu servidor IMAP/SMTP) | En cada sincronización y envío, y una comprobación vacía cada pocos minutos, más a menudo mientras falla, para saber si hay conexión | Sí — es tu buzón |
 | Tu proveedor de calendario (Google, Outlook) | Sincronización de calendario, si está activada | Solo datos de calendario |
+| El servidor de un enlace de calendario al que te hayas suscrito | Cada pocos minutos, mientras el feed siga ahí | No |
+| Los servidores del remitente | Solo cuando cargas las imágenes remotas de un mensaje o confirmas **Cancelar suscripción** | No, pero el remitente puede llegar a saber que has sido tú |
 | Hugging Face | Solo mientras descargas un modelo de IA que hayas elegido | No |
 | getemailops.com | Una vez al día, para leer cuál es la última versión | No |
 | Tu servidor compatible con OpenAI | Solo si cambias el proveedor de IA a él | **Sí — los prompts incluyen contenido de correo** |
 | OpenRouter | Solo si cambias el proveedor de IA a él | **Sí — los prompts incluyen contenido de correo** |
+| Un servidor de herramientas externas (MCP) que hayas añadido | Solo cuando actualizas sus herramientas o en una llamada que has permitido | **Puede — los argumentos de una llamada pueden incluir texto de tu correo** |
 
 <!-- claim:priv-there-no-2 -->
-Salvo un servidor que ejecutes tú, la última fila es la única vía por la que tu correo puede llegar a un tercero, está desactivada
-por defecto y requiere un cambio deliberado en **Ajustes → IA: backend y modelos** más tu
-propia clave de API.
+Aparte de tus propios proveedores, tu correo solo puede llegar a un tercero por las tres últimas
+filas, y ninguna viene configurada al instalar EmailOps. OpenRouter está desactivado por defecto y
+requiere un cambio deliberado en **Ajustes → IA: backend y modelos** más tu propia clave de API.
+Una herramienta externa solo se ejecuta después de que añadas su servidor, actives la herramienta y
+permitas la llamada; consulta [Herramientas externas](../ai-features/#external-tools).
 
 <!-- claim:priv-there-no-5 -->
 Un servidor compatible con OpenAI en este ordenador mantiene tu correo en él. Uno en otra máquina
@@ -89,7 +94,7 @@ EmailOps no puede controlar qué conserva; consulta
 [un servidor compatible con OpenAI](../ai-features/#openai-compatible-server).
 
 <!-- claim:priv-there-no-3 -->
-Si la activas, cada petición indica a OpenRouter que use solo proveedores que no guarden lo que
+Si activas OpenRouter, cada petición le indica que use solo proveedores que no guarden lo que
 reciben ni entrenen con ello; un modelo que ningún proveedor así sirva se rechaza con un error,
 nunca se envía igualmente. **Solo retención cero**, en el mismo panel, lo restringe a
 proveedores que no conservan nada tras responder.

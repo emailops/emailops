@@ -9,16 +9,15 @@ priority.
 > [CHANGELOG.md](CHANGELOG.md). Restating the version number here only bought a
 > line that went stale every release — it read 0.6.6 while 0.6.8 was out.
 
-## Next up (targeting 0.7.0)
+## Next up
 
 - **Qwen 3.6 27B in the embedded catalog.** Add the unsloth `UD-Q4_K_XL`
   GGUF (~17.6 GB) as a chat option for Apple Silicon Macs with ≥24 GB RAM,
-  once `llama-cpp-2 > 0.1.146` ships bundling llama.cpp b9180+ (the version
-  that introduced Qwen 3.6's hybrid-attention support).
-- **Add more tools to the chat to control application**
-- **Allow to anonymize and copy a thread of emails**: this can be handy if users wants to share that with a remote LLM without exposing sensitive data.
+  if it measures better than the Qwen 3.5 27B it would sit next to.
+- **More chat tools that act on the app itself.**
+- **winget and Scoop packages for Windows.**
 
-## On the radar (0.7.0+)
+## On the radar
 
 - **Email-to-event.** The calendar itself has shipped (Google Calendar +
   Microsoft Graph, every calendar of an account in its own colour); what
@@ -38,8 +37,8 @@ priority.
   ~4–9B class (Qwen 3.5 9B, Qwen 3.5 4B and similar) often emit tool
   calls as plain text or stop at a "Drafting the reply…" narration
   instead of chaining `search_emails → generate_email_draft`. A
-  registry-aware text salvager and a one-shot nudge land in 0.5.x as
-  partial mitigations; longer term we want intent-based preseeded
+  registry-aware text salvager and a one-shot nudge already mitigate
+  part of it; longer term we want intent-based preseeded
   multi-call chains for draft / forward / reply requests, progressive
   nudging, and stricter JSON-schema requireds (e.g. `email_id` for
   reply drafts) so the model literally cannot omit the arg.
@@ -49,7 +48,7 @@ priority.
   messages), partial-batch failures + resume, history-id resets,
   attachment-only deltas, Outlook delta-token expiry, label / folder
   rename across runs, and rate-limit backoff. Goal: every regression
-  we currently catch by running `make demo` against a real account
+  we currently catch only by syncing a real account
   should be reproducible in CI from a cassette.
 - **Dependency hygiene.** `.github/dependabot.yml` is wired.
 - **Audit existing `#[allow(clippy::unwrap_used \| expect_used)]` opt-outs**

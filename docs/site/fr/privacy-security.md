@@ -66,21 +66,26 @@ retirer EmailOps vous-même.
 <!-- claim:priv-there-no-1 -->
 Il n'y a pas de compte à créer, pas d'inscription et aucun backend exploité par nous — donc
 nulle part où votre courrier puisse être téléversé, et rien à compromettre. L'application
-communique exactement avec ces destinations, toutes identifiables :
+ne communique qu'avec ces destinations, toutes identifiables :
 
 | Destination | Quand | Contient votre courrier ? |
 |---|---|---|
-| Votre fournisseur de messagerie (Gmail, Microsoft Graph, votre serveur IMAP/SMTP) | À chaque synchronisation et envoi | Oui — c'est votre boîte |
+| Votre fournisseur de messagerie (Gmail, Microsoft Graph, votre serveur IMAP/SMTP) | À chaque synchronisation et envoi, et une vérification vide toutes les quelques minutes, plus souvent tant qu'elle échoue, pour savoir s'il y a une connexion | Oui — c'est votre boîte |
 | Votre fournisseur d'agenda (Google, Outlook) | Synchronisation du calendrier, si activée | Données d'agenda uniquement |
+| Le serveur d'un lien de calendrier auquel vous êtes abonné | Toutes les quelques minutes, tant que le flux est présent | Non |
+| Les serveurs de l'expéditeur | Uniquement quand vous chargez les images distantes d'un message ou confirmez **Se désabonner** | Non, mais l'expéditeur peut parfois savoir que c'était vous |
 | Hugging Face | Uniquement pendant le téléchargement d'un modèle que vous avez choisi | Non |
 | getemailops.com | Une fois par jour, pour lire quelle est la dernière version | Non |
 | Votre serveur compatible OpenAI | Uniquement si vous basculez le fournisseur d'IA dessus | **Oui — les prompts contiennent le contenu des e-mails** |
 | OpenRouter | Uniquement si vous basculez le fournisseur d'IA dessus | **Oui — les prompts contiennent le contenu des e-mails** |
+| Un serveur d'outils externes (MCP) que vous avez ajouté | Uniquement quand vous actualisez ses outils, ou pour un appel que vous avez autorisé | **C'est possible — les arguments d'un appel peuvent contenir du texte de vos e-mails** |
 
 <!-- claim:priv-there-no-2 -->
-Hormis un serveur que vous faites tourner vous-même, la dernière ligne est le seul chemin par lequel votre courrier peut atteindre un tiers ; il est
-désactivé par défaut et exige une modification délibérée dans
-**Paramètres → IA : backend et modèles** ainsi que votre propre clé d'API.
+Hormis vos propres fournisseurs, votre courrier ne peut atteindre un tiers que par les trois
+dernières lignes, et aucune n'est configurée à l'installation d'EmailOps. OpenRouter est désactivé
+par défaut et exige une modification délibérée dans **Paramètres → IA : backend et modèles** ainsi
+que votre propre clé d'API. Un outil externe ne s'exécute qu'une fois que vous avez ajouté son
+serveur, activé l'outil et autorisé l'appel ; voir [Outils externes](../ai-features/#external-tools).
 
 <!-- claim:priv-there-no-5 -->
 Un serveur compatible OpenAI sur cet ordinateur y garde votre courrier. Un serveur sur une autre
@@ -89,7 +94,7 @@ courrier y sera envoyé et qu'EmailOps ne peut pas contrôler ce qu'il conserve 
 [un serveur compatible OpenAI](../ai-features/#openai-compatible-server).
 
 <!-- claim:priv-there-no-3 -->
-Si vous l'activez, chaque requête demande à OpenRouter de n'utiliser que des fournisseurs qui ne
+Si vous activez OpenRouter, chaque requête lui demande de n'utiliser que des fournisseurs qui ne
 conservent pas ce qu'ils reçoivent et ne s'en servent pas pour l'entraînement ; un modèle
 qu'aucun fournisseur de ce type ne sert est refusé avec une erreur, jamais envoyé malgré tout.
 **Rétention zéro uniquement**, dans le même panneau, restreint cela aux fournisseurs qui ne

@@ -46,7 +46,7 @@ pub(crate) use events::emit_account_log;
 pub use events::SyncProgress;
 pub use folders::{create_folder, delete_folder, move_email, move_emails, rename_folder, MoveFailure, MoveReport};
 pub(crate) use history_refresh::history_cursor_key;
-pub use html_sanitizer::sanitize_outgoing_html;
+pub use html_sanitizer::{sanitize_outgoing_html, sanitize_outgoing_html_with_diagnostics, SanitizedHtmlReport};
 pub use inline_repair::body_with_inline_images;
 pub use mailbox_state::{delete_email, delete_email_with_provider, mark_as_read, mark_as_read_with_provider};
 pub use provider::build_provider;

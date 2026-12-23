@@ -14,9 +14,19 @@
 // everywhere.
 
 import { useCallback, useEffect, useState } from 'react';
+import { create } from 'zustand';
 import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
 import { useLogStore } from '@/stores/logStore';
+
+/** Counts the changes to the preference and the allowlist, so every email that
+ *  is open reads both again. */
+const useSettingsChanges = create(() => ({ count: 0 }));
+
+/** Call after saving `privacy.allow_remote_content`, or trusting or revoking a sender. */
+export function remoteContentSettingsChanged(): void {
+  useSettingsChanges.setState((s) => ({ count: s.count + 1 }));
+}
 
 export interface RemoteContentPolicy {
   /**
@@ -54,7 +64,9 @@ export function useRemoteContentPolicy(
   const [showImages, setShowImages] = useState(false);
   const [isTrusted, setIsTrusted] = useState<boolean | null>(null);
 
-  // The preference is global, so it is read once per mount.
+  // The preference is global, so it is read on mount and after each change.
+  const settingsChanges = useSettingsChanges((s) => s.count);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: settingsChanges is a trigger, not a value read inside the effect.
   useEffect(() => {
     let cancelled = false;
     api
@@ -70,14 +82,19 @@ export function useRemoteContentPolicy(
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [settingsChanges]);
 
-  // Reset per-email overrides whenever a new email is shown, then check whether
-  // this sender is on the allowlist for the current account.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: emailKey is a trigger, not a value read inside the effect — without it a one-off "show images" would carry over to the next email from the same sender.
+  // Reset per-email overrides whenever a new email is shown. Apart from the
+  // lookup below, so a settings change does not blank the open email.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these are triggers, not values read inside the effect — without emailKey a one-off "show images" would carry over to the next email from the same sender.
   useEffect(() => {
     setShowImages(false);
     setIsTrusted(null);
+  }, [emailKey, accountId, senderEmail]);
+
+  // Check whether this sender is on the allowlist for the current account.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: emailKey and settingsChanges are triggers, not values read inside the effect.
+  useEffect(() => {
     if (!senderEmail || !accountId) {
       setIsTrusted(false);
       return;
@@ -98,10 +115,14 @@ export function useRemoteContentPolicy(
     return () => {
       cancelled = true;
     };
-  }, [emailKey, accountId, senderEmail, addLog]);
+  }, [emailKey, accountId, senderEmail, settingsChanges, addLog]);
 
   const allowOnce = useCallback(() => setShowImages(true), []);
-  const markSenderTrusted = useCallback(() => setIsTrusted(true), []);
+  const markSenderTrusted = useCallback(() => {
+    setIsTrusted(true);
+    // Other open emails of this sender look it up again.
+    remoteContentSettingsChanged();
+  }, []);
 
   return {
     ready: allowRemoteContent !== null && isTrusted !== null,

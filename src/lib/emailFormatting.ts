@@ -374,6 +374,8 @@ export function getSafeExternalUrl(value: string): string | null {
 
 export interface ParsedMailto {
   to: string[];
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   body: string;
 }
@@ -386,12 +388,18 @@ function safeDecode(value: string): string {
   }
 }
 
+/** The distinct addresses of comma-separated, already decoded lists. */
+function mailtoAddresses(lists: string[]): string[] {
+  const addresses = lists.flatMap((list) => list.split(',')).map((address) => address.trim().toLowerCase());
+  return [...new Set(addresses.filter((address) => address.includes('@')))];
+}
+
 /**
- * Parse a `mailto:` URL (RFC 6068) into compose-prefill fields. Returns null
- * unless at least one valid address is present, so callers can fall through
- * to their existing link handling for junk hrefs.
+ * Parse a `mailto:` URL (RFC 6068) into compose-prefill fields. A link the
+ * system hands to EmailOps may name nobody ("share by email" links carry only
+ * a subject and a body). Any other header, attachments included, is ignored.
  */
-export function parseMailtoUrl(value: string): ParsedMailto | null {
+export function parseMailtoRequest(value: string): ParsedMailto | null {
   if (!/^mailto:/i.test(value)) return null;
 
   const rest = value.slice('mailto:'.length);
@@ -401,7 +409,7 @@ export function parseMailtoUrl(value: string): ParsedMailto | null {
 
   let subject = '';
   let body = '';
-  const queryAddresses: string[] = [];
+  const lists = { to: [safeDecode(pathPart)], cc: [] as string[], bcc: [] as string[] };
   for (const pair of queryPart.split('&')) {
     if (!pair) continue;
     const eq = pair.indexOf('=');
@@ -409,20 +417,26 @@ export function parseMailtoUrl(value: string): ParsedMailto | null {
     const raw = eq === -1 ? '' : pair.slice(eq + 1);
     if (key === 'subject') subject = safeDecode(raw.replace(/\+/g, ' '));
     else if (key === 'body') body = safeDecode(raw.replace(/\+/g, ' '));
-    else if (key === 'to') queryAddresses.push(safeDecode(raw));
+    else if (key === 'to' || key === 'cc' || key === 'bcc') lists[key].push(safeDecode(raw));
   }
 
-  const to: string[] = [];
-  const seen = new Set<string>();
-  for (const chunk of [safeDecode(pathPart), ...queryAddresses]) {
-    for (const candidate of chunk.split(',')) {
-      const address = candidate.trim().toLowerCase();
-      if (!address.includes('@') || seen.has(address)) continue;
-      seen.add(address);
-      to.push(address);
-    }
-  }
+  const cc = mailtoAddresses(lists.cc);
+  const bcc = mailtoAddresses(lists.bcc);
+  return {
+    to: mailtoAddresses(lists.to),
+    ...(cc.length > 0 && { cc }),
+    ...(bcc.length > 0 && { bcc }),
+    subject,
+    body,
+  };
+}
 
-  if (to.length === 0) return null;
-  return { to, subject, body };
+/**
+ * [`parseMailtoRequest`] for a link inside an email: null unless it names at
+ * least one valid address, so callers can fall through to their existing link
+ * handling for junk hrefs.
+ */
+export function parseMailtoUrl(value: string): ParsedMailto | null {
+  const mailto = parseMailtoRequest(value);
+  return mailto && mailto.to.length > 0 ? mailto : null;
 }

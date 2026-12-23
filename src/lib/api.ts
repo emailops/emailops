@@ -94,6 +94,7 @@ import type {
   SenderStatus,
   SharedDoc,
   SignatureInput,
+  SignatureInspection,
   SmartFilterPref,
   SmartFilterSuggestion,
   StorageStats,
@@ -212,6 +213,12 @@ export async function isOnline(): Promise<boolean> {
   return invoke('is_online');
 }
 
+/** Ask the backend to check the connection now; the result arrives as an
+ *  `app-connectivity-changed` event. */
+export async function recheckConnectivity(): Promise<void> {
+  return invoke('recheck_connectivity');
+}
+
 /** Save IMAP settings. An empty `password` means "keep the stored one" — the
  *  dialog never receives the current password, so it cannot echo it back. */
 export async function updateImapCredentials(accountId: string, credentials: ImapCredentialsView): Promise<void> {
@@ -283,6 +290,10 @@ export async function getAccountSignature(accountId: string): Promise<AccountSig
 /** Save the account's signature; the backend sanitizes the HTML and returns what it stored. */
 export async function saveAccountSignature(accountId: string, signature: SignatureInput): Promise<AccountSignature> {
   return invoke('save_account_signature', { accountId, signature });
+}
+
+export async function inspectSignatureHtml(html: string): Promise<SignatureInspection> {
+  return invoke('inspect_signature_html', { html });
 }
 
 /** The signature Gmail's own client uses for this account, sanitized and not
@@ -2437,6 +2448,35 @@ export interface PickedDataFolder {
 export interface DataMoveProgress {
   copiedBytes: number;
   totalBytes: number;
+}
+
+/** Settings → System. `null` marks what this system or package cannot do. */
+export interface SystemIntegration {
+  keepRunning: boolean | null;
+  openAtLogin: boolean;
+  defaultMailApp: boolean | null;
+}
+
+export async function getSystemIntegration(): Promise<SystemIntegration> {
+  return invoke('get_system_integration');
+}
+
+export async function setOpenAtLogin(enabled: boolean): Promise<void> {
+  return invoke('set_open_at_login', { enabled });
+}
+
+export async function requestDefaultMailApp(): Promise<void> {
+  return invoke('request_default_mail_app');
+}
+
+/** Lock the app now that unsaved work is saved (see `app-locking`). */
+export async function finishLocking(): Promise<void> {
+  return invoke('finish_locking');
+}
+
+/** The `mailto:` links waiting to be opened, each handed out once. */
+export async function takeMailtoRequests(): Promise<string[]> {
+  return invoke('take_mailto_requests');
 }
 
 export async function getDataLocation(): Promise<DataLocationInfo> {
