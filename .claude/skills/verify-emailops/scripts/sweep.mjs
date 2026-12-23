@@ -70,6 +70,8 @@ await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@email
 
 // ---------- Inbox ----------
 await click('button=Inbox'); await sleep(1500);
+// Switching account selects the Primary tab; the steps below start on All.
+await js(() => document.querySelectorAll('[role="tab"]')[0]?.click()); await sleep(1500);
 await step('Inbox', 'lista inicial', 'la bandeja de la cuenta demo muestra filas', async () => { const r = await rows(); return ok(r > 5, `${r} filas`, `solo ${r} filas`); });
 await step('Inbox', 'pestañas de categoría', 'una cuenta IMAP no muestra las pestañas propias de Gmail; Primary deja fuera el correo de la categoría updates que All enseña', async () => {
   const labels = await js(() => [...document.querySelectorAll('[role="tab"]')].map((t) => t.innerText.trim().split('\n')[0]));
