@@ -110,8 +110,7 @@ export function reduceTranslationFailed(
 // `requestId` so `translate()` replays them immediately instead of dropping the
 // event and stranding the email in `pendingTranslate`.
 type EarlyTranslateOutcome =
-  | { kind: 'translated'; event: EmailTranslatedEvent }
-  | { kind: 'failed'; event: TranslationFailedEvent };
+  { kind: 'translated'; event: EmailTranslatedEvent } | { kind: 'failed'; event: TranslationFailedEvent };
 
 const MAX_EARLY_TRANSLATE_BUFFER = 64;
 const earlyTranslateOutcomes = new Map<string, EarlyTranslateOutcome>();

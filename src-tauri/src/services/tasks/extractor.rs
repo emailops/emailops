@@ -118,8 +118,23 @@ pub async fn extract_batch(
         &format!("Extracting tasks from {} new emails", ids.len()),
     );
 
-    let ai = match AiService::new(db.clone()) {
-        Ok(svc) => svc,
+    let outcome = match AiService::new(db.clone()) {
+        Ok(ai) => {
+            let outcome = run_batch(db, &ai, &owner_email, &ids, cfg, cancel).await;
+            emit_log(
+                app,
+                if outcome.failed > 0 { "warn" } else { "success" },
+                "tasks",
+                &format!(
+                    "Extracted tasks for {}/{} emails (skipped={}, failed={})",
+                    outcome.extracted,
+                    ids.len(),
+                    outcome.skipped,
+                    outcome.failed
+                ),
+            );
+            outcome
+        }
         Err(e) => {
             emit_log(
                 app,
@@ -127,23 +142,12 @@ pub async fn extract_batch(
                 "tasks",
                 &format!("task extractor disabled (no AI provider): {e}"),
             );
-            return run_heuristic_only(db, &owner_email, &ids, cfg).await;
+            run_heuristic_only(db, &owner_email, &ids, cfg).await?
         }
     };
-
-    let outcome = run_batch(db, &ai, &owner_email, &ids, cfg, cancel).await;
-    emit_log(
-        app,
-        if outcome.failed > 0 { "warn" } else { "success" },
-        "tasks",
-        &format!(
-            "Extracted tasks for {}/{} emails (skipped={}, failed={})",
-            outcome.extracted,
-            ids.len(),
-            outcome.skipped,
-            outcome.failed
-        ),
-    );
+    if outcome.extracted > 0 {
+        crate::services::events::emit("tasks-changed", serde_json::json!({ "accountId": account_id }));
+    }
     Ok(outcome)
 }
 

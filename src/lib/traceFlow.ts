@@ -25,16 +25,7 @@ export type FlowKind =
 
 /** Label ids of the numbers in a step's details section (translated by the panel). */
 export type FlowDetailLabel =
-  | 'latency'
-  | 'prefill'
-  | 'kvCache'
-  | 'cache'
-  | 'toolCalls'
-  | 'chars'
-  | 'hits'
-  | 'route'
-  | 'reason'
-  | 'status';
+  'latency' | 'prefill' | 'kvCache' | 'cache' | 'toolCalls' | 'chars' | 'hits' | 'route' | 'reason' | 'status';
 
 export interface FlowDetail {
   label: FlowDetailLabel;

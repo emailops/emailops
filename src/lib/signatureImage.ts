@@ -70,8 +70,7 @@ export interface SignatureImageDeps {
 }
 
 export type PreparedSignatureImage =
-  | { ok: true; dataUrl: string; width: number; height: number }
-  | { ok: false; code: SignatureImageError };
+  { ok: true; dataUrl: string; width: number; height: number } | { ok: false; code: SignatureImageError };
 
 /** Turn a picked file into the data URL to insert, or the reason it cannot be. */
 export async function prepareSignatureImage(file: File, deps: SignatureImageDeps): Promise<PreparedSignatureImage> {

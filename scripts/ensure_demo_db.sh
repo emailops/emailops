@@ -14,11 +14,18 @@ embed_target="${3:?embed make target is required}"
 db="$demo_dir/emailops.db"
 stamp="$db.stamp"
 
-# The DB is built from the generator and the migrations, so a hash of their
-# content says whether it is stale. mtimes cannot: a fresh worktree checks
-# every file out as new, and a rebuild from there wipes a demo dir it shares
-# with the main checkout.
-inputs="$( { printf '%s\n' src-tauri/migrations/V*.sql; cat scripts/generate_demo_db.py src-tauri/migrations/V*.sql; } | git hash-object --stdin)"
+# The DB is built from the generator, its data modules/fixtures, and the
+# migrations, so a hash of their content says whether it is stale. mtimes
+# cannot: a fresh worktree checks every file out as new, and a rebuild from
+# there wipes a demo dir it shares with the main checkout.
+extra_inputs=()
+for p in scripts/demo_data/*.py scripts/demo_fixtures/*; do
+  [ -f "$p" ] && extra_inputs+=("$p")
+done
+inputs="$( {
+  printf '%s\n' src-tauri/migrations/V*.sql "${extra_inputs[@]}"
+  cat scripts/generate_demo_db.py "${extra_inputs[@]}" src-tauri/migrations/V*.sql
+} | git hash-object --stdin)"
 
 if [ ! -f "$db" ]; then
   echo "[demo] no demo DB found — building one"
@@ -27,7 +34,7 @@ elif [ -f "$stamp" ] && [ "$(cat "$stamp")" != "$inputs" ]; then
   # A DB built before the generator changed lacks its new threads, and one
   # built before a migration misses its tables; the eval cases written
   # against them fail on a stale DB, not on the model.
-  echo "[demo] generate_demo_db.py or a migration changed since the demo DB was built — rebuilding"
+  echo "[demo] demo generator, fixtures, or a migration changed since the demo DB was built — rebuilding"
   make "$db_target"
 else
   # Also compare the DB's schema version with the newest migration file. A
@@ -46,7 +53,8 @@ if ! sqlite3 "$db" "SELECT 1 FROM embedding_chunks LIMIT 1;" 2>/dev/null | grep 
   make "$embed_target"
 fi
 
-# The demo calendar is anchored to "now" (tomorrow 10:00 is always the next
-# meeting) so the calendar chat evals stay deterministic however old the DB is.
+# The demo calendar, snoozes, and scheduled outbox are anchored to "now"
+# (tomorrow 10:00 is always the next meeting) so the calendar evals and demo
+# views stay deterministic however old the DB is.
 lang=en; case "$db_target" in *-es) lang=es;; esac
 uv run scripts/generate_demo_db.py --refresh-calendar --lang "$lang" --demo-db "$db" >/dev/null

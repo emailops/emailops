@@ -1,8 +1,7 @@
 import type { Email } from '@/types';
 
 export type ThreadViewItem =
-  | { type: 'email'; email: Email; index: number }
-  | { type: 'collapsed'; count: number; emailIds: string[] };
+  { type: 'email'; email: Email; index: number } | { type: 'collapsed'; count: number; emailIds: string[] };
 
 /**
  * Given a list of thread emails (oldest first), returns the items to render.

@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as api from '@/lib/api';
@@ -329,6 +330,22 @@ export function TagBoardView({
     if (!accountId) return;
     void loadColumns();
   }, [accountId, loadColumns]);
+
+  // Reload TagBoard blocks automatically when classification / reclassify-all
+  // / rule reclassification finishes for an account in the current scope.
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    const unlistenPromise = listen<{ accountId: string; status: string }>('classification-progress', ({ payload }) => {
+      if (!active || payload.status !== 'complete') return;
+      if (queryAccountId !== null && payload.accountId !== queryAccountId) return;
+      void loadColumns();
+    });
+    return () => {
+      active = false;
+      void unlistenPromise.then((fn) => fn());
+    };
+  }, [accountId, queryAccountId, loadColumns]);
 
   // Hidden-block prefs and the category set this scope can offer.
   useEffect(() => {

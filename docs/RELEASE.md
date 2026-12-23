@@ -13,6 +13,10 @@ Use the Makefile release targets; do not hand-roll `npm run tauri build` command
 - Always run the matching `verify-*` target before publishing a DMG; it checks codesigning, architectures, Gatekeeper assessment, notarization stapling (app and DMG), that the app carries no Hardened Runtime exception entitlements, and (on macOS) that both slices are present so the single DMG really does launch everywhere. `scripts/verify_mac.sh <app> <dmg>` also checks a downloaded release.
 - Homebrew: after the DMGs are uploaded to the GitHub release, run `make cask` to regenerate `homebrew/Casks/emailops.rb` from the release assets (GitHub-computed sha256 digests, per-arch URLs) and copy it into the `emailops/homebrew-tap` repo. Full flow and invariants: `homebrew/README.md`. Never replace a DMG asset on an already-tagged release — the cask pins its sha256.
 
+## winget and Scoop
+
+After the release is published, run `make windows-manifests` to regenerate `packaging/windows/` from its assets and publish the result as `packaging/windows/README.md` explains. Never replace `EmailOps-windows-setup.exe` on an already-tagged release: both manifests pin its sha256.
+
 ## Linux / Windows
 
 Use the Makefile release targets (`scripts/build_platform.sh`, `scripts/verify_platform.sh`, `scripts/dist_platform.sh`, `scripts/bootstrap_platform.sh` — one script per concern, dispatched by platform argument); do not hand-roll `npm run tauri build` commands.
