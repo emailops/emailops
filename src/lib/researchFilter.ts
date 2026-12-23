@@ -3,16 +3,7 @@
  *  judge whether the search makes sense before starting it. Pure. */
 
 export type ResearchFilterField =
-  | 'from'
-  | 'to'
-  | 'with'
-  | 'subject'
-  | 'query'
-  | 'intent'
-  | 'topic'
-  | 'since'
-  | 'until'
-  | 'unread';
+  'from' | 'to' | 'with' | 'subject' | 'query' | 'intent' | 'topic' | 'since' | 'until' | 'unread';
 
 export interface ResearchFilterPart {
   field: ResearchFilterField;

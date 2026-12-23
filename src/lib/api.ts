@@ -315,14 +315,7 @@ export async function getAvailableCategories(accountId: string): Promise<string[
  *  folder, a `folder:` view); `starred` lists starred mail wherever it is;
  *  `snoozed` lists snoozed conversations, soonest wake first. */
 export type MailboxView =
-  | 'inbox'
-  | 'sent'
-  | 'spam'
-  | 'deleted'
-  | 'archive'
-  | 'starred'
-  | 'snoozed'
-  | `folder:${string}`;
+  'inbox' | 'sent' | 'spam' | 'deleted' | 'archive' | 'starred' | 'snoozed' | `folder:${string}`;
 
 /** A custom IMAP folder discovered on the server, as stored by sync. */
 export interface Folder {
@@ -498,14 +491,7 @@ export interface ThreadRef {
 /** Thread-level mailbox actions, pushed to the provider (Gmail labels, Graph,
  *  IMAP flags/moves). Mirrors the Rust `ThreadAction`. */
 export type ThreadAction =
-  | 'markRead'
-  | 'markUnread'
-  | 'star'
-  | 'unstar'
-  | 'archive'
-  | 'moveToInbox'
-  | 'notSpam'
-  | 'delete';
+  'markRead' | 'markUnread' | 'star' | 'unstar' | 'archive' | 'moveToInbox' | 'notSpam' | 'delete';
 
 /** A thread an action could not be applied to; `code`/`params`/`message` are
  *  the `AppError` wire shape, so `errorText(failure)` renders it. */
