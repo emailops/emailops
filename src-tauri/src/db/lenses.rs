@@ -1533,7 +1533,7 @@ mod tests {
         }
     }
 
-    /// Regression: scope edits coming from the frontend's `LensScopeEditor`
+    /// Regression: scope edits coming from the frontend's `LensConfigModal`
     /// must round-trip through `update_lens` and survive a subsequent
     /// `get_lens`. Uses the exact JSON shape `buildScope()` emits — camelCase
     /// keys, `null` for cleared fields, ISO direction string — so that any
