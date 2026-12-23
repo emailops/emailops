@@ -9,14 +9,16 @@
 // DOMPurify) couldn't reach the parent DOM even if they survived.
 //
 // The bridge script we inject is the *only* trusted JS that runs inside the
-// frame. It handles three things via postMessage:
+// frame. It handles these things via postMessage:
 //   - auto-height (ResizeObserver on documentElement → `height` message)
 //   - link click interception (capture-phase listener → `link` message; parent
 //     decides whether to open via Tauri shell after a confirmation modal)
 //   - in-frame search highlighting (wraps text matches in `<mark>` and scrolls
 //     the first hit into view)
+//   - http: images that could not be loaded over https: (`insecureImagesFailed`
+//     message; the parent shows a warning above the message)
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getSafeExternalUrl, type ParsedMailto, parseMailtoUrl } from '@/lib/emailFormatting';
 import { type EmailSchemePlan, LIGHT_EMAIL_PLAN, planEmailScheme } from '@/lib/emailScheme';
@@ -125,6 +127,27 @@ export const BRIDGE_SCRIPT = String.raw`
       adaptSchemeRules(rule, force);
     }
   }
+  // The frame asks for http: images over https: (see UPGRADE_REMOTE_IMAGES_CSP),
+  // so one that fails usually sits on a server without https:. Hidden images
+  // (a mobile-only copy of a block) and tracking pixels are left out: nobody
+  // misses them. Listening starts here, in <head>, because an image can fail
+  // before DOMContentLoaded.
+  var insecureFailed = [];
+  function isUnseen(img){
+    for (var n = img; n; n = n.parentElement){
+      if (getComputedStyle(n).display === 'none') return true;
+    }
+    return [img.getAttribute('width'), img.getAttribute('height'), img.style.width, img.style.height]
+      .some(function(size){ return parseFloat(size) <= 1; });
+  }
+  document.addEventListener('error', function(e){
+    var img = e.target;
+    if (!img || img.tagName !== 'IMG') return;
+    if (!/^\s*http:/i.test(img.getAttribute('src') || '') || isUnseen(img)) return;
+    if (insecureFailed.indexOf(img) !== -1) return;
+    insecureFailed.push(img);
+    send({ type: 'insecureImagesFailed', count: insecureFailed.length });
+  }, true);
   function init(){
     var force = document.documentElement.getAttribute('data-dark-rules') === 'force';
     for (var s = 0; s < document.styleSheets.length; s++){
@@ -372,6 +395,13 @@ export const FRAME_BASE_CSS = `
  */
 const BLOCK_REMOTE_IMAGES_CSP = 'img-src data: blob: cid:';
 
+/**
+ * Per-frame policy while remote content is allowed. The inherited app CSP
+ * refuses `http:` images, which plenty of newsletters still use, so the frame
+ * asks for them over `https:`. It also covers `srcset` and CSS `url()`.
+ */
+const UPGRADE_REMOTE_IMAGES_CSP = 'upgrade-insecure-requests';
+
 /** The dark canvas behind a message on the dark theme (the app's `--eo-surface`). */
 const DARK_CANVAS = '#111827';
 
@@ -417,13 +447,12 @@ export function buildSrcDoc(
   allowRemoteContent: boolean,
   plan: EmailSchemePlan = LIGHT_EMAIL_PLAN,
 ): string {
-  const csp = allowRemoteContent
-    ? ''
-    : `<meta http-equiv="Content-Security-Policy" content="${BLOCK_REMOTE_IMAGES_CSP}">\n`;
+  const csp = allowRemoteContent ? UPGRADE_REMOTE_IMAGES_CSP : BLOCK_REMOTE_IMAGES_CSP;
   const htmlAttrs = plan.darkRules === 'force' ? ' data-dark-rules="force"' : '';
   const metaScheme = plan.canvas === 'dark' && !plan.invert ? 'dark' : 'light';
   return `<!doctype html><html${htmlAttrs}><head>
-${csp}<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta charset="utf-8">
 <meta name="color-scheme" content="${metaScheme}">
 <base target="_top">
 <style>${FRAME_BASE_CSS}${frameSchemeCss(plan)}</style>
@@ -447,6 +476,7 @@ export function EmailHtmlFrame({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(40);
   const [confirmUrl, setConfirmUrl] = useState<string | null>(null);
+  const [insecureFailed, setInsecureFailed] = useState(0);
 
   // On the dark theme the message is shown dark whenever it can be; the
   // planner reads the message's markup, so the frame never looks inside the DOM.
@@ -454,6 +484,11 @@ export function EmailHtmlFrame({
   const scheme = colorScheme ?? appScheme;
   const plan = useMemo(() => planEmailScheme(schemeSource, scheme), [schemeSource, scheme]);
   const srcDoc = useMemo(() => buildSrcDoc(html, allowRemoteContent, plan), [html, allowRemoteContent, plan]);
+
+  // The count belongs to the document that reported it. A layout effect, so the
+  // old warning is never painted over the new message.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: srcDoc is a trigger, not a value read inside the effect.
+  useLayoutEffect(() => setInsecureFailed(0), [srcDoc]);
 
   useEffect(() => {
     function onMessage(e: MessageEvent) {
@@ -506,6 +541,8 @@ export function EmailHtmlFrame({
             });
           }
         }
+      } else if (data.type === 'insecureImagesFailed' && typeof data.count === 'number') {
+        setInsecureFailed(data.count);
       } else if (data.type === 'link' && typeof data.href === 'string') {
         const href = data.href;
         if (href.startsWith('#')) return;
@@ -550,6 +587,14 @@ export function EmailHtmlFrame({
 
   return (
     <>
+      {insecureFailed > 0 && (
+        <div
+          role="status"
+          className="px-4 py-2 mb-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800 flex-shrink-0"
+        >
+          {t('inbox:emailView.insecureImagesFailed', { count: insecureFailed })}
+        </div>
+      )}
       <iframe
         ref={frameRef}
         title={title ?? t('inbox:emailView.frameTitle')}

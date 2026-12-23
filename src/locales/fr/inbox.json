@@ -141,6 +141,8 @@
     "openAttachment": "Ouvrir",
     "viewThread": "Voir le fil",
     "remoteImagesBlocked": "Les images distantes ont été bloquées pour préserver votre confidentialité.",
+    "insecureImagesFailed_one": "{{count}} image n'a pas pu être chargée. Son adresse n'est pas sécurisée (http://) et elle ne s'est pas chargée via une connexion sécurisée (https://).",
+    "insecureImagesFailed_other": "{{count}} images n'ont pas pu être chargées. Leurs adresses ne sont pas sécurisées (http://) et elles ne se sont pas chargées via une connexion sécurisée (https://).",
     "frameTitle": "Contenu du courriel",
     "openLinkTitle": "Ouvrir le lien ?",
     "openInBrowser": "Ouvrir dans le navigateur",

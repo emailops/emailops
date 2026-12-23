@@ -76,7 +76,7 @@ describe('AttachmentViewer', () => {
     const srcdoc = frame()?.getAttribute('srcdoc') ?? '';
     expect(srcdoc).toContain('<p>Invoice</p>');
     expect(srcdoc).not.toContain(TRACKER);
-    expect(srcdoc).toContain('Content-Security-Policy');
+    expect(srcdoc).toContain('img-src data:');
     expect(api.isSenderTrusted).toHaveBeenCalledWith('acct-1', 'sender@example.com');
   });
 

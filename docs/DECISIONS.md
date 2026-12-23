@@ -5803,3 +5803,18 @@ others until the user switched.
 **Rejected:**
 - *Keeping the first account as the default:* it depends on the sidebar order, not on where new
   mail is.
+
+## 2026-12-23 — Remote `http:` images in email load over https, never in the clear
+
+**Decision:** When remote content is allowed, the email frame declares
+`upgrade-insecure-requests`, so `http:` images are requested over `https:`. The app CSP keeps
+refusing `http:` in `img-src`. When a visible
+`<img>` fails that way, a warning above the message says so (CSS backgrounds report no error, so
+they stay blank).
+**Context:** Newsletters still use `http:` image addresses, and the app CSP silently blocked them
+even for trusted senders.
+**Rejected:**
+- *Adding `http:` to the app CSP `img-src`*: anyone on the network could see which images a
+  message loads, or replace them.
+- *Rewriting addresses in the sanitizer*: `src`, `srcset`, `background` and CSS `url()` each need
+  their own rule, while the policy covers them all.

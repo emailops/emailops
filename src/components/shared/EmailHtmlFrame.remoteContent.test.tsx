@@ -2,7 +2,7 @@
 // the sanitizer cannot rewrite every CSS url() (a <style> block's background
 // images are left as written), and the app CSP allows https: images. A
 // per-frame CSP limited to inline sources closes that. With remote content on,
-// no extra policy is added.
+// the frame's policy only upgrades http: loads to https:.
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -51,7 +51,9 @@ describe('EmailHtmlFrame remote content policy', () => {
     expect(imgSrc).not.toContain('*');
   });
 
-  it('does not restrict the frame when remote content is allowed', () => {
-    expect(frameCsp(true)).toBeNull();
+  // The app CSP allows https: images only, so an http:// one stays blank
+  // unless the frame asks for it over https.
+  it('loads http images over https, and restricts nothing, when remote content is allowed', () => {
+    expect(frameCsp(true)).toBe('upgrade-insecure-requests');
   });
 });
