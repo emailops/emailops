@@ -14,7 +14,9 @@ files go next: packaging/windows/README.md.
 from __future__ import annotations
 
 import json
+import re
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -32,8 +34,11 @@ def fetch_release(tag: str | None) -> dict:
         f"https://api.github.com/repos/{REPO}/releases/{which}",
         headers={"Accept": "application/vnd.github+json"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.URLError as error:
+        sys.exit(f"ERROR: could not read release {tag or 'latest'} from GitHub: {error}")
 
 
 def winget_file(kind: str, version: str, body: str) -> str:
@@ -110,6 +115,8 @@ def scoop_manifest(version: str, sha: str) -> str:
 
 def write_manifests(release: dict, out: Path) -> str:
     tag = release["tag_name"]
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        sys.exit(f"ERROR: {tag} is not a vX.Y.Z release tag.")
     if release.get("draft") or release.get("prerelease"):
         sys.exit(f"ERROR: {tag} is a draft or a pre-release; publish it first.")
     digest = next((a.get("digest") or "" for a in release["assets"] if a["name"] == ASSET), "")

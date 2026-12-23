@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,15 @@ def test_winget_manifests_describe_the_default_installer(tmp_path):
         {"Architecture": "x64", "InstallerUrl": URL, "InstallerSha256": SHA.upper()}
     ]
     assert installer["Scope"] == "user"
+    assert installer["InstallerType"] == "nullsoft"
+    # Without a `publisher`, Tauri registers the second part of the identifier.
+    config = json.loads((SCRIPT.parent.parent / "src-tauri" / "tauri.conf.json").read_text())
+    product = config["productName"]
+    publisher = config["bundle"].get("publisher") or config["identifier"].split(".")[1]
+    assert installer["ProductCode"] == product
+    assert installer["AppsAndFeaturesEntries"] == [
+        {"DisplayName": product, "Publisher": publisher, "ProductCode": product}
+    ]
 
 
 def test_scoop_manifest_extracts_the_installer_and_updates_itself(tmp_path):
@@ -63,9 +73,27 @@ def test_scoop_manifest_extracts_the_installer_and_updates_itself(tmp_path):
         _release(assets=[{"name": "EmailOps-windows-setup.exe", "digest": None}]),
         _release(draft=True),
         _release(prerelease=True),
+        _release(tag_name="9.9.9"),
+        _release(tag_name="v9.9.9-rc1"),
     ],
 )
 def test_refuses_a_release_that_cannot_be_installed_from(tmp_path, release):
     with pytest.raises(SystemExit):
         gen.write_manifests(release, tmp_path)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.HTTPError("https://api.github.com", 404, "Not Found", None, None),
+        urllib.error.URLError("no network"),
+    ],
+)
+def test_a_release_that_cannot_be_read_ends_with_a_clear_error(monkeypatch, failure):
+    def fail(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(gen.urllib.request, "urlopen", fail)
+    with pytest.raises(SystemExit, match="ERROR: could not read release v9.9.9"):
+        gen.fetch_release("v9.9.9")

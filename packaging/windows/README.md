@@ -30,7 +30,9 @@ Users will install with `winget install EmailOps.EmailOps`.
    ```
 
    Then check that `winget list EmailOps` shows the same version, and that
-   `winget uninstall EmailOps.EmailOps` removes it.
+   `winget uninstall EmailOps.EmailOps` removes it, including the sign-in and
+   email-link entries if they were turned on. Try it too on a machine that has
+   EmailOps from the `.msi`.
 2. In a fork of [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs),
    copy the three files to `manifests/e/EmailOps/EmailOps/<version>/`.
 3. Open one pull request per version, with nothing else in it. The first one asks
@@ -38,11 +40,23 @@ Users will install with `winget install EmailOps.EmailOps`.
 
 ## Scoop
 
-Scoop unpacks the installer instead of running it, so nothing is written to the
-registry and WebView2 has to be on the machine already.
+Scoop unpacks the installer instead of running it, so the install itself registers
+nothing with Windows and WebView2 has to be on the machine already.
+
+**Do not publish it before the uninstall leftovers are solved.** From the first
+release after v0.7.1, EmailOps writes to `HKCU` when the user turns on opening at
+sign-in or email links (`src-tauri/src/util/autostart.rs`, `default_mail_app.rs`).
+`scoop uninstall` leaves those entries pointing at a deleted program. The manifest
+needs an uninstall script that removes them, only on a real uninstall (not on
+`scoop update`) and only when they point into Scoop's folder. It has to be written
+and tested on Windows.
 
 1. On a Windows machine: `scoop install packaging\windows\scoop\emailops.json`,
-   then open EmailOps from the Start menu.
+   open EmailOps from the Start menu, and check that:
+   - a local AI action works, which proves the unpacked files are complete;
+   - notifications appear: Scoop's shortcut may lack the app ID Windows wants;
+   - sign-in and email links still work after `scoop update` (quit EmailOps from
+     the tray first).
 2. Publish it in one of these:
    - a bucket of our own, `emailops/scoop-bucket`, with the file under `bucket/`:
      `scoop bucket add emailops https://github.com/emailops/scoop-bucket`;
