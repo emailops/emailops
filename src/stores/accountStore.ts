@@ -7,8 +7,8 @@ import type { Account } from '@/types';
  * Sentinel `activeAccountId` for the unified ("All accounts") view.
  *
  * Deliberately NOT `null`: `null` already means "no accounts exist", and
- * `fetchAccounts()` auto-selects the first account whenever `activeAccountId`
- * is falsy — a `null`-based unified mode would be evicted on every refetch
+ * `fetchAccounts()` picks an initial view whenever `activeAccountId` is
+ * falsy — a `null`-based unified mode would be evicted on every refetch
  * (reorder, settings save, account add). The sentinel is truthy, so every
  * existing `if (!activeAccountId)` guard keeps its current meaning.
  *
@@ -22,6 +22,12 @@ export const ALL_ACCOUNTS_ID = '__all_accounts__';
 
 export function isUnifiedMode(id: string | null): boolean {
   return id === ALL_ACCOUNTS_ID;
+}
+
+/** View the app opens on: "All accounts" when the sidebar offers it (more than
+ *  one account), the only account otherwise, `null` with none. */
+export function planInitialAccountId(accounts: Account[]): string | null {
+  return accounts.length > 1 ? ALL_ACCOUNTS_ID : (accounts[0]?.id ?? null);
 }
 
 /** Account id to send to backend queries: `null` in unified mode (maps to
@@ -323,7 +329,7 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
       const accounts = await api.listAccounts();
       set({ accounts, isLoading: false });
       if (accounts.length > 0 && !get().activeAccountId) {
-        set({ activeAccountId: accounts[0].id });
+        set({ activeAccountId: planInitialAccountId(accounts) });
       }
     } catch (error) {
       set({ error: errorText(error), errorAccountId: null, isLoading: false });

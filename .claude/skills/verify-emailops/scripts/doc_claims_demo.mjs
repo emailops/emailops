@@ -28,6 +28,9 @@ export default (h) => async function demoCases() {
     await sleep(1600);
   };
   const DEMO = ['ulises@emailopslabs.dev', 'ulises@fastmail.com'];
+  // Read before anything is clicked: the view the app opened on.
+  const openedOn = await js(() => [...document.querySelectorAll('li > div')].filter((d) => d.classList.contains('bg-primary-600')).map((d) => d.innerText.trim()).join(', '));
+  await account(DEMO[0]);
   // The right dock holds the chat or the day agenda, one at a time, and remembers which (`right_dock_content`).
   // Cases that need the chat put it back, so a run that ended on the agenda does not fail the next one.
   const dockChat = async () => {
@@ -100,6 +103,13 @@ export default (h) => async function demoCases() {
     return ok(fromEach.length === DEMO.length && DEMO.every((m) => allScreen.includes(m)),
       `«All accounts» mezcla hilos de ${fromEach.join(' y ')}, que siguen como vistas propias`,
       `«All accounts» solo contiene hilos de ${fromEach.join(', ') || 'ninguna cuenta'}`);
+  });
+  await claim('start-connect-5', 'vista al abrir', {
+    covers: ['The app opens on it.'],
+    how: 'Antes de pulsar nada en el buzón demo, que tiene varias cuentas, lee qué entrada de la lista de cuentas está seleccionada.',
+  }, async ({ doc }) => {
+    doc.match(/The app opens on it/);
+    return ok(openedOn.startsWith('All accounts'), 'la app abre con «All accounts» seleccionada', `la app abre con «${openedOn || 'nada'}» seleccionado`);
   });
   await claim('feat-unified-inbox-1', 'bandeja unificada', {
     covers: ['An All accounts view merges every enabled mailbox into one list, alongside the per-account views.'],

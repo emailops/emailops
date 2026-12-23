@@ -34,7 +34,7 @@ EmailOps prend en charge :
 <!-- claim:start-connect-5 -->
 Ajoutez d'autres comptes quand vous voulez avec le bouton **+** à côté de **Comptes** dans la
 barre latérale. Avec plusieurs comptes connectés, vous obtenez une boîte unifiée « Tous les
-comptes » en plus des vues par compte.
+comptes » en plus des vues par compte. L'application s'ouvre dessus.
 
 ## Disposition de la boîte {#inbox-layout}
 

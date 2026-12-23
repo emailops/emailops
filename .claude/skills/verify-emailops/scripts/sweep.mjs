@@ -60,8 +60,18 @@ async function step(feature, name, expect, fn) {
 }
 const ok = (cond, good, bad) => cond ? good : `FAIL: ${bad}`;
 
+// ---------- Arranque ----------
+await step('Inbox', 'arranque en All accounts', 'con más de una cuenta, la app abre con All accounts seleccionada en la barra lateral', async () => {
+  const selected = await js(() => [...document.querySelectorAll('nav li > div, aside li > div')].filter((d) => d.classList.contains('bg-primary-600')).map((d) => d.innerText.trim()));
+  return ok(selected.some((s) => s.startsWith('All accounts')), 'All accounts seleccionada', `seleccionado: ${selected.join(', ') || 'nada'}`);
+});
+// The steps below read the work account's own inbox.
+await click('//nav[@data-testid="sidebar-nav"]//button[contains(., "ulises@emailopslabs.dev")]'); await sleep(1500);
+
 // ---------- Inbox ----------
 await click('button=Inbox'); await sleep(1500);
+// Switching account selects the Primary tab; the steps below start on All.
+await js(() => document.querySelectorAll('[role="tab"]')[0]?.click()); await sleep(1500);
 await step('Inbox', 'lista inicial', 'la bandeja de la cuenta demo muestra filas', async () => { const r = await rows(); return ok(r > 5, `${r} filas`, `solo ${r} filas`); });
 await step('Inbox', 'pestañas de categoría', 'una cuenta IMAP no muestra las pestañas propias de Gmail; Primary deja fuera el correo de la categoría updates que All enseña', async () => {
   const labels = await js(() => [...document.querySelectorAll('[role="tab"]')].map((t) => t.innerText.trim().split('\n')[0]));
@@ -834,7 +844,9 @@ await step('Lenses', 'abrir el correo de una fila', 'clic en el asunto de una fi
   const moved = await js(() => { const x = document.querySelector('button[title="Open in the inbox"]'); x?.click(); return !!x; }); await sleep(1800);
   const inbox = await js(() => ({ h1: document.querySelector('header h1')?.textContent.trim() || '', table: !!document.querySelector('table th')?.offsetParent }));
   // Back from the thread must land on the inbox list, not on the Lens.
-  await leaveThread(); const list = { h2: await headerText(), rows: (await listRowTexts()).length };
+  // With the display asleep the window paints no frames, and the list learns it is visible again up to a few seconds late.
+  await leaveThread(); await b.waitUntil(async () => (await listRowTexts()).length > 0, { timeout: 8000 }).catch(() => {});
+  const list = { h2: await headerText(), rows: (await listRowTexts()).length };
   return ok(r.h1 === hit && r.table && r.selected === 1 && moved && inbox.h1 === hit && !inbox.table && /^Inbox/.test(list.h2) && list.rows > 0, `«${hit}» junto a la tabla y después en la bandeja`, `fila «${hit}», al lado=${JSON.stringify(r)}, botón=${moved}, en la bandeja=${JSON.stringify(inbox)}, al volver=${JSON.stringify(list)}`);
 });
 
