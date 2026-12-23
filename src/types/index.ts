@@ -471,9 +471,7 @@ export interface InboxTabCountQuery {
 }
 
 export type InboxTabKey =
-  | { kind: 'all' }
-  | { kind: 'category'; category: EmailCategory }
-  | { kind: 'virtual'; id: string };
+  { kind: 'all' } | { kind: 'category'; category: EmailCategory } | { kind: 'virtual'; id: string };
 
 /** Where a page of a list with a query continues. Opaque to the UI: it comes
  *  from one page and goes back with the next. */

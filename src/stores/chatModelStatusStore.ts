@@ -59,8 +59,7 @@ function percentOf(part: number, total: number): number {
 }
 
 export type StoppedDownload =
-  | { kind: 'failed'; modelId: string; error: string }
-  | { kind: 'interrupted'; modelId: string; percent: number };
+  { kind: 'failed'; modelId: string; error: string } | { kind: 'interrupted'; modelId: string; percent: number };
 
 /** The status-bar line for a download that stopped, or `null` when there is
  *  nothing to resume: no download was ever started, or the model cannot be

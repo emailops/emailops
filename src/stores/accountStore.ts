@@ -94,9 +94,7 @@ export interface FailedAdd {
 
 /** What the error banner's "Sign in again" button does — see `planSignInAgain`. */
 export type SignInAgainPlan =
-  | { kind: 'reauth'; accountId: string }
-  | { kind: 'add'; provider: 'gmail' | 'outlook' }
-  | { kind: 'none' };
+  { kind: 'reauth'; accountId: string } | { kind: 'add'; provider: 'gmail' | 'outlook' } | { kind: 'none' };
 
 /**
  * Decide what "Sign in again" should do for the error currently shown.

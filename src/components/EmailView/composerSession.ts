@@ -81,12 +81,7 @@ export function isOnlyMessage(email: Email, threadEmails: Email[]): boolean {
 }
 
 export type ComposerScopeKey =
-  | 'reply'
-  | 'replyAllMessage'
-  | 'replyAllThread'
-  | 'forwardMessage'
-  | 'forwardThread'
-  | 'draft';
+  'reply' | 'replyAllMessage' | 'replyAllThread' | 'forwardMessage' | 'forwardThread' | 'draft';
 
 /** Which scope line the panel shows (`compose:scope.<key>`). A restored draft
  *  whose recipients match no mode is named neutrally. */

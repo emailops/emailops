@@ -2,17 +2,7 @@ import { create } from 'zustand';
 
 export type LogLevel = 'info' | 'warn' | 'error' | 'debug' | 'success';
 export type LogSource =
-  | 'sync'
-  | 'ai'
-  | 'search'
-  | 'account'
-  | 'system'
-  | 'embeddings'
-  | 'attachments'
-  | 'chat'
-  | 'memory'
-  | 'tasks'
-  | 'lens';
+  'sync' | 'ai' | 'search' | 'account' | 'system' | 'embeddings' | 'attachments' | 'chat' | 'memory' | 'tasks' | 'lens';
 
 export interface LogEntry {
   id: number;
