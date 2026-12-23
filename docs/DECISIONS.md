@@ -5797,7 +5797,9 @@ digest proves only that a file matches the release page, not that the project ma
 
 **Decision:** When remote content is allowed, the email frame declares
 `upgrade-insecure-requests`, so `http:` images are requested over `https:`. The app CSP keeps
-refusing `http:` in `img-src`.
+refusing `http:` in `img-src`. When a visible
+`<img>` fails that way, a warning above the message says so (CSS backgrounds report no error, so
+they stay blank).
 **Context:** Newsletters still use `http:` image addresses, and the app CSP silently blocked them
 even for trusted senders.
 **Rejected:**

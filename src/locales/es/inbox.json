@@ -141,6 +141,8 @@
     "openAttachment": "Abrir",
     "viewThread": "Ver hilo",
     "remoteImagesBlocked": "Se han bloqueado las imágenes remotas para proteger tu privacidad.",
+    "insecureImagesFailed_one": "No se ha podido cargar {{count}} imagen. Tiene una dirección no segura (http://) y no se ha cargado por una conexión segura (https://).",
+    "insecureImagesFailed_other": "No se han podido cargar {{count}} imágenes. Tienen direcciones no seguras (http://) y no se han cargado por una conexión segura (https://).",
     "frameTitle": "Contenido del correo",
     "openLinkTitle": "¿Abrir enlace?",
     "openInBrowser": "Abrir en el navegador",

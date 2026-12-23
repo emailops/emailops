@@ -141,6 +141,8 @@
     "openAttachment": "Open",
     "viewThread": "View thread",
     "remoteImagesBlocked": "Remote images were blocked to protect your privacy.",
+    "insecureImagesFailed_one": "{{count}} image could not be loaded. It has an insecure address (http://), and it did not load over a secure connection (https://).",
+    "insecureImagesFailed_other": "{{count}} images could not be loaded. They have insecure addresses (http://), and they did not load over a secure connection (https://).",
     "frameTitle": "Email content",
     "openLinkTitle": "Open link?",
     "openInBrowser": "Open in browser",

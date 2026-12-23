@@ -141,6 +141,8 @@
     "openAttachment": "Öffnen",
     "viewThread": "Thread anzeigen",
     "remoteImagesBlocked": "Externe Bilder wurden zum Schutz deiner Privatsphäre blockiert.",
+    "insecureImagesFailed_one": "{{count}} Bild konnte nicht geladen werden. Es hat eine unsichere Adresse (http://) und ließ sich über eine sichere Verbindung (https://) nicht laden.",
+    "insecureImagesFailed_other": "{{count}} Bilder konnten nicht geladen werden. Sie haben unsichere Adressen (http://) und ließen sich über eine sichere Verbindung (https://) nicht laden.",
     "frameTitle": "E-Mail-Inhalt",
     "openLinkTitle": "Link öffnen?",
     "openInBrowser": "Im Browser öffnen",

@@ -91,8 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mail only (#423).
 - **Images with an `http://` address never loaded.** Many newsletters still link
   their images that way, and they stayed blank even after **Show images** or for
-  a trusted sender. EmailOps now asks for them over `https://`. An image whose
-  server has no `https://` still does not load.
+  a trusted sender. EmailOps now asks for them over `https://`. When an
+  image in the message cannot be loaded that way, a warning above the message says so.
 - **The remote content setting did not reach the open email.** Turning
   **Settings → Privacy → Allow remote content in emails** on or off, or revoking
   a trusted sender there, now updates the email behind the dialog, its banner

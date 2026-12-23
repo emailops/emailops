@@ -141,6 +141,8 @@
     "openAttachment": "打开",
     "viewThread": "查看会话",
     "remoteImagesBlocked": "为保护隐私，远程图片已被阻止。",
+    "insecureImagesFailed_one": "{{count}} 张图片无法加载。图片地址不安全 (http://)，且无法通过安全连接 (https://) 加载。",
+    "insecureImagesFailed_other": "{{count}} 张图片无法加载。图片地址不安全 (http://)，且无法通过安全连接 (https://) 加载。",
     "frameTitle": "邮件内容",
     "openLinkTitle": "要打开链接吗？",
     "openInBrowser": "在浏览器中打开",
