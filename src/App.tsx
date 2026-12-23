@@ -104,6 +104,7 @@ import {
   viewModeToMailbox,
 } from '@/lib/viewNavigation';
 import {
+  ALL_ACCOUNTS_ID,
   isUnifiedMode,
   planChatAccountChange,
   planSignInAgain,
@@ -1258,17 +1259,42 @@ function AppInner() {
     );
 
     // Refresh tag-filtered inbox views (virtual categories, Primary with
-    // hideFromPrimary, secondary tag chips) and tab unread badges once a
-    // classification/reclassify batch completes.
+    // hideFromPrimary, secondary tag chips), tab unread badges and the
+    // left-sidebar Smart Filters (plus an active sidebar tag filter) when
+    // classification, reclassify-all or rule reclassification commits a
+    // batch (every 20 emails) or finishes.
+    const CLASSIFIED_FILTER_TYPES = new Set(['company', 'priority', 'intent', 'topic']);
     unlisteners.push(
-      listen<{ status: string; total: number }>('classification-progress', (event) => {
-        if (event.payload.status === 'complete' && event.payload.total > 0) {
-          setTabUnreadRefreshNonce((n) => n + 1);
-        }
-        if (shouldRefetchOnClassificationComplete(viewModeRef.current, inboxQueryFilterRef.current, event.payload)) {
-          silentRefetchEmailsRef.current();
-        }
-      }),
+      listen<{ accountId: string; status: string; current: number; total: number }>(
+        'classification-progress',
+        (event) => {
+          const { accountId, status, current, total } = event.payload;
+          const isComplete = status === 'complete';
+          const isBatchFlush = status === 'classifying' && current > 0 && current % 20 === 0;
+          if (!isComplete && !isBatchFlush) return;
+
+          useFilterStore
+            .getState()
+            .refreshTags(accountId)
+            .catch((error) => {
+              addLog('error', 'system', `Failed to refresh smart filters after classification: ${errorText(error)}`);
+            });
+
+          if (!isComplete) return;
+          if (total > 0) setTabUnreadRefreshNonce((n) => n + 1);
+          const filterState = useFilterStore.getState();
+          const currentScope = filterState.currentAccountId;
+          const inScope = currentScope === ALL_ACCOUNTS_ID || currentScope === accountId;
+          const sidebarFilterAffected =
+            inScope && !!filterState.activeFilter && CLASSIFIED_FILTER_TYPES.has(filterState.activeFilter.type);
+          if (
+            sidebarFilterAffected ||
+            shouldRefetchOnClassificationComplete(viewModeRef.current, inboxQueryFilterRef.current, event.payload)
+          ) {
+            silentRefetchEmailsRef.current();
+          }
+        },
+      ),
     );
 
     // Chat streaming — tokens and source citations from the backend chat service.
@@ -1556,8 +1582,16 @@ function AppInner() {
   useEffect(() => {
     if (lastEnabledAccountsKey.current === enabledAccountsKey) return;
     lastEnabledAccountsKey.current = enabledAccountsKey;
-    if (isUnified) refetchEmailsRef.current();
-  }, [isUnified, enabledAccountsKey]);
+    if (isUnified) {
+      refetchEmailsRef.current();
+      useFilterStore
+        .getState()
+        .refreshTags()
+        .catch((error) => {
+          addLog('error', 'system', `Failed to refresh smart filters after account toggle: ${errorText(error)}`);
+        });
+    }
+  }, [isUnified, enabledAccountsKey, addLog]);
 
   const handleSearchSelect = useCallback(
     (email: Parameters<typeof selectEmail>[0]) => {
