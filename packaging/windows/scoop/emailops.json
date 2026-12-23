@@ -1,0 +1,29 @@
+{
+    "version": "0.7.1",
+    "description": "Privacy-first, AI-native email client that runs its AI on your computer",
+    "homepage": "https://getemailops.com",
+    "license": "Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/emailops/emailops/releases/download/v0.7.1/EmailOps-windows-setup.exe#/dl.7z",
+            "hash": "65f49ba496cfbb6efd5cc021dbc78fe3e2fd4a61ee468332c76bd861f5127f7d"
+        }
+    },
+    "post_install": "Remove-Item \"$dir\\`$PLUGINSDIR\", \"$dir\\uninstall.exe\" -Force -Recurse -ErrorAction Ignore",
+    "shortcuts": [
+        [
+            "emailops.exe",
+            "EmailOps"
+        ]
+    ],
+    "checkver": {
+        "github": "https://github.com/emailops/emailops"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/emailops/emailops/releases/download/v$version/EmailOps-windows-setup.exe#/dl.7z"
+            }
+        }
+    }
+}

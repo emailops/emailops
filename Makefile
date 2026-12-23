@@ -1,4 +1,4 @@
-.PHONY: eval-plan eval-research-mode eval-forms eval-lenses eval-classify bench-oneshot-kv report-oneshot bench-models bench-ab dev dev-fresh dev-prod dev-trace demo demo-db demo-embed demo-es demo-db-es demo-embed-es check gates lint fmt test test-fast lint-fast check-fast clippy-fast cli cli-run cli-fast install-cli cli-demo cli-eval cli-bench build clean link-target worktree-setup disk-report disk-clean install hooks eval-index eval-all eval-junk bootstrap-mac build-mac verify-mac dist-mac build-cli-mac verify-cli-mac dist-cli-mac cask fetch-bundled-models bundled-skills security-audit-skill record-cassette list-cassette-accounts bootstrap-linux build-linux verify-linux dist-linux bootstrap-windows build-windows verify-windows dist-windows testvm-status testvm-linux testvm-windows testvm-start testvm-stop testvm-destroy docs-check docs-gen model-memory coverage coverage-rust coverage-ts mutants
+.PHONY: eval-plan eval-research-mode eval-forms eval-lenses eval-classify bench-oneshot-kv report-oneshot bench-models bench-ab dev dev-fresh dev-prod dev-trace demo demo-db demo-embed demo-es demo-db-es demo-embed-es check gates lint fmt test test-fast lint-fast check-fast clippy-fast cli cli-run cli-fast install-cli cli-demo cli-eval cli-bench build clean link-target worktree-setup disk-report disk-clean install hooks eval-index eval-all eval-junk bootstrap-mac build-mac verify-mac dist-mac build-cli-mac verify-cli-mac dist-cli-mac cask windows-manifests fetch-bundled-models bundled-skills security-audit-skill record-cassette list-cassette-accounts bootstrap-linux build-linux verify-linux dist-linux bootstrap-windows build-windows verify-windows dist-windows testvm-status testvm-linux testvm-windows testvm-start testvm-stop testvm-destroy docs-check docs-gen model-memory coverage coverage-rust coverage-ts mutants
 
 # ── Shell requirements ───────────────────────────────────────────────────────
 # Every recipe here assumes GNU make plus a POSIX shell: targets use `VAR=x cmd`
@@ -688,6 +688,13 @@ dist-cli-mac:
 #   make cask TAG=v0.6.2   # from a specific tag
 cask:
 	bash scripts/generate_cask.sh $(TAG)
+
+# Regenerate the winget and Scoop manifests (packaging/windows) from the
+# published release, like `make cask`. How to publish them: packaging/windows/README.md.
+#   make windows-manifests              # from the latest release
+#   make windows-manifests TAG=v0.7.1   # from a specific tag
+windows-manifests:
+	python3 scripts/generate_windows_manifests.py $(TAG)
 
 # Probe every OpenRouter embedding model for 768-dimension output under the
 # app's privacy routing (no provider that trains on or stores prompts), to pick
