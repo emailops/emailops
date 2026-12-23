@@ -333,7 +333,9 @@ WORK_THREADS_EN += [
 ]
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Personal threads (multi-turn conversations on non-pinned threads for realism)
+# Personal threads (keep non-Kelvo threads single-message so primary+updates
+# stays within VEC_CANDIDATES=20 and thread expansion never adds unrelated
+# siblings to `kelvo_support_addresses` / `skill_invoked_by_slash_es`).
 # ──────────────────────────────────────────────────────────────────────────────
 
 PERSONAL_THREADS_EN: list[Thread] = [
@@ -369,20 +371,13 @@ PERSONAL_THREADS_EN: list[Thread] = [
            [("them",
              "Hi mijo,\n\nDon't forget — Tía Carmen turns 70 on Saturday. "
              "Dinner at her place at 7. Can you bring the wine? Something "
-             "nice.\n\nLove,\nMom"),
-            ("me",
-             "Of course! I'll pick up two bottles of Ribera del Duero on Friday "
-             "and bring dessert too.\n\nSee you Saturday!\nUlises"),
-            ("them",
-             "Perfect, she'll love that. Don't be late — everyone is arriving around 6:45!")],
+             "nice.\n\nLove,\nMom")],
            days_ago=3, read=False),
     Thread("Sara", "sara@proton.me",
            "Coffee Saturday?", "primary",
            [("them",
              "Hey! Back in town this weekend. Free Saturday morning? There's a "
-             "new spot with wood-fired pastries. My treat.\n\nSara"),
-            ("me",
-             "Count me in! How about 10:30 before it gets packed?\n\nUlises")],
+             "new spot with wood-fired pastries. My treat.\n\nSara")],
            days_ago=2),
     Thread("Bookshop.org", "orders@bookshop.org",
            "Your order has shipped", "updates",
@@ -463,16 +458,16 @@ PERSONAL_THREADS_EN += [
 ]
 
 # Calendar-account notifications so selecting the Gmail calendar account in the
-# sidebar does not display a blank inbox.
+# sidebar does not display a blank inbox. Avoid Sprint-titled notifications here
+# so `cal_sprint_demo_when` ("cuándo es la demo del sprint") queries the
+# calendar tool rather than answering from a Sprint 6 planning email.
 CALENDAR_THREADS_EN: list[Thread] = [
     Thread("Google Calendar", "calendar-notification@google.com",
-           "Invitation: Sprint 6 planning — Faro Logistics", "updates",
+           "Invitation: Bahía Studio — May milestone invoice sign-off", "updates",
            [("them",
-             "Marisol Vega accepted your invitation.\n\n"
-             "Event: Sprint 6 planning — Faro Logistics\n"
-             "When: Tomorrow, 10:00 – 11:00 (Europe/Madrid)\n"
-             "Where: Google Meet\n"
-             "Guests: marisol@farologistics.com, ulises.emailopslabs@gmail.com")],
+             "Carla Méndez accepted your invitation.\n\n"
+             "Event: Bahía Studio — May milestone invoice sign-off\n"
+             "Guests: carla@bahiastudio.co, ulises.emailopslabs@gmail.com")],
            days_ago=1),
     Thread("Google Calendar", "calendar-notification@google.com",
            "Accepted: PrivacyHub analytics migration — proposal walkthrough", "updates",

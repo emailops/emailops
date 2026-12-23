@@ -949,11 +949,29 @@ class ShowcaseFeaturesPopulateCleanly(unittest.TestCase):
                 ).fetchone()[0]
                 self.assertIn("marisol@farologistics.com", attendees)
 
-                # Calendar account inbox is non-empty
+                # Calendar account inbox is non-empty, and never carries a
+                # Sprint-titled notification that would intercept `cal_sprint_demo_when`
+                # before the chat calls `list_calendar_events`.
                 cal_emails = conn.execute(
                     "SELECT COUNT(*) FROM emails WHERE account_id = ?", (locale.calendar.id,)
                 ).fetchone()[0]
                 self.assertGreaterEqual(cal_emails, 3)
+                sprint_cal_emails = conn.execute(
+                    "SELECT COUNT(*) FROM emails WHERE account_id = ? AND lower(subject) LIKE '%sprint%'",
+                    (locale.calendar.id,),
+                ).fetchone()[0]
+                self.assertEqual(sprint_cal_emails, 0)
+
+                # Personal account primary+updates stays within VEC_CANDIDATES (20)
+                # in EN so Kelvo support evals do not drop support addresses or
+                # pull unrelated thread-expanded siblings.
+                if locale.code == "en":
+                    personal_rag = conn.execute(
+                        "SELECT COUNT(*) FROM emails "
+                        "WHERE account_id = ? AND category IN ('primary', 'updates')",
+                        (locale.personal.id,),
+                    ).fetchone()[0]
+                    self.assertLessEqual(personal_rag, 20)
 
                 # Saved chat seeded in both EN and ES
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM chat_conversations").fetchone()[0], 1)
