@@ -3,7 +3,7 @@
 
 - id: demo_proposals_sent
   question: "emails where I sent proposals to clients"
-  account: alex@example.com
+  account: ulises@emailopslabs.dev
   judge_criteria: |
     Relevant emails are sent by the user and directly transmit a commercial
     proposal, quote, SOW, or similar sales document to a client or prospect.

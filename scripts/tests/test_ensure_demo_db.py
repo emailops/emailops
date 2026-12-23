@@ -104,3 +104,21 @@ def test_db_without_stamp_at_current_schema_is_kept(tmp_path):
     (tmp_path / "demo" / "emailops.db.stamp").unlink()
 
     assert _run(tmp_path) == []
+
+
+def test_changed_demo_data_module_or_fixture_rebuilds(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "scripts" / "demo_data").mkdir(parents=True)
+    (repo / "scripts" / "demo_fixtures").mkdir(parents=True)
+    mod = repo / "scripts" / "demo_data" / "showcase.py"
+    fix = repo / "scripts" / "demo_fixtures" / "chat_reasoning_en.json"
+    mod.write_text("# v1\n")
+    fix.write_text('{"v": 1}\n')
+    assert _run(tmp_path) == ["demo-db"]
+    assert _run(tmp_path) == []
+
+    mod.write_text("# v2\n")
+    assert _run(tmp_path) == ["demo-db"]
+
+    fix.write_text('{"v": 2}\n')
+    assert _run(tmp_path) == ["demo-db"]

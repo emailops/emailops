@@ -12,9 +12,22 @@ set -euo pipefail
 demo_db="${1:?demo DB path is required}"
 shift
 
+lang="en"
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--lang" ]; then
+    lang="$arg"
+    prev=""
+  elif [ "$arg" = "--lang" ]; then
+    prev="--lang"
+  fi
+done
+
 schema_dir="$(mktemp -d)"
 trap 'rm -rf "$schema_dir"' EXIT
 
 cargo run --release --manifest-path src-tauri/Cargo.toml --example embed_demo_db -- \
   --init-schema --demo-dir "$schema_dir"
 uv run scripts/generate_demo_db.py --prod-db "$schema_dir/emailops.db" --demo-db "$demo_db" "$@"
+cargo run --release --manifest-path src-tauri/Cargo.toml --example embed_demo_db -- \
+  --seed-eo-docs --demo-dir "$(dirname "$demo_db")" --lang "$lang"

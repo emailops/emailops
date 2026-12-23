@@ -54,18 +54,22 @@ class DemoIdIsAFunctionOfItsKey(unittest.TestCase):
 
 class NoUnseededRandomnessLeaksBackIn(unittest.TestCase):
     def test_the_generator_never_calls_uuid4(self):
-        # Parsed, not grepped: the prose in `demo_id`'s own docstring names
-        # uuid.uuid4() to explain why it is gone, and a regex would trip on it.
-        tree = ast.parse(pathlib.Path(gen.__file__).read_text(encoding="utf-8"))
-        calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "uuid4"
-        ]
+        # Parsed, not grepped: scans both the entrypoint and every module under
+        # `scripts/demo_data/` so unseeded randomness can never sneak back in.
+        root = pathlib.Path(gen.__file__).resolve().parent
+        files = [pathlib.Path(gen.__file__).resolve(), *sorted((root / "demo_data").glob("*.py"))]
+        calls = []
+        for path in files:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "uuid4"
+                ):
+                    calls.append(f"{path.name}:{node.lineno}")
         self.assertEqual(
-            [f"line {c.lineno}" for c in calls],
+            calls,
             [],
             "uuid.uuid4() ignores the module seed — use demo_id() so eval cases "
             "can pin an id and have it survive the next `make demo-db`",
@@ -678,3 +682,286 @@ class SentInvoicesShareTheWorkInvoiceTag(unittest.TestCase):
         before = gen.RNG.getstate()
         self._seeded(gen.LOCALE_EN)
         self.assertEqual(gen.RNG.getstate(), before)
+
+
+class FtsRowidsStayAlignedWithParentTables(unittest.TestCase):
+    """V047 switched FTS delete triggers to `WHERE rowid = old.rowid`. Both
+    `insert_email` and `_insert_memory_fact` must pass explicit `rowid` so
+    inserts after any deletion never drift out of alignment."""
+
+    def test_email_and_memory_fts_rowids_match_after_deletions(self):
+        conn = sqlite3.connect(":memory:")
+        conn.executescript(
+            """
+            CREATE TABLE emails (id TEXT PRIMARY KEY, account_id TEXT, thread_id TEXT, message_id TEXT,
+                subject TEXT, sender TEXT, sender_email TEXT, sender_domain TEXT, recipients_json TEXT,
+                cc_json TEXT, snippet TEXT, timestamp INTEGER, is_read INTEGER, is_deleted INTEGER,
+                triage_status TEXT, category TEXT, mailbox TEXT, raw_json TEXT, created_at INTEGER);
+            CREATE TABLE email_bodies (email_id TEXT PRIMARY KEY, body TEXT);
+            CREATE VIRTUAL TABLE emails_fts USING fts5(email_id UNINDEXED, subject, sender, body);
+            CREATE TABLE memory_facts (
+                 id TEXT PRIMARY KEY, account_id TEXT, subject_kind TEXT, subject_key TEXT,
+                 fact TEXT, source TEXT, source_email_id TEXT, confidence REAL, score REAL,
+                 status TEXT, last_used_at INTEGER, created_at INTEGER, updated_at INTEGER,
+                 domain TEXT, vigency TEXT, company TEXT);
+            CREATE VIRTUAL TABLE memory_facts_fts USING fts5(
+                fact_id UNINDEXED, fact, subject_key, tokenize='porter unicode61');
+            """
+        )
+        # Seed a dummy row at rowid 10 so subsequent inserts have non-1 rowids.
+        conn.execute(
+            "INSERT INTO emails (rowid, id, account_id, thread_id, message_id, subject, sender, sender_email,"
+            " sender_domain, recipients_json, cc_json, snippet, timestamp, is_read, is_deleted, category, mailbox,"
+            " created_at) VALUES (10, 'old', 'a', 't', 'm', 's', 'n', 'x@y.example', 'y.example', '[]', '[]',"
+            " '', 1, 1, 0, 'primary', 'inbox', 1)"
+        )
+        conn.execute("DELETE FROM emails WHERE id = 'old'")
+        eid = gen.insert_email(
+            conn, account=gen.LOCALE_EN.work, sender_name="Ana", sender_email="ana@example.com",
+            subject="Hello", body="World", timestamp=100, is_read=True, mailbox="inbox", category="primary",
+        )
+        erow = conn.execute("SELECT rowid FROM emails WHERE id = ?", (eid,)).fetchone()[0]
+        frow = conn.execute("SELECT rowid FROM emails_fts WHERE email_id = ?", (eid,)).fetchone()[0]
+        self.assertEqual(erow, frow)
+
+        conn.execute(
+            "INSERT INTO memory_facts (rowid, id, account_id, subject_kind, subject_key, fact, source,"
+            " confidence, score, status, created_at, updated_at) VALUES (20, 'f_old', 'a', 'user', 'self',"
+            " 'old', 'extraction', 0.9, 1.0, 'promoted', 1, 1)"
+        )
+        conn.execute("DELETE FROM memory_facts WHERE id = 'f_old'")
+        gen._insert_memory_fact(conn, gen.LOCALE_EN, "company", "acme.example", "Fact text", "Acme", 100)
+        mrow = conn.execute("SELECT rowid, id FROM memory_facts").fetchone()
+        mfrow = conn.execute("SELECT rowid FROM memory_facts_fts WHERE fact_id = ?", (mrow[1],)).fetchone()[0]
+        self.assertEqual(mrow[0], mfrow)
+
+
+class PinnedEvalEmailIdsRemainStable(unittest.TestCase):
+    """Enriching HTML bodies, CC headers, and showcase data must never change
+    the content-addressed IDs pinned in `src-tauri/evals/chat/cases/categories.yaml`."""
+
+    def test_categories_yaml_pinned_invoice_ids_are_unchanged(self):
+        # Compute directly with `demo_id` using the exact EN invoice inputs.
+        expected = {
+            ("Hetzner", "billing@hetzner.com", "Your Hetzner Cloud invoice for May 2026",
+             "Hi Ulises,\n\nYour Hetzner Cloud invoice for May 2026 is attached.\n\n"
+             "Servers: 2 × CPX31 (Falkenstein)\nThe full breakdown is in the PDF."): "demo_ddf50b8bd4ef015b",
+            ("BorgBase", "billing@borgbase.com", "BorgBase invoice for January 2026",
+             "Your BorgBase backup invoice for January 2026 is attached.\n\n"
+             "Repositories: 3 · 250 GB"): "demo_e359da93647fcd4c",
+            ("BorgBase", "billing@borgbase.com", "BorgBase invoice for April 2026",
+             "Your BorgBase backup invoice for April 2026 is attached.\n\n"
+             "Repositories: 3 · 250 GB"): "demo_66b00a9a6a9894d5",
+            ("BorgBase", "billing@borgbase.com", "BorgBase invoice for March 2026",
+             "Your BorgBase backup invoice for March 2026 is attached.\n\n"
+             "Repositories: 3 · 250 GB"): "demo_39c574899d0e4959",
+        }
+        for (_, sender, subj, body), want in expected.items():
+            got = gen.demo_id("demo_", gen.LOCALE_EN.work.id, sender, subj, "inbox", body, length=16)
+            self.assertEqual(got, want, subj)
+
+
+class SpanishLocaleHasFullParityWithEnglish(unittest.TestCase):
+    def test_spanish_uses_curated_threads_and_calendar_account(self):
+        es = gen.LOCALE_ES
+        self.assertGreaterEqual(len(es.work_threads), 20)
+        self.assertGreaterEqual(len(es.personal_threads), 8)
+        self.assertGreaterEqual(len(es.prospects), 6)
+        self.assertEqual(len(es.unclassified_leads), 3)
+        self.assertEqual(len(es.support), 3)
+        self.assertIsNotNone(es.calendar)
+        self.assertEqual(es.work.email, "ulises@emailopslabs.dev")
+        self.assertEqual(es.work.id, "demo-acct-work-es")
+        self.assertTrue(gen.DEMO_CHAT_FIXTURE_ES.is_file())
+
+
+class ShowcaseFeaturesPopulateCleanly(unittest.TestCase):
+    """Verify Tier 2 showcase seeders populate Lenses + charts, custom IMAP
+    folders, snoozes, signatures, junk/sender controls, rule suggestions, AI
+    draft, completed tasks, candidate memory, AI usage, secondary calendar,
+    ICS feed, and scheduled outbox without breaking existing invariants."""
+
+    def _full_db(self):
+        conn = sqlite3.connect(":memory:")
+        conn.executescript(
+            """
+            CREATE TABLE accounts (id TEXT PRIMARY KEY, provider TEXT, email TEXT, name TEXT,
+                created_at INTEGER, sort_order INTEGER, enabled INTEGER, sync_from_timestamp INTEGER, color TEXT);
+            CREATE TABLE sync_state (account_id TEXT PRIMARY KEY, last_sync_at INTEGER, history_id TEXT,
+                next_page_token TEXT, status TEXT, error TEXT);
+            CREATE TABLE user_preferences (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE emails (id TEXT PRIMARY KEY, account_id TEXT, thread_id TEXT, message_id TEXT,
+                subject TEXT, sender TEXT, sender_email TEXT, sender_domain TEXT, recipients_json TEXT,
+                cc_json TEXT, snippet TEXT, timestamp INTEGER, is_read INTEGER, is_deleted INTEGER,
+                triage_status TEXT, category TEXT, mailbox TEXT, raw_json TEXT, created_at INTEGER,
+                is_starred INTEGER NOT NULL DEFAULT 0, size_bytes INTEGER);
+            CREATE TABLE email_bodies (email_id TEXT PRIMARY KEY, body TEXT);
+            CREATE VIRTUAL TABLE emails_fts USING fts5(email_id UNINDEXED, subject, sender, body);
+            CREATE TABLE email_tags (email_id TEXT, tag_type TEXT, tag_value TEXT, confidence REAL,
+                created_at INTEGER, PRIMARY KEY (email_id, tag_type));
+            CREATE TABLE email_headers (email_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
+                from_raw TEXT, list_id TEXT, list_unsubscribe TEXT, list_unsubscribe_post TEXT,
+                precedence TEXT, received_count INTEGER NOT NULL DEFAULT 0, captured_at INTEGER NOT NULL);
+            CREATE TABLE email_junk (email_id TEXT PRIMARY KEY, account_id TEXT, spam_score REAL,
+                phish_score REAL, gray_score REAL, band TEXT, primary_kind TEXT, reasons_json TEXT,
+                method TEXT, model_version INTEGER, scored_at INTEGER, user_override TEXT, overridden_at INTEGER);
+            CREATE TABLE blocked_senders (account_id TEXT, address TEXT, created_at INTEGER,
+                PRIMARY KEY (account_id, address));
+            CREATE TABLE sender_unsubscribes (account_id TEXT, address TEXT, method TEXT, requested_at INTEGER,
+                PRIMARY KEY (account_id, address));
+            CREATE TABLE email_attachment_meta (id TEXT PRIMARY KEY, email_id TEXT, account_id TEXT,
+                provider_attachment_id TEXT, filename TEXT, mime_type TEXT, file_size INTEGER,
+                file_path TEXT, inline_data TEXT);
+            CREATE TABLE attachment_rules (id TEXT PRIMARY KEY, account_id TEXT, name TEXT,
+                sender_email_pattern TEXT, subject_pattern TEXT, filename_pattern TEXT, tags_json TEXT,
+                enabled INTEGER, created_at INTEGER, updated_at INTEGER);
+            CREATE TABLE attachments (id TEXT PRIMARY KEY, account_id TEXT, email_id TEXT, rule_id TEXT,
+                gmail_attachment_id TEXT, filename TEXT, mime_type TEXT, file_size INTEGER, file_path TEXT,
+                tags_json TEXT, sender_email TEXT, subject TEXT, email_timestamp INTEGER, created_at INTEGER);
+            CREATE TABLE attachment_rule_suggestions (id TEXT PRIMARY KEY, account_id TEXT, suggestion_key TEXT,
+                name TEXT, sender_email_pattern TEXT, filename_pattern TEXT, tags_json TEXT, email_count INTEGER,
+                first_seen INTEGER, last_seen INTEGER, sample_filenames_json TEXT, status TEXT,
+                created_at INTEGER, updated_at INTEGER);
+            CREATE TABLE drafts (id TEXT PRIMARY KEY, email_id TEXT, account_id TEXT, to_addresses_json TEXT,
+                subject TEXT, body TEXT, ai_generated INTEGER, status TEXT, created_at INTEGER,
+                updated_at INTEGER, provider_draft_id TEXT, cc_addresses_json TEXT, body_html TEXT,
+                provider_message_id TEXT, dirty INTEGER);
+            CREATE TABLE lenses (id TEXT PRIMARY KEY, name TEXT, icon TEXT, template_key TEXT, account_id TEXT,
+                scope_json TEXT, schema_json TEXT, prompt_text TEXT, prompt_version INTEGER DEFAULT 1,
+                model_provider TEXT, model_name TEXT, is_enabled INTEGER DEFAULT 1, sort_order INTEGER DEFAULT 0,
+                created_at INTEGER, updated_at INTEGER, chart_json TEXT);
+            CREATE TABLE lens_rows (lens_id TEXT, email_id TEXT, account_id TEXT, extracted_json TEXT,
+                overrides_json TEXT, prompt_version INTEGER, email_timestamp INTEGER, extracted_at INTEGER,
+                status TEXT DEFAULT 'ok', error_message TEXT, PRIMARY KEY (lens_id, email_id));
+            CREATE TABLE lens_runs (id TEXT PRIMARY KEY, lens_id TEXT, kind TEXT, started_at INTEGER,
+                finished_at INTEGER, status TEXT, processed INTEGER, total INTEGER, succeeded INTEGER,
+                failed INTEGER, error_message TEXT);
+            CREATE TABLE folders (id TEXT PRIMARY KEY, account_id TEXT, server_path TEXT, display_name TEXT,
+                role TEXT, delimiter TEXT, last_seen_at INTEGER, created_at INTEGER);
+            CREATE TABLE thread_snoozes (account_id TEXT, thread_id TEXT, snoozed_until INTEGER,
+                created_at INTEGER, woke_at INTEGER, PRIMARY KEY (account_id, thread_id));
+            CREATE TABLE account_signatures (account_id TEXT PRIMARY KEY, html TEXT, use_for_new INTEGER,
+                use_for_replies INTEGER, updated_at INTEGER);
+            CREATE TABLE pending_tasks (id TEXT PRIMARY KEY, account_id TEXT, title TEXT, detail TEXT,
+                source TEXT, source_email_id TEXT, source_thread_id TEXT, assignee TEXT, status TEXT,
+                priority TEXT, due_at INTEGER, completed_at INTEGER, created_at INTEGER, updated_at INTEGER,
+                company TEXT);
+            CREATE TABLE memory_facts (id TEXT PRIMARY KEY, account_id TEXT, subject_kind TEXT, subject_key TEXT,
+                fact TEXT, source TEXT, source_email_id TEXT, confidence REAL, score REAL, status TEXT,
+                last_used_at INTEGER, created_at INTEGER, updated_at INTEGER, domain TEXT, vigency TEXT,
+                company TEXT);
+            CREATE VIRTUAL TABLE memory_facts_fts USING fts5(
+                fact_id UNINDEXED, fact, subject_key, tokenize='porter unicode61');
+            CREATE TABLE thread_states (account_id TEXT, thread_id TEXT, awaiting TEXT, last_inbound_at INTEGER,
+                last_outbound_at INTEGER, last_touched_at INTEGER, summary TEXT, commitment TEXT,
+                deadline_at INTEGER, participants_json TEXT, updated_at INTEGER,
+                PRIMARY KEY (account_id, thread_id));
+            CREATE TABLE ai_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT, model TEXT,
+                operation TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cost_usd REAL,
+                timestamp INTEGER);
+            CREATE TABLE calendars (id TEXT PRIMARY KEY, account_id TEXT, provider_calendar_id TEXT, name TEXT,
+                color TEXT, is_primary INTEGER, access_role TEXT, is_visible INTEGER, sort_order INTEGER,
+                created_at INTEGER, updated_at INTEGER, owner_email TEXT);
+            CREATE TABLE calendar_events (id TEXT PRIMARY KEY, account_id TEXT, provider_event_id TEXT,
+                calendar_id TEXT, title TEXT, description TEXT, location TEXT, start_time INTEGER,
+                end_time INTEGER, is_all_day INTEGER, timezone TEXT, organizer TEXT, attendees_json TEXT,
+                meeting_link TEXT, meeting_platform TEXT, status TEXT, html_link TEXT, notified_at INTEGER,
+                created_at INTEGER, updated_at INTEGER, recurring_event_id TEXT);
+            CREATE TABLE calendar_feeds (id TEXT PRIMARY KEY, account_id TEXT, label TEXT, host TEXT,
+                created_at INTEGER);
+            CREATE TABLE outbox (id TEXT PRIMARY KEY, account_id TEXT, kind TEXT, reply_to_email_id TEXT,
+                origin TEXT, to_addresses TEXT, cc_addresses TEXT, subject TEXT, attachment_count INTEGER,
+                payload TEXT, send_at INTEGER, status TEXT, attempts INTEGER, last_error TEXT,
+                failure_kind TEXT, created_at INTEGER, updated_at INTEGER);
+            CREATE TABLE chat_conversations (id TEXT PRIMARY KEY, account_id TEXT, title TEXT,
+                created_at INTEGER, updated_at INTEGER);
+            CREATE TABLE chat_messages (id TEXT PRIMARY KEY, conversation_id TEXT, role TEXT, content TEXT,
+                model TEXT, token_count INTEGER, latency_ms INTEGER, trace TEXT, created_at INTEGER,
+                referenced_email_ids TEXT, referenced_draft_ids TEXT, prompt_content TEXT);
+            CREATE TABLE chat_message_sources (message_id TEXT, citation_number INTEGER, email_id TEXT,
+                relevance_score REAL, subject TEXT, sender TEXT, sender_email TEXT, email_timestamp INTEGER,
+                body_excerpt TEXT, PRIMARY KEY (message_id, citation_number));
+            """
+        )
+        return conn
+
+    def test_en_and_es_full_population_and_invariants(self):
+        import tempfile
+
+        for locale in (gen.LOCALE_EN, gen.LOCALE_ES):
+            with self.subTest(locale=locale.code):
+                conn = self._full_db()
+                demo_dir = pathlib.Path(tempfile.mkdtemp())
+                gen.insert_accounts(conn, locale)
+                rules = gen.insert_attachment_rules(conn, locale)
+                gen.populate_conversations(conn, locale)
+                gen.populate_prospect_requests(conn, locale)
+                gen.populate_unclassified_leads(conn, locale)
+                gen.populate_support_emails(conn, locale)
+                gen.populate_stats_digests(conn, locale)
+                gen.populate_invoice_emails(conn, locale, rules, demo_dir)
+                gen.insert_attachments_meta(conn, locale, demo_dir)
+                gen.insert_verification_fixtures(conn, locale, demo_dir)
+                gen.insert_demo_chat(conn, locale)
+                gen.insert_pending_tasks(conn, locale)
+                gen.insert_memory_facts(conn, locale)
+                gen.insert_thread_states(conn, locale)
+                gen.insert_calendar_events(conn, locale)
+                gen.insert_sent_invoices(conn, locale, demo_dir)
+                gen.insert_showcase(conn, locale)
+                gen.fill_message_sizes(conn)
+
+                # Lenses + V050 charts
+                charts = conn.execute("SELECT template_key, chart_json FROM lenses WHERE chart_json IS NOT NULL").fetchall()
+                self.assertEqual({k for k, _ in charts}, {"invoices_received", "contact_form_leads"})
+                for _, cj in charts:
+                    parsed = json.loads(cj)
+                    self.assertIn(parsed["aggregate"], ("sum", "count"))
+
+                # Custom IMAP folders, snoozes, signatures, outbox, AI usage, suggestions
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM folders").fetchone()[0], 3)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM thread_snoozes WHERE woke_at IS NULL").fetchone()[0], 2)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM account_signatures").fetchone()[0], 2)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM outbox WHERE status = 'scheduled'").fetchone()[0], 1)
+                self.assertGreater(conn.execute("SELECT COUNT(*) FROM ai_usage").fetchone()[0], 10)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM attachment_rule_suggestions WHERE status = 'pending'").fetchone()[0], 1)
+
+                # Eval invariants preserved: 6 open tasks + 2 completed, Harborlight unblocked, Nadia draft-free
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_tasks WHERE status = 'open'").fetchone()[0], 6)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM pending_tasks WHERE status = 'completed'").fetchone()[0], 2)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM blocked_senders WHERE address LIKE '%harborlight%'").fetchone()[0], 0)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM sender_unsubscribes WHERE address LIKE '%harborlight%'").fetchone()[0], 0)
+                nadia_drafts = conn.execute(
+                    "SELECT COUNT(*) FROM drafts d JOIN emails e ON e.id = d.email_id WHERE e.sender = 'Nadia Brunner'"
+                ).fetchone()[0]
+                self.assertEqual(nadia_drafts, 0)
+
+                # Real project-brief.pdf written on disk
+                brief = conn.execute("SELECT file_path FROM email_attachment_meta WHERE filename = 'project-brief.pdf'").fetchone()
+                self.assertIsNotNone(brief[0])
+                self.assertTrue((demo_dir / brief[0]).read_bytes().startswith(b"%PDF"))
+
+                # Secondary calendar + ICS feed + aligned work calendar attendees
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM calendars").fetchone()[0], 3)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM calendar_feeds").fetchone()[0], 1)
+                attendees = conn.execute(
+                    "SELECT attendees_json FROM calendar_events WHERE id = 'demo-evt-00'"
+                ).fetchone()[0]
+                self.assertIn("marisol@farologistics.com", attendees)
+
+                # Calendar account inbox is non-empty
+                cal_emails = conn.execute(
+                    "SELECT COUNT(*) FROM emails WHERE account_id = ?", (locale.calendar.id,)
+                ).fetchone()[0]
+                self.assertGreaterEqual(cal_emails, 3)
+
+                # Saved chat seeded in both EN and ES
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM chat_conversations").fetchone()[0], 1)
+
+                # Double-seeding showcase is idempotent
+                before_lenses = conn.execute("SELECT COUNT(*) FROM lens_rows").fetchone()[0]
+                before_emails = conn.execute("SELECT COUNT(*) FROM emails").fetchone()[0]
+                gen.insert_showcase(conn, locale)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM lens_rows").fetchone()[0], before_lenses)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM emails").fetchone()[0], before_emails)
+                conn.close()
