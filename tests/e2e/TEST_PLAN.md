@@ -61,7 +61,6 @@ export const test = base.extend<{}, { tauriDriver: ChildProcess }>({
     const driver = spawn('tauri-driver', [], {
       env: {
         ...process.env,
-        EMAILOPS_DEV_TOKENS: '1',
         EMAILOPS_GMAIL_CLIENT_ID: process.env.EMAILOPS_GMAIL_CLIENT_ID,
         EMAILOPS_GMAIL_CLIENT_SECRET: process.env.EMAILOPS_GMAIL_CLIENT_SECRET,
       },
