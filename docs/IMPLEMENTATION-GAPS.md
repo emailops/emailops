@@ -707,7 +707,6 @@ inbox (dedup is `(account_id, thread_id)`).
   keep stale tags forever.
 - **`lenses.max_body_chars`** — documented as "settable from the Settings UI";
   no writer exists. Pinned to 4000 forever.
-- **`EMAILOPS_DEV_TOKENS`** — in both `.env.example` files, read by nothing.
 - **Dead frontend**: `Lenses/LensScopeEditor.tsx` (255 lines) and
   `LensPromptEditor.tsx` (99) — `LensConfigModal.tsx:2` says outright it replaces
   them. `common/InlineError.tsx` — a shared error component with zero consumers,
@@ -955,8 +954,7 @@ unreachable" state.
     the stale comment. (The three class-H items ship in Phase 1.)
 28. **Delete:** `LensScopeEditor.tsx`, `LensPromptEditor.tsx`,
     `remove_imap_credentials_on_delete`, the write-only `accountStore.isSyncing`,
-    `EMAILOPS_DEV_TOKENS` from both `.env.example`s, the dead `api.ts` wrappers and
-    their commands, `sync_state.history_id` / `next_page_token` / `emails.raw_json`,
+    the dead `api.ts` wrappers and their commands, `sync_state.history_id` / `next_page_token` / `emails.raw_json`,
     `junkStore.isDeprioritized`, `connectivityStore.navigatorOnline`/`backendOnline`.
 29. **Decide:** gate `agent_search` behind `feature = "eval"` or expose it; run
     `retag_personal_domains` from a versioned migration or delete it.
