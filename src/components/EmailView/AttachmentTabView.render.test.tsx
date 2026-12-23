@@ -105,7 +105,7 @@ describe('AttachmentTabView', () => {
       expect(frame()?.getAttribute('src')).toBeNull();
       expect(srcdoc()).toContain('<p>Invoice</p>');
       expect(srcdoc()).not.toContain(TRACKER);
-      expect(srcdoc()).toContain('Content-Security-Policy');
+      expect(srcdoc()).toContain('img-src data:');
     },
   );
 
@@ -120,7 +120,7 @@ describe('AttachmentTabView', () => {
     expect(frame()?.getAttribute('src')).toBeNull();
     expect(srcdoc()).toContain('<p>Invoice</p>');
     expect(srcdoc()).not.toContain(TRACKER);
-    expect(srcdoc()).toContain('Content-Security-Policy');
+    expect(srcdoc()).toContain('img-src data:');
 
     const showImages = [...container.querySelectorAll('button')].find(
       (b) => b.textContent === 'inbox:emailView.showImages',
@@ -128,7 +128,7 @@ describe('AttachmentTabView', () => {
     await act(async () => showImages?.click());
 
     expect(srcdoc()).toContain(TRACKER);
-    expect(srcdoc()).not.toContain('Content-Security-Policy');
+    expect(srcdoc()).not.toContain('img-src');
   });
 
   it('loads remote content in html when the preference allows it', async () => {

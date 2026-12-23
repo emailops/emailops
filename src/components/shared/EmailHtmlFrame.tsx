@@ -372,6 +372,13 @@ export const FRAME_BASE_CSS = `
  */
 const BLOCK_REMOTE_IMAGES_CSP = 'img-src data: blob: cid:';
 
+/**
+ * Per-frame policy while remote content is allowed. The inherited app CSP
+ * refuses `http:` images, which plenty of newsletters still use, so the frame
+ * asks for them over `https:`. It also covers `srcset` and CSS `url()`.
+ */
+const UPGRADE_REMOTE_IMAGES_CSP = 'upgrade-insecure-requests';
+
 /** The dark canvas behind a message on the dark theme (the app's `--eo-surface`). */
 const DARK_CANVAS = '#111827';
 
@@ -417,13 +424,12 @@ export function buildSrcDoc(
   allowRemoteContent: boolean,
   plan: EmailSchemePlan = LIGHT_EMAIL_PLAN,
 ): string {
-  const csp = allowRemoteContent
-    ? ''
-    : `<meta http-equiv="Content-Security-Policy" content="${BLOCK_REMOTE_IMAGES_CSP}">\n`;
+  const csp = allowRemoteContent ? UPGRADE_REMOTE_IMAGES_CSP : BLOCK_REMOTE_IMAGES_CSP;
   const htmlAttrs = plan.darkRules === 'force' ? ' data-dark-rules="force"' : '';
   const metaScheme = plan.canvas === 'dark' && !plan.invert ? 'dark' : 'light';
   return `<!doctype html><html${htmlAttrs}><head>
-${csp}<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta charset="utf-8">
 <meta name="color-scheme" content="${metaScheme}">
 <base target="_top">
 <style>${FRAME_BASE_CSS}${frameSchemeCss(plan)}</style>

@@ -63,7 +63,7 @@ describe('DocxViewer', () => {
     const srcdoc = container.querySelector('iframe')?.getAttribute('srcdoc') ?? '';
     expect(srcdoc).toContain('<p>Quarterly review</p>');
     expect(srcdoc).not.toContain(TRACKER);
-    expect(srcdoc).toContain('Content-Security-Policy');
+    expect(srcdoc).toContain('img-src data:');
   });
 
   it('keeps the page as paper on the dark theme, as the PDF viewer does', async () => {

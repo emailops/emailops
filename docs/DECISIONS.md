@@ -5792,3 +5792,16 @@ digest proves only that a file matches the release page, not that the project ma
 - *A signing job per platform*: one more owner approval per release for each.
 - *One checksum file for every platform*: it would rename `EmailOps-linux-SHA256SUMS`, which the
   docs and existing users' scripts name.
+
+## 2026-12-23 — Remote `http:` images in email load over https, never in the clear
+
+**Decision:** When remote content is allowed, the email frame declares
+`upgrade-insecure-requests`, so `http:` images are requested over `https:`. The app CSP keeps
+refusing `http:` in `img-src`.
+**Context:** Newsletters still use `http:` image addresses, and the app CSP silently blocked them
+even for trusted senders.
+**Rejected:**
+- *Adding `http:` to the app CSP `img-src`*: anyone on the network could see which images a
+  message loads, or replace them.
+- *Rewriting addresses in the sanitizer*: `src`, `srcset`, `background` and CSS `url()` each need
+  their own rule, while the policy covers them all.
