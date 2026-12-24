@@ -54,8 +54,8 @@ pre-commit:
       run: bash scripts/gates.sh backup-tables
     scripts-tests:
       glob:
-        - "scripts/{docs_*,check_docs*,check-docs*,check_backup_tables,disk_clean,privacy_scan}.py"
-        - "scripts/{build_target,build_platform,verify_platform,dist_platform,ensure_demo_db,update_security_audit_skill,gates,mutants}.sh"
+        - "scripts/{docs_*,check_docs*,check-docs*,check_backup_tables,disk_clean,privacy_scan,verify_draft_release}.py"
+        - "scripts/{build_target,build_platform,verify_platform,dist_platform,ensure_demo_db,update_security_audit_skill,gates,mutants,sign_checksums}.sh"
         - "scripts/tests/*.py"
         - ".github/workflows/{ci,release}.yml"
       run: uv run --no-project --with pytest --with pyyaml pytest -q scripts/tests
