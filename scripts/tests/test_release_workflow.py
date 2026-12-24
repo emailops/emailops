@@ -8,6 +8,7 @@ ref must not seed the build caches a signed release later restores.
 """
 
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import yaml
@@ -107,3 +108,20 @@ def test_every_job_builds_with_one_pinned_rust_release():
 def test_dry_runs_never_save_the_rust_cache():
     unscoped = [name for name, step in _steps("Swatinem/rust-cache@") if step.get("with", {}).get("save-if") != "${{ !inputs.dry_run }}"]
     assert unscoped == []
+
+
+def test_a_merged_download_takes_the_artifacts_of_one_job_only():
+    # Same-named files from two jobs overwrite each other in the merged folder:
+    # v0.7.2's Windows checksums came out wrong because `windows-*-installers`
+    # also matched the unsigned installers.
+    uploads = [(name, step["with"]["name"]) for name, step in _steps("actions/upload-artifact@")]
+    sources = {}
+    for job, step in _steps("actions/download-artifact@"):
+        options = step["with"]
+        if options.get("merge-multiple"):
+            sources[job] = {
+                uploader
+                for uploader, artifact in uploads
+                if fnmatchcase(re.sub(r"\$\{\{.*?\}\}", "x", artifact), options["pattern"])
+            }
+    assert sources == {"linux-sign": {"release"}, "checksums-sign": {"windows-sign-installers"}}

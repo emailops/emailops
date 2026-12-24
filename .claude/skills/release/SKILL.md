@@ -422,11 +422,17 @@ Run this only after Phase 7b succeeded (or the developer explicitly accepted a
 missing platform). Verify the draft before asking — don't assume:
 
 ```bash
+make verify-draft TAG=vX.Y.Z
 gh release view vX.Y.Z --json isDraft,assets --jq '{isDraft, assets: [.assets[] | {name, size, digest}]}'
 shasum -a 256 release/EmailOps-macos.dmg release/EmailOps-CLI-macos.dmg
 ```
 
-The draft must be `isDraft: true` and carry every expected asset:
+`make verify-draft` fails unless the release is a draft with every installer
+attached, the signed checksums match the files GitHub holds, and the signatures
+are good against `docs/release-signing-key.asc` (in v0.7.2 the Windows checksums
+came out wrong and only a manual check caught it). If the developer accepted a missing platform,
+its errors are expected (without Windows the macOS checksums are missing too):
+show them, and stop on any other. The draft must carry every expected asset:
 `EmailOps-macos.dmg`, `EmailOps-CLI-macos.dmg`, `EmailOps-linux.AppImage`,
 `EmailOps-linux.deb`, `EmailOps-windows.msi`, `EmailOps-windows-setup.exe`,
 `EmailOps-windows-cuda.msi`, `EmailOps-windows-cuda-setup.exe`, and
