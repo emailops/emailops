@@ -122,15 +122,7 @@ export function NotificationsSettings({ accounts }: { accounts: Account[] }) {
   ];
 
   return (
-    <SettingsPanel
-      header={
-        error && (
-          <div className="flex-shrink-0 mx-6 mt-4 border border-red-200 bg-red-50 text-red-800 text-sm rounded p-3">
-            {error}
-          </div>
-        )
-      }
-    >
+    <SettingsPanel error={error}>
       <section className="rounded-lg border border-gray-200 bg-white px-4 py-3">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">

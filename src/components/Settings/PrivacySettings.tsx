@@ -1,6 +1,7 @@
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { InlineError } from '@/components/common/InlineError';
 import { remoteContentSettingsChanged } from '@/hooks/useRemoteContentPolicy';
 import { FALLBACK_LANGUAGE, isSupportedLanguage } from '@/i18n/resources';
 import * as api from '@/lib/api';
@@ -290,9 +291,7 @@ export function PrivacySettings() {
   if (loadError) {
     return (
       <div className="flex-1 px-6 py-5">
-        <div className="p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">
-          {t('settings:privacy.loadFailed', { error: loadError })}
-        </div>
+        <InlineError message={t('settings:privacy.loadFailed', { error: loadError })} />
       </div>
     );
   }
@@ -302,11 +301,10 @@ export function PrivacySettings() {
   // error sits above the scroll container so it is visible without scrolling.
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {saveError && (
-        <div className="mx-6 mt-5 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">
-          {t('settings:privacy.saveFailed', { error: saveError })}
-        </div>
-      )}
+      <InlineError
+        message={saveError && t('settings:privacy.saveFailed', { error: saveError })}
+        className="mx-6 mt-5"
+      />
       <div className="flex-1 overflow-y-auto px-6 py-5 space-y-8">
         {/* Password ─────────────────────────────────────────────────────────── */}
         <section>

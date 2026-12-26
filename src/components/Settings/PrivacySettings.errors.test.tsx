@@ -49,13 +49,15 @@ const remoteToggle = () =>
     b.closest('div.flex')?.textContent?.includes('settings:privacy.allowRemoteToggle'),
   );
 
+const alertText = () => container.querySelector('[role="alert"]')?.textContent;
+
 describe('PrivacySettings error handling', () => {
   it('shows an error instead of loading forever when the settings cannot be read', async () => {
     vi.mocked(api.hasMainPassword).mockRejectedValueOnce(new Error('db locked'));
     await mount();
 
     expect(container.textContent).not.toContain('settings:privacy.loading');
-    expect(container.textContent).toContain('settings:privacy.loadFailed');
+    expect(alertText()).toBe('settings:privacy.loadFailed');
     expect(useLogStore.getState().entries.some((e) => e.level === 'error')).toBe(true);
   });
 
@@ -68,7 +70,7 @@ describe('PrivacySettings error handling', () => {
     await act(async () => toggle.click());
 
     expect(remoteToggle()?.getAttribute('aria-checked')).toBe('false');
-    expect(container.textContent).toContain('settings:privacy.saveFailed');
+    expect(alertText()).toBe('settings:privacy.saveFailed');
     expect(useLogStore.getState().entries.some((e) => e.level === 'error')).toBe(true);
   });
 
@@ -90,7 +92,7 @@ describe('PrivacySettings error handling', () => {
 
     await act(async () => save?.click());
 
-    expect(container.textContent).toContain('settings:privacy.saveFailed');
+    expect(alertText()).toBe('settings:privacy.saveFailed');
     expect(useLogStore.getState().entries.some((e) => e.level === 'error')).toBe(true);
   });
 });

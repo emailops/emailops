@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { InlineError } from '@/components/common/InlineError';
 import * as api from '@/lib/api';
 import { errorText } from '@/lib/errors';
 import { useLogStore } from '@/stores/logStore';
@@ -166,7 +167,7 @@ export function ClassificationSettings({ activeAccountId, prefill }: Classificat
   if (!config && error) {
     return (
       <SettingsPanel>
-        <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>
+        <InlineError message={error} className="mb-4" />
         <button onClick={loadConfig} className="px-4 py-2 bg-primary-600 text-white rounded text-sm">
           {t('common:actions.retry')}
         </button>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { InlineError } from '@/components/common/InlineError';
 import {
   type McpOverview,
   type McpServerInfo,
@@ -297,18 +298,7 @@ export function McpSettings() {
     );
 
   return (
-    <SettingsPanel
-      header={
-        error && (
-          <div
-            data-testid="mcp-error"
-            className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm"
-          >
-            {error}
-          </div>
-        )
-      }
-    >
+    <SettingsPanel header={<InlineError message={error} testId="mcp-error" className="flex-shrink-0 mx-6 mt-4" />}>
       <section className="space-y-1">
         <p className="text-sm text-gray-700">{t('settings:externalTools.intro')}</p>
         <p className="text-xs text-gray-500">{t('settings:externalTools.smallWindows')}</p>

@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { InlineError } from '@/components/common/InlineError';
 import { AiWorkInProgressDialog } from '@/components/shared/AiWorkInProgressDialog';
 import { isSupportedLanguage } from '@/i18n/resources';
 import { type AiChange, affectedWork, changesAnything } from '@/lib/aiProviderWork';
@@ -715,9 +716,7 @@ export function AiSettings() {
     return (
       <SettingsPanel>
         <div className="p-6">
-          {error && (
-            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">{error}</div>
-          )}
+          <InlineError message={error} className="mb-4" />
           <button
             onClick={loadAll}
             className="px-4 py-2 bg-primary-600 text-white rounded text-sm hover:bg-primary-500"

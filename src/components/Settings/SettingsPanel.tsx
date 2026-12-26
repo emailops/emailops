@@ -1,3 +1,5 @@
+import { InlineError } from '@/components/common/InlineError';
+
 interface SettingsPanelProps {
   children: React.ReactNode;
   /**
@@ -29,14 +31,7 @@ export function SettingsPanel({ children, header, error, success, warning, foote
   return (
     <div className="flex flex-col flex-1 min-h-0">
       {header}
-      {error && (
-        <div
-          role="alert"
-          className="flex-shrink-0 mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm"
-        >
-          {error}
-        </div>
-      )}
+      <InlineError message={error} className="flex-shrink-0 mx-6 mt-4" />
       {success && (
         <div
           role="status"
