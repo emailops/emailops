@@ -88,7 +88,7 @@ dirs = "7"
 reedline = { version = "0.53", optional = true }
 # Secure (no-echo) password prompt for `emailops-cli accounts add imap` (cli
 # feature only). Optional so it never touches default/release desktop builds.
-rpassword = { version = "7", optional = true }
+rpassword = { version = "8", optional = true }
 # Markdown → styled terminal renderer for `emailops-cli` human (pretty) output:
 # aligns chat-answer tables, styles headers/bold/lists. cli feature only, so it
 # never touches default/release desktop builds. Pulls crossterm 0.29 (already in
