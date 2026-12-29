@@ -449,11 +449,7 @@ pub fn get_tag_board_stats(
         // only orders blocks *within* a level.
         tag_ordinal(tag_type, &b.tag_value)
             .cmp(&tag_ordinal(tag_type, &a.tag_value))
-            .then_with(|| {
-                b.score
-                    .partial_cmp(&a.score)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .then_with(|| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal))
             .then(b.count.cmp(&a.count))
             // Stable tiebreak so the order doesn't wobble between refreshes.
             .then(a.tag_value.cmp(&b.tag_value))

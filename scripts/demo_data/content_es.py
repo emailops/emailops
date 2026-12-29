@@ -340,13 +340,11 @@ PERSONAL_THREADS_ES: list[Thread] = [
 
 CALENDAR_THREADS_ES: list[Thread] = [
     Thread("Google Calendar", "calendar-notification@google.com",
-           "Invitación: Planificación del sprint 6 — Faro Logistics", "updates",
+           "Invitación: Bahía Studio — cierre de la factura de mayo", "updates",
            [("them",
-             "Marisol Vega ha aceptado tu invitación.\n\n"
-             "Evento: Planificación del sprint 6 — Faro Logistics\n"
-             "Cuándo: Mañana, 10:00 – 11:00 (Europe/Madrid)\n"
-             "Dónde: Google Meet\n"
-             "Invitados: marisol@farologistics.com, ulises.emailopslabs@gmail.com")],
+             "Carla Méndez ha aceptado tu invitación.\n\n"
+             "Evento: Bahía Studio — cierre de la factura de mayo\n"
+             "Invitados: carla@bahiastudio.co, ulises.emailopslabs@gmail.com")],
            days_ago=1),
     Thread("Google Calendar", "calendar-notification@google.com",
            "Aceptada: Migración de analítica PrivacyHub — repaso de la propuesta", "updates",

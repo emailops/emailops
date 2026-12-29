@@ -287,19 +287,19 @@ pub struct GoldenReport {
 impl GoldenReport {
     pub fn precision(&self) -> Option<f64> {
         let flagged = self.true_pos + self.false_pos;
-        (flagged > 0).then(|| self.true_pos as f64 / flagged as f64)
+        (flagged > 0).then_some(self.true_pos as f64 / flagged as f64)
     }
 
     pub fn recall(&self) -> Option<f64> {
         let positives = self.true_pos + self.false_neg;
-        (positives > 0).then(|| self.true_pos as f64 / positives as f64)
+        (positives > 0).then_some(self.true_pos as f64 / positives as f64)
     }
 
     /// Of the messages the human called legitimate, what fraction did the
     /// detector badge? The headline number.
     pub fn legit_fp_rate(&self) -> Option<f64> {
         let negatives = self.false_pos + self.true_neg;
-        (negatives > 0).then(|| self.false_pos as f64 / negatives as f64)
+        (negatives > 0).then_some(self.false_pos as f64 / negatives as f64)
     }
 }
 

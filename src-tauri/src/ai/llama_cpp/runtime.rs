@@ -1223,7 +1223,17 @@ impl LlamaCppRuntime {
             // cached — its prompt would evict the reusable chat prefix. The
             // invariant head, when the caller marked one, rides its own
             // sequence instead of being re-processed every call.
-            .generate(prompt_str, temperature, max_tokens, false, aux_prefix_bytes, None, None, None, grammar)
+            .generate(
+                prompt_str,
+                temperature,
+                max_tokens,
+                false,
+                aux_prefix_bytes,
+                None,
+                None,
+                None,
+                grammar,
+            )
             .await
             .map_err(AppError::AiError)?;
 
