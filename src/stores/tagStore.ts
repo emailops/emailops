@@ -5,8 +5,8 @@ import type { EmailTag } from '@/types';
 /** Payload of the backend `email-classified` event. */
 export interface ClassifiedTags {
   priority: string;
-  intent: string;
-  topic: string;
+  intent: string | null;
+  topic: string | null;
   confidence: number | null;
 }
 
@@ -24,12 +24,15 @@ export function mergeClassifiedTags(
   now: number,
 ): EmailTag[] {
   const { confidence } = tags;
-  return [
+  const merged: EmailTag[] = [
     ...existing.filter((t) => !CLASSIFIER_TAG_TYPES.has(t.tagType)),
     { emailId, tagType: 'priority', tagValue: tags.priority, confidence, createdAt: now },
-    { emailId, tagType: 'intent', tagValue: tags.intent, confidence, createdAt: now },
-    { emailId, tagType: 'topic', tagValue: tags.topic, confidence, createdAt: now },
   ];
+  for (const tagType of ['intent', 'topic'] as const) {
+    const tagValue = tags[tagType];
+    if (tagValue !== null) merged.push({ emailId, tagType, tagValue, confidence, createdAt: now });
+  }
+  return merged;
 }
 
 interface TagStore {

@@ -6,6 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::ai::provider::CompletionOptions;
+use crate::db::tags::ClassificationWrite;
 use crate::db::Database;
 use crate::models::error::{AppError, Result};
 use crate::models::ClassificationRule;
@@ -410,8 +411,8 @@ fn rule_based_classify(rules: &[CompiledRule<'_>], sender_email: &str, subject: 
         if subject_match {
             return Some(Classified {
                 urgency: compiled.rule.priority.clone(),
-                intent: compiled.rule.intent.clone(),
-                topic: compiled.rule.topic.clone(),
+                intent: Some(compiled.rule.intent.clone()),
+                topic: Some(compiled.rule.topic.clone()),
                 confidence: Some(1.0),
                 method: ClassifyMethod::Rule,
             });
@@ -677,8 +678,8 @@ impl ClassifyMethod {
 #[derive(Debug, Clone)]
 pub(crate) struct Classified {
     pub urgency: String,
-    pub intent: String,
-    pub topic: String,
+    pub intent: Option<String>,
+    pub topic: Option<String>,
     pub confidence: Option<f64>,
     pub method: ClassifyMethod,
 }
@@ -691,7 +692,7 @@ pub(crate) enum Repair {
     Exact,
     /// Repaired by substring match against the configured list.
     Matched,
-    /// Nothing matched — a default was substituted.
+    /// Nothing matched. Use the default only if configured.
     Fallback,
 }
 
@@ -709,24 +710,26 @@ pub(crate) struct LabelRepairs {
 /// Case-insensitive, always returning the configured spelling. An empty value
 /// falls back: it is a substring of every label, so it would otherwise
 /// "match" whichever label happens to come first.
-fn normalise_one(value: String, allowed: &[String], fallback: &str) -> (String, Repair) {
-    if allowed.contains(&value) {
-        return (value, Repair::Exact);
-    }
+fn normalise_one(value: String, allowed: &[String], fallback: &str) -> (Option<String>, Repair) {
+    let configured = |key: &str| allowed.iter().find(|label| label.to_lowercase() == key);
     let needle = value.trim().to_lowercase();
-    if needle.is_empty() {
-        return (fallback.to_string(), Repair::Fallback);
+    if !needle.is_empty() {
+        if allowed.contains(&value) {
+            return (Some(value), Repair::Exact);
+        }
+        let matched = configured(&needle).or_else(|| {
+            allowed.iter().find(|label| {
+                let label = label.to_lowercase();
+                !label.trim().is_empty() && (needle.contains(&label) || label.contains(&needle))
+            })
+        });
+        if let Some(label) = matched {
+            return (Some(label.clone()), Repair::Matched);
+        }
     }
-    let matched = allowed.iter().find(|a| a.to_lowercase() == needle).or_else(|| {
-        allowed.iter().find(|a| {
-            let label = a.to_lowercase();
-            !label.is_empty() && (needle.contains(&label) || label.contains(&needle))
-        })
-    });
-    match matched {
-        Some(matched) => (matched.clone(), Repair::Matched),
-        None => (fallback.to_string(), Repair::Fallback),
-    }
+
+    // A default needs a full match. A similar label can mean something else.
+    (configured(&fallback.to_lowercase()).cloned(), Repair::Fallback)
 }
 
 /// The priority levels the classifier stores (`email_tags.tag_type =
@@ -806,10 +809,16 @@ async fn classify_email(
     if run.repairs.intent == Repair::Fallback || run.repairs.topic == Repair::Fallback {
         let mut notes = Vec::new();
         if run.repairs.intent == Repair::Fallback {
-            notes.push(format!("intent -> '{}'", run.classified.intent));
+            notes.push(format!(
+                "intent -> '{}'",
+                run.classified.intent.as_deref().unwrap_or("<no tag>")
+            ));
         }
         if run.repairs.topic == Repair::Fallback {
-            notes.push(format!("topic -> '{}'", run.classified.topic));
+            notes.push(format!(
+                "topic -> '{}'",
+                run.classified.topic.as_deref().unwrap_or("<no tag>")
+            ));
         }
         emit_log(
             "warn",
@@ -1176,7 +1185,7 @@ async fn classify_email_ids_with(
 
     // Buffer for batch DB writes
     const BATCH_SIZE: usize = 20;
-    let mut write_buffer: Vec<(String, String, String, String, Option<f64>)> = Vec::with_capacity(BATCH_SIZE);
+    let mut write_buffer = Vec::with_capacity(BATCH_SIZE);
 
     for (i, email_id) in email_ids.iter().enumerate() {
         // Stopped from the queue because the AI provider or model is about to
@@ -1228,13 +1237,13 @@ async fn classify_email_ids_with(
                     confidence,
                     method,
                 } = decision;
-                write_buffer.push((
-                    email_id.clone(),
-                    priority.clone(),
-                    intent.clone(),
-                    topic.clone(),
+                write_buffer.push(ClassificationWrite {
+                    email_id: email_id.clone(),
+                    priority: priority.clone(),
+                    intent: intent.clone(),
+                    topic: topic.clone(),
                     confidence,
-                ));
+                });
                 classified += 1;
                 match method {
                     ClassifyMethod::Rule => rule_matched += 1,
@@ -1971,8 +1980,8 @@ mod tests {
     fn normalise_labels_keeps_labels_that_are_configured() {
         let (classified, repairs) = normalise_labels(response("request", "billing", "urgent"), &taxonomy_config());
 
-        assert_eq!(classified.intent, "request");
-        assert_eq!(classified.topic, "billing");
+        assert_eq!(classified.intent.as_deref(), Some("request"));
+        assert_eq!(classified.topic.as_deref(), Some("billing"));
         assert_eq!(classified.urgency, "urgent");
         assert_eq!(classified.confidence, Some(0.8));
         assert_eq!(classified.method, ClassifyMethod::LlmJson);
@@ -1986,18 +1995,50 @@ mod tests {
             &taxonomy_config(),
         );
 
-        assert_eq!(classified.intent, "request");
-        assert_eq!(classified.topic, "billing");
+        assert_eq!(classified.intent.as_deref(), Some("request"));
+        assert_eq!(classified.topic.as_deref(), Some("billing"));
         assert_eq!(repairs.intent, Repair::Matched);
         assert_eq!(repairs.topic, Repair::Matched);
+    }
+
+    #[test]
+    fn normalise_one_requires_a_configured_fallback_even_for_empty_input() {
+        let allowed = vec!["Équipe".to_string(), "其他".to_string()];
+        for value in ["", "  ", "unknown"] {
+            assert_eq!(normalise_one(value.into(), &[], "other"), (None, Repair::Fallback));
+            assert_eq!(normalise_one(value.into(), &allowed, "équi"), (None, Repair::Fallback));
+            assert_eq!(
+                normalise_one(value.into(), &allowed, "équipe"),
+                (Some(allowed[0].clone()), Repair::Fallback)
+            );
+        }
+    }
+
+    #[test]
+    fn normalise_labels_keeps_configured_defaults() {
+        let (classified, _) = normalise_labels(
+            response("banana", "zeppelin", "normal"),
+            &ClassificationConfig::built_in(),
+        );
+        assert_eq!(classified.intent.as_deref(), Some("notification"));
+        assert_eq!(classified.topic.as_deref(), Some("operations"));
+    }
+
+    #[test]
+    fn normalise_labels_checks_each_default_independently() {
+        let mut config = taxonomy_config();
+        config.topics.push("Operations".into());
+        let (classified, _) = normalise_labels(response("banana", "zeppelin", "normal"), &config);
+        assert_eq!(classified.intent, None);
+        assert_eq!(classified.topic.as_deref(), Some("Operations"));
     }
 
     #[test]
     fn normalise_labels_falls_back_when_nothing_matches() {
         let (classified, repairs) = normalise_labels(response("banana", "zeppelin", "normal"), &taxonomy_config());
 
-        assert_eq!(classified.intent, "notification");
-        assert_eq!(classified.topic, "operations");
+        assert_eq!(classified.intent, None);
+        assert_eq!(classified.topic, None);
         assert_eq!(repairs.intent, Repair::Fallback);
         assert_eq!(repairs.topic, Repair::Fallback);
     }
@@ -2175,6 +2216,34 @@ mod tests {
         classify_email_ids_with(db, "acct", email_ids, &taxonomy_config(), &[], &load_provider)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_batch_clears_only_the_off_list_dimension() {
+        let db = db_with_emails(&["a", "b"]);
+        let provider = Arc::new(FakeAiProvider::new());
+        provider.push_completion(TAGS);
+        provider.push_completion(TAGS);
+        let email_ids = ids(&["a", "b"]);
+        classify_batch(&db, &provider, &email_ids).await;
+
+        provider.push_completion(r#"{"urgency":"normal","intent":"banana","topic":"project"}"#);
+        provider.push_completion(r#"{"urgency":"normal","intent":"question","topic":"zeppelin"}"#);
+        classify_batch(&db, &provider, &email_ids).await;
+
+        let labels = |id: &str| {
+            let mut tags: Vec<_> = db
+                .get_email_tags(id)
+                .unwrap()
+                .into_iter()
+                .map(|tag| tag.tag_value)
+                .collect();
+            tags.sort();
+            tags
+        };
+        assert_eq!(labels("a"), ["normal", "project"]);
+        assert_eq!(labels("b"), ["normal", "question"]);
+        assert_eq!(db.get_unclassified_email_ids("acct", 10, &[], None).unwrap(), ["a"]);
     }
 
     fn paid_tags(cost_usd: f64) -> crate::ai::provider::CompletionResult {
@@ -2383,8 +2452,8 @@ mod tests {
     fn normalise_labels_maps_a_differently_cased_label_to_the_configured_one() {
         let (classified, repairs) = normalise_labels(response("Request", "BILLING", "Urgent"), &taxonomy_config());
 
-        assert_eq!(classified.intent, "request");
-        assert_eq!(classified.topic, "billing");
+        assert_eq!(classified.intent.as_deref(), Some("request"));
+        assert_eq!(classified.topic.as_deref(), Some("billing"));
         assert_eq!(classified.urgency, "urgent");
         assert_eq!(repairs.intent, Repair::Matched);
         assert_eq!(repairs.topic, Repair::Matched);
@@ -2396,8 +2465,8 @@ mod tests {
         // whichever configured label came first.
         let (classified, repairs) = normalise_labels(response("", "  ", "normal"), &taxonomy_config());
 
-        assert_eq!(classified.intent, "notification");
-        assert_eq!(classified.topic, "operations");
+        assert_eq!(classified.intent, None);
+        assert_eq!(classified.topic, None);
         assert_eq!(repairs.intent, Repair::Fallback);
         assert_eq!(repairs.topic, Repair::Fallback);
     }
@@ -2434,8 +2503,8 @@ mod tests {
             .await
             .expect("classification");
 
-        assert_eq!(run.classified.intent, "request");
-        assert_eq!(run.classified.topic, "billing");
+        assert_eq!(run.classified.intent.as_deref(), Some("request"));
+        assert_eq!(run.classified.topic.as_deref(), Some("billing"));
         assert_eq!(run.classified.urgency, "urgent");
         assert_eq!(run.classified.confidence, Some(0.7));
         assert_eq!(run.classified.method, ClassifyMethod::LlmJson);
@@ -2487,7 +2556,7 @@ mod tests {
     }
 
     fn classify(rules: &[ClassificationRule], sender: &str, subject: &str) -> Option<String> {
-        rule_based_classify(&compile_rules(rules), sender, subject).map(|c| c.topic)
+        rule_based_classify(&compile_rules(rules), sender, subject).and_then(|c| c.topic)
     }
 
     #[test]

@@ -20,6 +20,11 @@ describe('mergeClassifiedTags', () => {
     ]);
   });
 
+  it('removes a stale intent when the classifier cannot assign a configured label', () => {
+    const merged = mergeClassifiedTags([tag('intent', 'fyi')], 'e1', { ...classified, intent: null }, 5);
+    expect(merged.map((t) => t.tagType)).toEqual(['priority', 'topic']);
+  });
+
   it('replaces the previous priority, intent and topic', () => {
     const merged = mergeClassifiedTags(
       [tag('priority', 'low'), tag('intent', 'fyi'), tag('topic', 'travel')],
