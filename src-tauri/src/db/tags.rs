@@ -3,6 +3,18 @@ use crate::models::error::Result;
 use crate::models::{ClassificationRule, EmailTag};
 use rusqlite::params;
 
+/// Missing labels clear the corresponding tag on reclassification.
+pub(crate) struct ClassificationWrite {
+    pub email_id: String,
+    pub priority: String,
+    pub intent: Option<String>,
+    pub topic: Option<String>,
+    pub confidence: Option<f64>,
+}
+
+// Explicit reclassification bypasses the queue and can restore eligibility.
+const MAX_INTENT_MISSES: i32 = 3;
+
 /// Days after which a single message's contribution to the engagement shares
 /// halves. Longer than the block-level recency half-life: this re-balances a
 /// tag's own history, it doesn't decide whether the tag is still live.
@@ -90,25 +102,17 @@ impl Database {
         topic: &str,
         confidence: Option<f64>,
     ) -> Result<()> {
-        let mut conn = self.connection();
-        let now = chrono::Utc::now().timestamp();
-        let tx = conn.transaction()?;
-        for (tag_type, tag_value) in [("priority", priority), ("intent", intent), ("topic", topic)] {
-            tx.execute(
-                "INSERT OR REPLACE INTO email_tags (email_id, tag_type, tag_value, confidence, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![email_id, tag_type, tag_value, confidence, now],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.set_email_classifications_batch(&[ClassificationWrite {
+            email_id: email_id.into(),
+            priority: priority.into(),
+            intent: Some(intent.into()),
+            topic: Some(topic.into()),
+            confidence,
+        }])
     }
 
     /// Batch-set classification tags for multiple emails in a single transaction.
-    pub fn set_email_classifications_batch(
-        &self,
-        classifications: &[(String, String, String, String, Option<f64>)], // (email_id, priority, intent, topic, confidence)
-    ) -> Result<()> {
+    pub(crate) fn set_email_classifications_batch(&self, classifications: &[ClassificationWrite]) -> Result<()> {
         if classifications.is_empty() {
             return Ok(());
         }
@@ -119,15 +123,27 @@ impl Database {
             "INSERT OR REPLACE INTO email_tags (email_id, tag_type, tag_value, confidence, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
-        for (email_id, priority, intent, topic, confidence) in classifications {
+        let mut clear = tx.prepare("DELETE FROM email_tags WHERE email_id = ?1 AND tag_type = ?2")?;
+        let mut misses = tx.prepare(
+            "UPDATE emails SET intent_misses = CASE WHEN ?2 THEN 0 ELSE intent_misses + 1 END
+             WHERE id = ?1 AND (intent_misses > 0 OR NOT ?2)",
+        )?;
+        for row in classifications {
             for (tag_type, tag_value) in [
-                ("priority", priority.as_str()),
-                ("intent", intent.as_str()),
-                ("topic", topic.as_str()),
+                ("priority", Some(row.priority.as_str())),
+                ("intent", row.intent.as_deref()),
+                ("topic", row.topic.as_deref()),
             ] {
-                stmt.execute(params![email_id, tag_type, tag_value, confidence, now])?;
+                if let Some(value) = tag_value {
+                    stmt.execute(params![row.email_id, tag_type, value, row.confidence, now])?;
+                } else {
+                    clear.execute(params![row.email_id, tag_type])?;
+                }
             }
+            misses.execute(params![row.email_id, row.intent.is_some()])?;
         }
+        drop(misses);
+        drop(clear);
         drop(stmt);
         tx.commit()?;
         Ok(())
@@ -402,6 +418,7 @@ impl Database {
             // them is wasted compute on a doomed row.
             "SELECT e.id FROM emails e
              WHERE e.account_id = ?1
+               AND e.intent_misses < {MAX_INTENT_MISSES}
                AND e.is_deleted = 0
                AND e.mailbox NOT IN ('spam', 'trash')
                AND NOT EXISTS (
@@ -905,6 +922,48 @@ mod tests {
                 params![id, account_id, pending_sync],
             )
             .unwrap();
+    }
+
+    #[test]
+    fn missing_labels_clear_stale_tags_and_bound_queue_retries() {
+        let db = Database::new_for_testing().unwrap();
+        insert_classifiable_email(&db, "e1", "acc1", 0);
+        let queue = || db.get_unclassified_email_ids("acc1", 1, &[], None).unwrap();
+        let restore = || {
+            db.set_email_classification("e1", "low", "request", "billing", None)
+                .unwrap()
+        };
+        let miss = || {
+            db.set_email_classifications_batch(&[ClassificationWrite {
+                email_id: "e1".into(),
+                priority: "normal".into(),
+                intent: None,
+                topic: None,
+                confidence: None,
+            }])
+            .unwrap()
+        };
+
+        restore();
+        miss();
+        let tags = db.get_email_tags("e1").unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].tag_type, "priority");
+        for _ in 1..MAX_INTENT_MISSES {
+            assert_eq!(queue(), ["e1"]);
+            miss();
+        }
+        assert!(queue().is_empty());
+        assert_eq!(db.count_unclassified_emails("acc1").unwrap(), 1);
+        insert_classifiable_email(&db, "e2", "acc1", 0);
+        assert_eq!(queue(), ["e2"]);
+
+        restore();
+        miss();
+        assert!(db
+            .get_unclassified_email_ids("acc1", 2, &[], None)
+            .unwrap()
+            .contains(&"e1".to_string()));
     }
 
     // Optimistic sent copies awaiting reconciliation must not enter the

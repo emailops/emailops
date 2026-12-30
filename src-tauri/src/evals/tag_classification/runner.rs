@@ -198,8 +198,8 @@ pub async fn run(cfg: TagRunnerConfig) -> EvalResult<TagEvalSummary> {
                     if decided.is_none() {
                         decided = Some(CaseRun {
                             case: case.clone(),
-                            intent: Some(run.classified.intent.clone()),
-                            topic: Some(run.classified.topic.clone()),
+                            intent: run.classified.intent.clone(),
+                            topic: run.classified.topic.clone(),
                             urgency: Some(run.classified.urgency.clone()),
                             failure: None,
                             repaired: [run.repairs.intent, run.repairs.topic, run.repairs.urgency]

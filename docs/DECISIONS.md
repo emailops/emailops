@@ -5818,3 +5818,18 @@ even for trusted senders.
   message loads, or replace them.
 - *Rewriting addresses in the sanitizer*: `src`, `srcset`, `background` and CSS `url()` each need
   their own rule, while the policy covers them all.
+
+## 2026-12-30 — Keep classifier fallbacks inside the configured taxonomy (#427)
+
+**Decision:** Use the configured spelling of notification or operations when available.
+Otherwise clear only the unmatched tag, including any value from an earlier run.
+After three consecutive missing intents, keep the email in the unclassified count
+but skip it in queue scans. Reclassify all and explicit single-message runs still
+work. A successful intent resets the counter.
+
+**Context:** Off-list tags cannot be selected in filters. Repeated misses at the
+head of the newest-first queue can crowd out older messages.
+
+**Rejected:** A literal unclassified tag would itself be outside the taxonomy and
+hide the email from the backlog. A separate review state would require new filters
+and translations.
